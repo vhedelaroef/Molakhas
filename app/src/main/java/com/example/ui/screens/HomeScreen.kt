@@ -379,6 +379,19 @@ private fun HeroBannerCard(
                             )
                         }
                     }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = "v${com.example.BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1085,6 +1098,9 @@ private fun ErrorAlertBanner(
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var copied by remember(message) { mutableStateOf(false) }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -1112,8 +1128,23 @@ private fun ErrorAlertBanner(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                TextButton(
+                    onClick = {
+                        val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        val report = "[مُلَخِّص v${com.example.BuildConfig.VERSION_NAME}]\n$message"
+                        cb.setPrimaryClip(android.content.ClipData.newPlainText("Mulakhis Error", report))
+                        copied = true
+                    },
+                    modifier = Modifier.testTag("copy_error_button")
+                ) {
+                    Text(
+                        if (copied) "تم النسخ ✓" else "نسخ الخطأ",
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
                 TextButton(onClick = onDismiss) {
                     Text("إغلاق", color = MaterialTheme.colorScheme.onErrorContainer)
                 }

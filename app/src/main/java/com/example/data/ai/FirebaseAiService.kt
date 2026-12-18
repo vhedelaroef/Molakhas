@@ -289,18 +289,20 @@ class FirebaseAiService {
     private fun mapToAiApiException(e: Exception, causeSummary: String): AiApiException {
         val lower = causeSummary.lowercase()
         val isRate = e is QuotaExceededException || lower.contains("429") || lower.contains("quota")
-        val isAppCheck = lower.contains("403") || lower.contains("app check")
+        val isAppCheck = lower.contains("403") || lower.contains("app check") || lower.contains("attestation")
+        val isMissingConfig = lower.contains("default firebaseapp") || lower.contains("firebase app") || lower.contains("not initialized")
         val displayCause = e.cause?.localizedMessage?.takeIf { it.isNotBlank() }
             ?: e.localizedMessage?.takeIf { it.isNotBlank() }
             ?: "تعذر الاتصال بخدمة Gemini المدمجة."
         return AiApiException(
             message = when {
                 isRate -> "وصلنا مؤقتاً إلى حد الطلبات المجاني (429). انتظر قليلاً وأعد المحاولة."
-                isAppCheck -> "فشل التحقق من App Check (403). تأكد من اتصال الإنترنت وإعادة فتح التطبيق."
+                isAppCheck -> "فشل التحقق من Firebase App Check (403) في نسخة الهاتف. السبب: $displayCause\nيمكنك إدخال مفتاح API مجاني من تبويب «الإعدادات»."
+                isMissingConfig -> "ملف إعدادات Firebase غير مفعّل في هذه النسخة ($displayCause). أضف مفتاح API مجانياً من تبويب «الإعدادات»."
                 else -> "خطأ في Gemini المدمج: $displayCause"
             },
             isRateLimit = isRate,
-            isQuotaOrAuth = isAppCheck
+            isQuotaOrAuth = isAppCheck || isMissingConfig
         )
     }
 

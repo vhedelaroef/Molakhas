@@ -1,0 +1,6 @@
+{
+  "name": "مُلَخِّص",
+  "description": "تطبيق عربي بالوضع الليلي لتلخيص الكتب والملفات الضخمة (PDF, EPUB, DOCX, TXT, MD) والصور بدعم تعدد مزودي الذكاء الاصطناعي والمفاتيح المجانية وتقنية Map-Reduce.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

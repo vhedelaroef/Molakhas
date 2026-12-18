@@ -1,0 +1,779 @@
+package com.example.data.parser
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.util.Xml
+import com.example.data.model.DocumentChunk
+import com.example.data.model.DocumentFormat
+import com.example.data.model.ParsedDocument
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
+import java.util.zip.ZipInputStream
+
+class DocumentParser(private val context: Context) {
+
+    @Volatile
+    private var pdfBoxInitialized = false
+
+    private fun ensurePdfBox() {
+        if (!pdfBoxInitialized) {
+            synchronized(this) {
+                if (!pdfBoxInitialized) {
+                    PDFBoxResourceLoader.init(context.applicationContext)
+                    pdfBoxInitialized = true
+                }
+            }
+        }
+    }
+
+    suspend fun parseUri(
+        uri: Uri,
+        maxChunkWords: Int,
+        onProgress: (String) -> Unit = {}
+    ): ParsedDocument = withContext(Dispatchers.IO) {
+        val (fileName, fileSize) = queryFileMeta(uri)
+        val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val warnings = mutableListOf<String>()
+
+        if (fileSize > MAX_SAFE_BYTES) {
+            warnings.add(
+                "حجم الملف كبير جداً (${formatBytes(fileSize)}). يُنصح بتقسيمه إلى أجزاء أصغر لتجنب نفاد ذاكرة الهاتف."
+            )
+        } else if (fileSize > LARGE_FILE_WARNING_BYTES) {
+            warnings.add(
+                "ملف كبير (${formatBytes(fileSize)}). سيُعالج عبر التلخيص المرحلي (Map-Reduce) لتجنب فشل الطلبات."
+            )
+        }
+
+        val format = detectFormat(ext, mime)
+        onProgress("جارٍ قراءة ملف ${format.labelAr}...")
+
+        when (format) {
+            DocumentFormat.PDF -> parsePdf(uri, fileName, fileSize, maxChunkWords, warnings, onProgress)
+            DocumentFormat.EPUB -> parseEpub(uri, fileName, fileSize, maxChunkWords, warnings, onProgress)
+            DocumentFormat.DOCX -> parseDocx(uri, fileName, fileSize, maxChunkWords, warnings, onProgress)
+            DocumentFormat.MD, DocumentFormat.TXT -> parsePlainText(uri, fileName, fileSize, format, maxChunkWords, warnings)
+            DocumentFormat.IMAGE -> ParsedDocument(
+                id = UUID.randomUUID().toString(),
+                title = fileName.substringBeforeLast('.').ifBlank { "صورة مستند" },
+                fileName = fileName,
+                format = DocumentFormat.IMAGE,
+                fileSizeBytes = fileSize,
+                totalPages = 1,
+                scannedPageIndices = listOf(0),
+                warnings = warnings + "هذه صورة بدون طبقة نصية. اضغط على «استخراج النص (OCR)» لقراءتها عبر موديل رؤية مجاني مثل Gemini API.",
+                sourceUriString = uri.toString()
+            )
+            DocumentFormat.TEXT_INPUT -> parsePlainText(uri, fileName, fileSize, DocumentFormat.TXT, maxChunkWords, warnings)
+        }
+    }
+
+    fun parseDirectText(title: String, rawText: String, maxChunkWords: Int): ParsedDocument {
+        val clean = TextChunker.normalizeText(rawText)
+        val (chunks, hasHeadings) = TextChunker.splitTextIntoChunks(clean, maxChunkWords)
+        val totalWords = chunks.sumOf { it.wordCount }
+        val totalTokens = chunks.sumOf { it.estimatedTokens }
+        return ParsedDocument(
+            id = UUID.randomUUID().toString(),
+            title = title.ifBlank { "نص مباشر" },
+            fileName = "${title.ifBlank { "text" }}.txt",
+            format = DocumentFormat.TEXT_INPUT,
+            fileSizeBytes = clean.toByteArray(Charsets.UTF_8).size.toLong(),
+            totalPages = 0,
+            totalWords = totalWords,
+            totalEstimatedTokens = totalTokens,
+            chunks = chunks,
+            hasTocFromFile = hasHeadings
+        )
+    }
+
+    private fun parsePdf(
+        uri: Uri,
+        fileName: String,
+        fileSize: Long,
+        maxChunkWords: Int,
+        warnings: MutableList<String>,
+        onProgress: (String) -> Unit
+    ): ParsedDocument {
+        ensurePdfBox()
+        val tempFile = copyUriToCache(uri, "mulakhis_tmp.pdf")
+        try {
+            PDDocument.load(tempFile).use { doc ->
+                if (doc.isEncrypted) {
+                    warnings.add("ملف PDF محمي بكلمة مرور ولا يمكن استخراج نصه مباشرة. أزل الحماية ثم أعد رفعه.")
+                    return ParsedDocument(
+                        id = UUID.randomUUID().toString(),
+                        title = fileName.substringBeforeLast('.').ifBlank { "ملف PDF" },
+                        fileName = fileName,
+                        format = DocumentFormat.PDF,
+                        fileSizeBytes = fileSize,
+                        totalPages = doc.numberOfPages,
+                        warnings = warnings,
+                        sourceUriString = uri.toString()
+                    )
+                }
+
+                val totalPages = doc.numberOfPages
+                val pageTexts = ArrayList<String>(totalPages)
+                val scannedIndices = mutableListOf<Int>()
+                val stripper = PDFTextStripper()
+
+                for (pageIdx in 1..totalPages) {
+                    if (pageIdx == 1 || pageIdx % 10 == 0 || pageIdx == totalPages) {
+                        onProgress("استخراج نص الصفحة $pageIdx من $totalPages...")
+                    }
+                    stripper.startPage = pageIdx
+                    stripper.endPage = pageIdx
+                    val text = runCatching {
+                        TextChunker.normalizeText(stripper.getText(doc))
+                    }.getOrDefault("")
+                    pageTexts.add(text)
+                    val nonSpace = text.count { !it.isWhitespace() }
+                    if (nonSpace < 25) {
+                        scannedIndices.add(pageIdx - 1)
+                    }
+                }
+
+                onProgress("استخراج الفهرس وتقسيم الفصول...")
+                val tocEntries = extractPdfOutline(doc, doc.documentCatalog?.documentOutline)
+                val chunks = TextChunker.splitPagesIntoChunks(pageTexts, tocEntries, maxChunkWords)
+                val totalWords = chunks.sumOf { it.wordCount }
+                val totalTokens = chunks.sumOf { it.estimatedTokens }
+
+                if (scannedIndices.isNotEmpty()) {
+                    val ratio = ((scannedIndices.size * 100f) / totalPages.coerceAtLeast(1)).toInt()
+                    if (ratio >= 80) {
+                        warnings.add(
+                            "تحذير تقني: هذا الملف مصور (بدون طبقة نصية) بنسبة $ratio% (${scannedIndices.size} من $totalPages صفحة). " +
+                                "يمكنك تشغيل OCR عبر Gemini API (رؤية مجانية) أو تحويله مسبقاً إلى PDF قابل للبحث."
+                        )
+                    } else {
+                        warnings.add(
+                            "يوجد ${scannedIndices.size} صفحة مصورة/فارغة ($ratio%) قد لا تحتوي على نص قابل للنسخ. " +
+                                "يمكنك محاولة استخراج نصها عبر زر OCR."
+                        )
+                    }
+                }
+
+                return ParsedDocument(
+                    id = UUID.randomUUID().toString(),
+                    title = doc.documentInformation?.title?.takeIf { it.isNotBlank() }
+                        ?: fileName.substringBeforeLast('.').ifBlank { "كتاب PDF" },
+                    fileName = fileName,
+                    format = DocumentFormat.PDF,
+                    fileSizeBytes = fileSize,
+                    totalPages = totalPages,
+                    totalWords = totalWords,
+                    totalEstimatedTokens = totalTokens,
+                    chunks = chunks,
+                    pageTexts = pageTexts,
+                    hasTocFromFile = tocEntries.size >= 2,
+                    scannedPageIndices = scannedIndices,
+                    warnings = warnings,
+                    sourceUriString = uri.toString()
+                )
+            }
+        } catch (e: OutOfMemoryError) {
+            warnings.add(
+                "تجاوز حجم الملف ذاكرة الجهاز المتاحة أثناء القراءة. يُنصح بتقسيم ملف PDF إلى أجزاء أصغر أو رفع فصول منفصلة."
+            )
+            return ParsedDocument(
+                id = UUID.randomUUID().toString(),
+                title = fileName.substringBeforeLast('.'),
+                fileName = fileName,
+                format = DocumentFormat.PDF,
+                fileSizeBytes = fileSize,
+                warnings = warnings,
+                sourceUriString = uri.toString()
+            )
+        } catch (e: Exception) {
+            warnings.add("تعذرت قراءة ملف PDF: ${e.localizedMessage ?: "صيغة غير مدعومة أو ملف تالف"}")
+            return ParsedDocument(
+                id = UUID.randomUUID().toString(),
+                title = fileName.substringBeforeLast('.'),
+                fileName = fileName,
+                format = DocumentFormat.PDF,
+                fileSizeBytes = fileSize,
+                warnings = warnings,
+                sourceUriString = uri.toString()
+            )
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
+
+    private fun extractPdfOutline(doc: PDDocument, outline: PDDocumentOutline?): List<Pair<Int, String>> {
+        if (outline == null) return emptyList()
+        val result = mutableListOf<Pair<Int, String>>()
+        fun traverse(item: PDOutlineItem?) {
+            var current = item
+            var safety = 0
+            while (current != null && safety++ < 400) {
+                val title = current.title?.trim().orEmpty()
+                val destPage = runCatching { current.findDestinationPage(doc) }.getOrNull()
+                if (destPage != null && title.isNotBlank()) {
+                    val idx = doc.pages.indexOf(destPage)
+                    if (idx >= 0) {
+                        result.add((idx + 1) to title)
+                    }
+                }
+                if (current.hasChildren()) {
+                    traverse(current.firstChild)
+                }
+                current = current.nextSibling
+            }
+        }
+        traverse(outline.firstChild)
+        return result
+    }
+
+    private fun parseEpub(
+        uri: Uri,
+        fileName: String,
+        fileSize: Long,
+        maxChunkWords: Int,
+        warnings: MutableList<String>,
+        onProgress: (String) -> Unit
+    ): ParsedDocument {
+        val entries = linkedMapOf<String, ByteArray>()
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ZipInputStream(stream).use { zis ->
+                    var entry = zis.nextEntry
+                    var totalRead = 0L
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val name = entry.name.replace("\\", "/")
+                            if (name.endsWith(".xml", true) ||
+                                name.endsWith(".opf", true) ||
+                                name.endsWith(".ncx", true) ||
+                                name.endsWith(".xhtml", true) ||
+                                name.endsWith(".html", true) ||
+                                name.endsWith(".htm", true)
+                            ) {
+                                val bytes = zis.readBytes()
+                                totalRead += bytes.size
+                                if (totalRead <= MAX_EPUB_UNCOMPRESSED_BYTES) {
+                                    entries[name] = bytes
+                                }
+                            }
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            warnings.add("تعذر فك ضغط ملف EPUB: ${e.localizedMessage ?: "ملف غير صالح"}")
+            return ParsedDocument(
+                id = UUID.randomUUID().toString(),
+                title = fileName.substringBeforeLast('.'),
+                fileName = fileName,
+                format = DocumentFormat.EPUB,
+                fileSizeBytes = fileSize,
+                warnings = warnings,
+                sourceUriString = uri.toString()
+            )
+        }
+
+        val containerBytes = entries.entries.firstOrNull {
+            it.key.equals("META-INF/container.xml", ignoreCase = true)
+        }?.value
+        val opfPath = containerBytes?.let { findOpfPath(it) }
+            ?: entries.keys.firstOrNull { it.endsWith(".opf", ignoreCase = true) }
+
+        val opfDir = opfPath?.substringBeforeLast('/', "")?.let { if (it.isEmpty()) "" else "$it/" }.orEmpty()
+        var bookTitle = fileName.substringBeforeLast('.').ifBlank { "كتاب EPUB" }
+        val manifest = mutableMapOf<String, String>()
+        val spineIds = mutableListOf<String>()
+        val tocTitles = mutableMapOf<String, String>() // normalized path -> title
+
+        if (opfPath != null && entries.containsKey(opfPath)) {
+            val opfBytes = entries[opfPath]!!
+            parseOpf(opfBytes, manifest, spineIds) { detectedTitle ->
+                if (detectedTitle.isNotBlank()) bookTitle = detectedTitle
+            }
+            // Try NCX toc titles
+            val ncxEntry = entries.entries.firstOrNull { it.key.endsWith(".ncx", ignoreCase = true) }
+            if (ncxEntry != null) {
+                parseNcxTitles(ncxEntry.value, ncxEntry.key.substringBeforeLast('/', ""), tocTitles)
+            }
+        }
+
+        onProgress("استخراج فصول كتاب EPUB...")
+        val orderedHtmlPaths = if (spineIds.isNotEmpty() && manifest.isNotEmpty()) {
+            spineIds.mapNotNull { id ->
+                val href = manifest[id]?.substringBefore('#') ?: return@mapNotNull null
+                val candidate = "$opfDir$href".replace(Regex("/+"), "/")
+                entries.keys.firstOrNull { it.equals(candidate, true) }
+                    ?: entries.keys.firstOrNull { it.endsWith("/$href", true) || it.equals(href, true) }
+            }.distinct()
+        } else {
+            entries.keys.filter {
+                it.endsWith(".xhtml", true) || it.endsWith(".html", true) || it.endsWith(".htm", true)
+            }.sorted()
+        }
+
+        val chunks = mutableListOf<DocumentChunk>()
+        var chunkIdx = 1
+        for (path in orderedHtmlPaths) {
+            val rawHtml = entries[path]?.toString(Charsets.UTF_8).orEmpty()
+            val text = stripHtmlToText(rawHtml)
+            val wc = TextChunker.countWords(text)
+            if (wc < 15) continue
+            val fallbackTitle = extractHtmlTitle(rawHtml)
+                ?: "فصل $chunkIdx"
+            val chapterTitle = tocTitles[path]
+                ?: tocTitles.entries.firstOrNull { path.endsWith(it.key, true) }?.value
+                ?: fallbackTitle
+
+            if (wc <= maxChunkWords) {
+                chunks.add(
+                    DocumentChunk(
+                        index = chunkIdx++,
+                        title = chapterTitle.take(90),
+                        text = text,
+                        wordCount = wc,
+                        estimatedTokens = TextChunker.estimateTokens(text, wc)
+                    )
+                )
+            } else {
+                val parts = TextChunker.splitByWords(text, maxChunkWords)
+                parts.forEachIndexed { idx, part ->
+                    val pw = TextChunker.countWords(part)
+                    chunks.add(
+                        DocumentChunk(
+                            index = chunkIdx++,
+                            title = "${chapterTitle.take(75)} (جزء ${idx + 1}/${parts.size})",
+                            text = part,
+                            wordCount = pw,
+                            estimatedTokens = TextChunker.estimateTokens(part, pw)
+                        )
+                    )
+                }
+            }
+        }
+
+        if (chunks.isEmpty()) {
+            warnings.add("لم يُعثر على نص كافٍ داخل ملف EPUB (قد يكون كتاباً مصوراً أو محمياً بحقوق DRM).")
+        }
+
+        return ParsedDocument(
+            id = UUID.randomUUID().toString(),
+            title = bookTitle,
+            fileName = fileName,
+            format = DocumentFormat.EPUB,
+            fileSizeBytes = fileSize,
+            totalWords = chunks.sumOf { it.wordCount },
+            totalEstimatedTokens = chunks.sumOf { it.estimatedTokens },
+            chunks = chunks,
+            hasTocFromFile = tocTitles.isNotEmpty() || chunks.size >= 2,
+            warnings = warnings,
+            sourceUriString = uri.toString()
+        )
+    }
+
+    private fun parseDocx(
+        uri: Uri,
+        fileName: String,
+        fileSize: Long,
+        maxChunkWords: Int,
+        warnings: MutableList<String>,
+        onProgress: (String) -> Unit
+    ): ParsedDocument {
+        var documentXml: ByteArray? = null
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ZipInputStream(stream).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (entry.name.equals("word/document.xml", ignoreCase = true)) {
+                            documentXml = zis.readBytes()
+                            break
+                        }
+                        zis.closeEntry()
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            warnings.add("تعذر فتح ملف DOCX: ${e.localizedMessage ?: "ملف غير صالح"}")
+        }
+
+        val xmlBytes = documentXml
+        if (xmlBytes == null) {
+            warnings.add("لم يُعثر على محتوى word/document.xml داخل الملف. تأكد أنه بصيغة DOCX حديثة وليس DOC قديمة.")
+            return ParsedDocument(
+                id = UUID.randomUUID().toString(),
+                title = fileName.substringBeforeLast('.'),
+                fileName = fileName,
+                format = DocumentFormat.DOCX,
+                fileSizeBytes = fileSize,
+                warnings = warnings,
+                sourceUriString = uri.toString()
+            )
+        }
+
+        onProgress("تحليل فقرات وعناوين ملف DOCX...")
+        val extracted = extractDocxWithHeadings(xmlBytes)
+        val (chunks, hasHeadings) = TextChunker.splitTextIntoChunks(extracted, maxChunkWords)
+
+        if (chunks.isEmpty()) {
+            warnings.add("الملف فارغ أو يحتوي على صور فقط بدون نص قابل للاستخراج.")
+        }
+
+        return ParsedDocument(
+            id = UUID.randomUUID().toString(),
+            title = fileName.substringBeforeLast('.').ifBlank { "مستند Word" },
+            fileName = fileName,
+            format = DocumentFormat.DOCX,
+            fileSizeBytes = fileSize,
+            totalWords = chunks.sumOf { it.wordCount },
+            totalEstimatedTokens = chunks.sumOf { it.estimatedTokens },
+            chunks = chunks,
+            hasTocFromFile = hasHeadings,
+            warnings = warnings,
+            sourceUriString = uri.toString()
+        )
+    }
+
+    private fun parsePlainText(
+        uri: Uri,
+        fileName: String,
+        fileSize: Long,
+        format: DocumentFormat,
+        maxChunkWords: Int,
+        warnings: MutableList<String>
+    ): ParsedDocument {
+        val raw = try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                readStreamSafely(stream, MAX_TEXT_READ_BYTES)
+            }.orEmpty()
+        } catch (e: Exception) {
+            warnings.add("تعذرت قراءة الملف النصي: ${e.localizedMessage}")
+            ""
+        }
+
+        val (chunks, hasHeadings) = TextChunker.splitTextIntoChunks(raw, maxChunkWords)
+        if (chunks.isEmpty()) {
+            warnings.add("الملف النصي فارغ أو غير قابل للقراءة.")
+        }
+
+        return ParsedDocument(
+            id = UUID.randomUUID().toString(),
+            title = fileName.substringBeforeLast('.').ifBlank { "مستند نصي" },
+            fileName = fileName,
+            format = format,
+            fileSizeBytes = fileSize,
+            totalWords = chunks.sumOf { it.wordCount },
+            totalEstimatedTokens = chunks.sumOf { it.estimatedTokens },
+            chunks = chunks,
+            hasTocFromFile = hasHeadings,
+            warnings = warnings,
+            sourceUriString = uri.toString()
+        )
+    }
+
+    /**
+     * Renders a single PDF page (0-based) to JPEG bytes for Vision OCR using Android's PdfRenderer.
+     */
+    suspend fun renderPdfPageToJpeg(uri: Uri, pageIndex: Int, maxDimPx: Int = 1400): ByteArray? =
+        withContext(Dispatchers.IO) {
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            try {
+                pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@withContext null
+                renderer = PdfRenderer(pfd)
+                if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withContext null
+                renderer.openPage(pageIndex).use { page ->
+                    val scale = minOf(
+                        maxDimPx.toFloat() / page.width.coerceAtLeast(1),
+                        maxDimPx.toFloat() / page.height.coerceAtLeast(1),
+                        2.0f
+                    ).coerceAtLeast(0.5f)
+                    val w = (page.width * scale).toInt().coerceAtLeast(100)
+                    val h = (page.height * scale).toInt().coerceAtLeast(100)
+                    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    val out = ByteArrayOutputStream()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    bitmap.recycle()
+                    out.toByteArray()
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
+            }
+        }
+
+    suspend fun loadImageAsJpeg(uri: Uri, maxDimPx: Int = 1600): ByteArray? =
+        withContext(Dispatchers.IO) {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                var sample = 1
+                while (bounds.outWidth / sample > maxDimPx || bounds.outHeight / sample > maxDimPx) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                } ?: return@withContext null
+                val out = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                bmp.recycle()
+                out.toByteArray()
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    private fun extractDocxWithHeadings(xmlBytes: ByteArray): String {
+        val sb = StringBuilder()
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+        var event = parser.eventType
+        var inParagraph = false
+        var isHeading = false
+        val paraText = StringBuilder()
+
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (parser.name) {
+                        "w:p", "p" -> {
+                            inParagraph = true
+                            isHeading = false
+                            paraText.clear()
+                        }
+                        "w:pStyle", "pStyle" -> {
+                            val styleVal = parser.getAttributeValue(null, "w:val")
+                                ?: parser.getAttributeValue(null, "val")
+                                ?: ""
+                            if (styleVal.contains("Heading", true) ||
+                                styleVal.contains("Title", true) ||
+                                styleVal.contains("عنوان", true)
+                            ) {
+                                isHeading = true
+                            }
+                        }
+                        "w:t", "t" -> {
+                            if (inParagraph) {
+                                paraText.append(parser.nextText())
+                            }
+                        }
+                        "w:br", "br" -> if (inParagraph) paraText.append("\n")
+                        "w:tab", "tab" -> if (inParagraph) paraText.append(" ")
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (parser.name == "w:p" || parser.name == "p") {
+                        val line = paraText.toString().trim()
+                        if (line.isNotEmpty()) {
+                            if (isHeading && line.length <= 100) {
+                                sb.append("## ").append(line).append("\n\n")
+                            } else {
+                                sb.append(line).append("\n\n")
+                            }
+                        }
+                        inParagraph = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return sb.toString()
+    }
+
+    private fun findOpfPath(containerXml: ByteArray): String? = runCatching {
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(containerXml), "UTF-8")
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG && parser.name == "rootfile") {
+                val path = parser.getAttributeValue(null, "full-path")
+                if (!path.isNullOrBlank()) return@runCatching path
+            }
+            event = parser.next()
+        }
+        null
+    }.getOrNull()
+
+    private fun parseOpf(
+        opfBytes: ByteArray,
+        manifest: MutableMap<String, String>,
+        spineIds: MutableList<String>,
+        onTitle: (String) -> Unit
+    ) = runCatching {
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(opfBytes), "UTF-8")
+        var event = parser.eventType
+        while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                when (parser.name.lowercase()) {
+                    "dc:title", "title" -> {
+                        val t = parser.nextText().trim()
+                        if (t.isNotBlank()) onTitle(t)
+                    }
+                    "item" -> {
+                        val id = parser.getAttributeValue(null, "id")
+                        val href = parser.getAttributeValue(null, "href")
+                        if (!id.isNullOrBlank() && !href.isNullOrBlank()) {
+                            manifest[id] = href
+                        }
+                    }
+                    "itemref" -> {
+                        val idref = parser.getAttributeValue(null, "idref")
+                        if (!idref.isNullOrBlank()) spineIds.add(idref)
+                    }
+                }
+            }
+            event = parser.next()
+        }
+    }
+
+    private fun parseNcxTitles(ncxBytes: ByteArray, baseDir: String, out: MutableMap<String, String>) = runCatching {
+        val parser = Xml.newPullParser()
+        parser.setInput(ByteArrayInputStream(ncxBytes), "UTF-8")
+        var event = parser.eventType
+        var currentLabel = ""
+        var inLabel = false
+        while (event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> when (parser.name.lowercase()) {
+                    "navlabel" -> {
+                        inLabel = true
+                        currentLabel = ""
+                    }
+                    "text" -> if (inLabel) {
+                        currentLabel = parser.nextText().trim()
+                    }
+                    "content" -> {
+                        val src = parser.getAttributeValue(null, "src")?.substringBefore('#')
+                        if (!src.isNullOrBlank() && currentLabel.isNotBlank()) {
+                            val full = if (baseDir.isNotEmpty()) "$baseDir/$src" else src
+                            out.putIfAbsent(full.replace(Regex("/+"), "/"), currentLabel)
+                            out.putIfAbsent(src, currentLabel)
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> if (parser.name.equals("navlabel", true)) inLabel = false
+            }
+            event = parser.next()
+        }
+    }
+
+    private fun stripHtmlToText(html: String): String {
+        val noScripts = html
+            .replace(Regex("(?is)<(script|style|head).*?>.*?</\\1>"), " ")
+            .replace(Regex("(?i)</?(p|div|br|h[1-6]|li|tr|blockquote)[^>]*>"), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+        val decoded = noScripts
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+        return TextChunker.normalizeText(decoded)
+    }
+
+    private fun extractHtmlTitle(html: String): String? {
+        val hMatch = Regex("(?is)<h[1-3][^>]*>(.*?)</h[1-3]>").find(html)?.groupValues?.get(1)
+        val clean = hMatch?.replace(Regex("<[^>]+>"), "")?.trim()
+        return clean?.takeIf { it.length in 2..90 }
+    }
+
+    private fun detectFormat(ext: String, mime: String): DocumentFormat = when {
+        ext == "pdf" || mime == "application/pdf" -> DocumentFormat.PDF
+        ext == "epub" || mime.contains("epub") -> DocumentFormat.EPUB
+        ext == "docx" || mime.contains("wordprocessingml") -> DocumentFormat.DOCX
+        ext == "md" || ext == "markdown" || mime == "text/markdown" -> DocumentFormat.MD
+        mime.startsWith("image/") || ext in setOf("png", "jpg", "jpeg", "webp", "bmp") -> DocumentFormat.IMAGE
+        else -> DocumentFormat.TXT
+    }
+
+    private fun queryFileMeta(uri: Uri): Pair<String, Long> {
+        var name = "document"
+        var size = 0L
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+        return name to size
+    }
+
+    private fun copyUriToCache(uri: Uri, targetName: String): File {
+        val outFile = File(context.cacheDir, targetName)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(outFile).use { output ->
+                input.copyTo(output, bufferSize = 16 * 1024)
+            }
+        } ?: error("تعذر الوصول إلى الملف المحدد.")
+        return outFile
+    }
+
+    private fun readStreamSafely(input: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read == -1) break
+            val allowed = minOf(read, maxBytes - total)
+            if (allowed > 0) {
+                out.write(buf, 0, allowed)
+                total += allowed
+            }
+            if (total >= maxBytes) break
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    companion object {
+        private const val LARGE_FILE_WARNING_BYTES = 18L * 1024 * 1024
+        private const val MAX_SAFE_BYTES = 80L * 1024 * 1024
+        private const val MAX_EPUB_UNCOMPRESSED_BYTES = 60L * 1024 * 1024
+        private const val MAX_TEXT_READ_BYTES = 20 * 1024 * 1024
+
+        fun formatBytes(bytes: Long): String {
+            if (bytes <= 0) return "—"
+            val kb = bytes / 1024.0
+            if (kb < 1024) return "${kb.toInt()} KB"
+            val mb = kb / 1024.0
+            return String.format("%.1f MB", mb)
+        }
+    }
+}

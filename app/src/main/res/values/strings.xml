@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">مُلَخِّص</string>
+    <string name="tab_summarize">تلخيص</string>
+    <string name="tab_library">المكتبة</string>
+    <string name="tab_settings">الإعدادات</string>
+    <string name="cd_settings">إعدادات الذكاء الاصطناعي</string>
+    <string name="cd_back">رجوع</string>
+    <string name="cd_copy">نسخ الملخص</string>
+    <string name="cd_export_md">تحميل بصيغة MD</string>
+    <string name="cd_export_txt">تحميل بصيغة TXT</string>
+    <string name="cd_resummarize">إعادة التلخيص بشكل مختلف</string>
+    <string name="cd_delete">حذف</string>
+    <string name="cd_toggle_key">إظهار أو إخفاء المفتاح</string>
+    <string name="cd_hero_art">لوحة كتب مضيئة للتلخيص الليلي</string>
+    <string name="cd_pick_file">اختيار ملف للتلخيص</string>
+    <string name="cd_pick_image">اختيار صورة لقراءتها بـ OCR</string>
+</resources>

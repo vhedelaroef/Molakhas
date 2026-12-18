@@ -1,0 +1,309 @@
+package com.example.data.ai
+
+import android.graphics.BitmapFactory
+import android.util.Log
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UnknownException
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+
+private const val TAG = "FirebaseAiService"
+private const val FAST_PRIMARY_TIMEOUT_MS = 28_000L
+private const val FALLBACK_TIMEOUT_MS = 40_000L
+private const val TEST_TIMEOUT_MS = 15_000L
+
+// Ultra-fast Flash-Lite as primary eliminates 15–45s thinking stalls and delivers near-instant Arabic streaming.
+private const val PRIMARY_FAST_MODEL = "gemini-3.5-flash-lite"
+private const val FALLBACK_QUALITY_MODEL = "gemini-4-hydrogen"
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
+
+class FirebaseAiService {
+
+    private fun createModel(
+        modelName: String,
+        level: ThinkingLevel,
+        systemInstructionText: String?,
+        maxOutputTokens: Int
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        systemInstruction = systemInstructionText?.takeIf { it.isNotBlank() }?.let {
+            content { text(it) }
+        },
+        generationConfig = generationConfig {
+            this.maxOutputTokens = maxOutputTokens.coerceIn(1024, 16384)
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+    )
+
+    private val defaultPrimaryModel by lazy {
+        createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, null, 4096)
+    }
+
+    private val defaultFallbackModel by lazy {
+        createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, null, 4096)
+    }
+
+    private fun isNonTransient(e: Throwable): Boolean {
+        val msg = buildCauseSummary(e).lowercase()
+        return "app check" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (isNonTransient(e)) return false
+        if (e is RequestTimeoutException || e is QuotaExceededException || e is UnknownException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private fun buildCauseSummary(e: Throwable): String {
+        val parts = mutableListOf<String>()
+        var current: Throwable? = e
+        var depth = 0
+        while (current != null && depth < 5) {
+            val detail = current.message?.takeIf { it.isNotBlank() }
+                ?: current.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: current.javaClass.simpleName
+            parts.add("${current.javaClass.simpleName}: $detail")
+            current = current.cause
+            depth++
+        }
+        return parts.joinToString(" <- ")
+    }
+
+    suspend fun testConnection(): String {
+        val model = createModel(
+            modelName = PRIMARY_FAST_MODEL,
+            level = ThinkingLevel.MINIMAL,
+            systemInstructionText = "أجب بكلمة واحدة فقط.",
+            maxOutputTokens = 1024
+        )
+        try {
+            return withTimeout(TEST_TIMEOUT_MS) {
+                val response = model.generateContent("قل: متصل")
+                response.text?.trim().orEmpty().ifEmpty { "متصل" }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Connection test timed out after ${TEST_TIMEOUT_MS}ms", e)
+            throw AiApiException("انتهت مهلة اختبار الاتصال (${TEST_TIMEOUT_MS / 1000} ث). تحقق من الشبكة وأعد المحاولة.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val cause = buildCauseSummary(e)
+            Log.e(TAG, "Connection test failed: $cause", e)
+            throw mapToAiApiException(e, cause)
+        }
+    }
+
+    private suspend fun runStreamWithUnaryFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
+        streamCall: suspend (GenerativeModel) -> String,
+        unaryFallbackCall: suspend (GenerativeModel) -> String
+    ): String {
+        var primaryError: Throwable? = null
+        try {
+            return withTimeout(primaryTimeoutMs) {
+                streamCall(primary)
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            primaryError = e
+            Log.w(TAG, "Fast primary ($PRIMARY_FAST_MODEL) timed out after ${primaryTimeoutMs}ms; trying $FALLBACK_QUALITY_MODEL (unary)")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            primaryError = e
+            Log.w(TAG, "Fast primary ($PRIMARY_FAST_MODEL) failed (${buildCauseSummary(e)}); trying $FALLBACK_QUALITY_MODEL (unary)")
+        }
+
+        return try {
+            withTimeout(fallbackTimeoutMs) {
+                unaryFallbackCall(fallback)
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            val primaryNote = primaryError?.let { " | السبب الأول: ${buildCauseSummary(it)}" }.orEmpty()
+            Log.e(TAG, "Fallback model ($FALLBACK_QUALITY_MODEL) timed out after ${fallbackTimeoutMs}ms$primaryNote", e)
+            throw AiApiException(
+                "انتهت مهلة انتظار Gemini المدمج. جرّب تحديد نطاق أصغر أو التحقق من سرعة الإنترنت."
+            )
+        }
+    }
+
+    suspend fun generateText(
+        systemPrompt: String,
+        userPrompt: String,
+        maxOutputTokens: Int = 4096,
+        onStreamDelta: (String) -> Unit = {}
+    ): String {
+        val safeMaxTokens = maxOutputTokens.coerceIn(1024, 16384)
+        val trimmedUserPrompt = userPrompt.trim()
+        if (trimmedUserPrompt.isEmpty()) {
+            throw AiApiException("النص المرسل للتلخيص فارغ.")
+        }
+
+        val primaryTimeout = when {
+            safeMaxTokens >= 16384 -> 95_000L
+            safeMaxTokens >= 8192 -> 65_000L
+            else -> FAST_PRIMARY_TIMEOUT_MS
+        }
+        val fallbackTimeout = when {
+            safeMaxTokens >= 16384 -> 115_000L
+            safeMaxTokens >= 8192 -> 85_000L
+            else -> FALLBACK_TIMEOUT_MS
+        }
+
+        val primary = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
+            defaultPrimaryModel
+        } else {
+            createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
+        }
+        val fallback = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
+            defaultFallbackModel
+        } else {
+            createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
+        }
+
+        try {
+            return runStreamWithUnaryFallback(
+                primary = primary,
+                fallback = fallback,
+                primaryTimeoutMs = primaryTimeout,
+                fallbackTimeoutMs = fallbackTimeout,
+                streamCall = { model ->
+                    val accumulated = StringBuilder()
+                    model.generateContentStream(trimmedUserPrompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            accumulated.append(delta)
+                            onStreamDelta(accumulated.toString())
+                        }
+                    }
+                    accumulated.toString().trim().ifEmpty {
+                        throw AiApiException("أعاد النموذج استجابة فارغة.")
+                    }
+                },
+                unaryFallbackCall = { model ->
+                    val response = model.generateContent(trimmedUserPrompt)
+                    val text = response.text?.trim().orEmpty().ifEmpty {
+                        throw AiApiException("أعاد النموذج البديل استجابة فارغة.")
+                    }
+                    onStreamDelta(text)
+                    text
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val causeSummary = buildCauseSummary(e)
+            Log.e(TAG, "Firebase AI generation failed: $causeSummary", e)
+            throw mapToAiApiException(e, causeSummary)
+        }
+    }
+
+    suspend fun extractTextFromImage(jpegBytes: ByteArray): String {
+        val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
+            ?: throw AiApiException("تعذر قراءة بيانات الصورة لاستخراج النص.")
+        val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
+        val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 4096)
+        val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 4096)
+
+        try {
+            val prompt: Content = content {
+                image(bitmap)
+                text("استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً.")
+            }
+            return runStreamWithUnaryFallback(
+                primary = primary,
+                fallback = fallback,
+                primaryTimeoutMs = FAST_PRIMARY_TIMEOUT_MS,
+                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                streamCall = { model ->
+                    val accumulated = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            accumulated.append(delta)
+                        }
+                    }
+                    accumulated.toString().trim()
+                },
+                unaryFallbackCall = { model ->
+                    model.generateContent(prompt).text?.trim().orEmpty()
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val causeSummary = buildCauseSummary(e)
+            Log.e(TAG, "Firebase AI OCR failed: $causeSummary", e)
+            throw mapToAiApiException(e, causeSummary)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun mapToAiApiException(e: Exception, causeSummary: String): AiApiException {
+        val lower = causeSummary.lowercase()
+        val isRate = e is QuotaExceededException || lower.contains("429") || lower.contains("quota")
+        val isAppCheck = lower.contains("403") || lower.contains("app check")
+        val displayCause = e.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: e.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: "تعذر الاتصال بخدمة Gemini المدمجة."
+        return AiApiException(
+            message = when {
+                isRate -> "وصلنا مؤقتاً إلى حد الطلبات المجاني (429). انتظر قليلاً وأعد المحاولة."
+                isAppCheck -> "فشل التحقق من App Check (403). تأكد من اتصال الإنترنت وإعادة فتح التطبيق."
+                else -> "خطأ في Gemini المدمج: $displayCause"
+            },
+            isRateLimit = isRate,
+            isQuotaOrAuth = isAppCheck
+        )
+    }
+
+    val activeModelLabel: String
+        get() = "$PRIMARY_FAST_MODEL (فائق السرعة)"
+}

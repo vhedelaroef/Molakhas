@@ -37,8 +37,8 @@ class ApiSettingsStore(context: Context) {
         return ApiSettings(
             activeProvider = activeProvider,
             configs = configs,
-            maxChunkWords = prefs.getInt(KEY_MAX_CHUNK_WORDS, 2200).coerceIn(1000, 12000),
-            delayBetweenRequestsSec = prefs.getInt(KEY_DELAY_SEC, 0).coerceIn(0, 15),
+            maxChunkWords = prefs.getInt(KEY_MAX_CHUNK_WORDS, 2200).coerceIn(1000, 25000),
+            delayBetweenRequestsSec = prefs.getInt(KEY_DELAY_SEC, 0).coerceIn(0, 30),
             summaryFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 15.5f).coerceIn(13f, 22f)
         )
     }

@@ -116,7 +116,7 @@ class DocumentParser(private val context: Context) {
         onProgress: (String) -> Unit
     ): ParsedDocument {
         ensurePdfBox()
-        val tempFile = copyUriToCache(uri, "mulakhis_tmp.pdf")
+        val tempFile = copyUriToCache(uri, "mulakhis_tmp_${UUID.randomUUID()}.pdf")
         try {
             PDDocument.load(tempFile).use { doc ->
                 if (doc.isEncrypted) {
@@ -228,7 +228,7 @@ class DocumentParser(private val context: Context) {
         fun traverse(item: PDOutlineItem?) {
             var current = item
             var safety = 0
-            while (current != null && safety++ < 400) {
+            while (current != null && safety++ < 2500) {
                 val title = current.title?.trim().orEmpty()
                 val destPage = runCatching { current.findDestinationPage(doc) }.getOrNull()
                 if (destPage != null && title.isNotBlank()) {
@@ -467,7 +467,11 @@ class DocumentParser(private val context: Context) {
     ): ParsedDocument {
         val raw = try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                readStreamSafely(stream, MAX_TEXT_READ_BYTES)
+                val (text, truncated) = readStreamSafely(stream, MAX_TEXT_READ_BYTES)
+                if (truncated) {
+                    warnings.add("حجم الملف النصي تجاوز ${formatBytes(MAX_TEXT_READ_BYTES.toLong())} وتمت قراءة الجزء الأول منه حفاظاً على ذاكرة الهاتف.")
+                }
+                text
             }.orEmpty()
         } catch (e: Exception) {
             warnings.add("تعذرت قراءة الملف النصي: ${e.localizedMessage}")
@@ -745,10 +749,11 @@ class DocumentParser(private val context: Context) {
         return outFile
     }
 
-    private fun readStreamSafely(input: InputStream, maxBytes: Int): String {
+    private fun readStreamSafely(input: InputStream, maxBytes: Int): Pair<String, Boolean> {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0
+        var truncated = false
         while (true) {
             val read = input.read(buf)
             if (read == -1) break
@@ -757,16 +762,19 @@ class DocumentParser(private val context: Context) {
                 out.write(buf, 0, allowed)
                 total += allowed
             }
-            if (total >= maxBytes) break
+            if (total >= maxBytes) {
+                truncated = input.read() != -1
+                break
+            }
         }
-        return out.toString(Charsets.UTF_8.name())
+        return out.toString(Charsets.UTF_8.name()) to truncated
     }
 
     companion object {
-        private const val LARGE_FILE_WARNING_BYTES = 18L * 1024 * 1024
-        private const val MAX_SAFE_BYTES = 80L * 1024 * 1024
-        private const val MAX_EPUB_UNCOMPRESSED_BYTES = 60L * 1024 * 1024
-        private const val MAX_TEXT_READ_BYTES = 20 * 1024 * 1024
+        private const val LARGE_FILE_WARNING_BYTES = 60L * 1024 * 1024
+        private const val MAX_SAFE_BYTES = 250L * 1024 * 1024
+        private const val MAX_EPUB_UNCOMPRESSED_BYTES = 200L * 1024 * 1024
+        private const val MAX_TEXT_READ_BYTES = 60 * 1024 * 1024
 
         fun formatBytes(bytes: Long): String {
             if (bytes <= 0) return "—"

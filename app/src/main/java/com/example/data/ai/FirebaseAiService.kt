@@ -289,16 +289,18 @@ class FirebaseAiService {
     private fun mapToAiApiException(e: Exception, causeSummary: String): AiApiException {
         val lower = causeSummary.lowercase()
         val isRate = e is QuotaExceededException || lower.contains("429") || lower.contains("quota")
-        val isAppCheck = lower.contains("403") || lower.contains("app check") || lower.contains("attestation")
+        val isAppCheck = lower.contains("403") || lower.contains("app check") || lower.contains("attestation") || lower.contains("recaptcha") || lower.contains("permission")
         val isMissingConfig = lower.contains("default firebaseapp") || lower.contains("firebase app") || lower.contains("not initialized")
+        val isNetwork = lower.contains("unable to resolve host") || lower.contains("failed to connect") || lower.contains("network") || lower.contains("firewall") || lower.contains("ssl")
         val displayCause = e.cause?.localizedMessage?.takeIf { it.isNotBlank() }
             ?: e.localizedMessage?.takeIf { it.isNotBlank() }
             ?: "تعذر الاتصال بخدمة Gemini المدمجة."
         return AiApiException(
             message = when {
-                isRate -> "وصلنا مؤقتاً إلى حد الطلبات المجاني (429). انتظر قليلاً وأعد المحاولة."
-                isAppCheck -> "فشل التحقق من Firebase App Check (403) في نسخة الهاتف. السبب: $displayCause\nيمكنك إدخال مفتاح API مجاني من تبويب «الإعدادات»."
-                isMissingConfig -> "ملف إعدادات Firebase غير مفعّل في هذه النسخة ($displayCause). أضف مفتاح API مجانياً من تبويب «الإعدادات»."
+                isRate -> "خادم Gemini أعاد حد طلبات مؤقت (429). انتظر قليلاً وأعد المحاولة أو استخدم مفتاحك الشخصي من الإعدادات."
+                isAppCheck -> "حجب خادم Firebase الطلب عبر App Check (403) — يحدث هذا غالباً في نسخ APK المثبتة خارج AI Studio أو عند عدم تطابق شهادة التوقيع.\nالسبب: $displayCause\nالحل المضمون: افتح «الإعدادات» واختر «Gemini API (مفتاح خاص)» وضع مفتاحك الشخصي لتجاوز Firebase تماماً."
+                isMissingConfig -> "ملف إعدادات Firebase غير مفعّل في هذه النسخة ($displayCause). اختر «Gemini API (مفتاح خاص)» من «الإعدادات»."
+                isNetwork -> "مشكلة اتصال أو جدار حماية/شبكة تمنع الوصول إلى خادم Firebase ($displayCause). تحقق من الإنترنت أو جرّب إيقاف مانع الإعلانات/VPN."
                 else -> "خطأ في Gemini المدمج: $displayCause"
             },
             isRateLimit = isRate,

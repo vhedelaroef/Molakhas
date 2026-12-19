@@ -190,7 +190,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                             onProgress(
                                 PipelineProgress(
                                     stage = PipelineStage.SUMMARIZING_CHUNKS,
-                                    statusText = "انتظار احترام حدود المجاني ($rem ث)",
+                                    statusText = "انتظار مؤقت اختياري ($rem ث)",
                                     detailText = "تم إنجاز $displayIdx من $totalChunks أجزاء",
                                     currentChunk = displayIdx,
                                     totalChunks = totalChunks,
@@ -358,12 +358,12 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
     ): String {
         var accumulated = draftMarkdown.trim()
         val minAcceptableWords = (targetWordsGoal * 0.80).toInt().coerceAtLeast(80)
-        val maxExpansionRounds = 2
+        val maxExpansionRounds = 4
         var round = 1
 
-        // Keep source snippet bounded for continuation calls
-        val boundedSource = if (sourceContext.length > 18_000) {
-            sourceContext.take(18_000) + "\n...(تم اختصار بقية النص المرجعي)"
+        // Generous source context window for accurate continuation passes
+        val boundedSource = if (sourceContext.length > 120_000) {
+            sourceContext.take(120_000) + "\n...(تم اختصار بقية النص المرجعي فقط)"
         } else {
             sourceContext
         }
@@ -492,7 +492,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             chunkIdx = displayIdx,
             totalChunks = totalChunks,
             fraction = fraction,
-            maxOutputTokens = if (preserveRichDetails) 6144 else 4096
+            maxOutputTokens = if (preserveRichDetails) 8192 else 4096
         )
     }
 
@@ -508,7 +508,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         maxOutputTokens: Int = 4096,
         onStreamDelta: (String) -> Unit = {}
     ): String {
-        val maxRetries = 2
+        val maxRetries = 3
         var attempt = 0
         while (true) {
             try {
@@ -521,12 +521,16 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 )
             } catch (e: AiApiException) {
                 if (e.isRateLimit && attempt < maxRetries) {
-                    val waitSec = if (attempt == 0) 8 else 18
+                    val waitSec = when (attempt) {
+                        0 -> 8
+                        1 -> 18
+                        else -> 30
+                    }
                     waitSeconds(waitSec) { rem ->
                         onProgress(
                             PipelineProgress(
                                 stage = baseStage,
-                                statusText = "تم الوصول لحد المجاني (429) • إعادة المحاولة خلال $rem ث",
+                                statusText = "الخادم طلب انتظاراً مؤقتاً (429) • إعادة المحاولة خلال $rem ث",
                                 detailText = "محاولة ${attempt + 1} من $maxRetries",
                                 currentChunk = chunkIdx,
                                 totalChunks = totalChunks,

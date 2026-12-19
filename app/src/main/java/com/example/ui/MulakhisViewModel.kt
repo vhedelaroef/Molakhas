@@ -147,12 +147,12 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateMaxChunkWords(words: Int) {
-        val safe = words.coerceIn(1000, 12000)
+        val safe = words.coerceIn(1000, 25000)
         updateAndPersistSettings { it.copy(maxChunkWords = safe) }
     }
 
     fun updateDelaySeconds(sec: Int) {
-        updateAndPersistSettings { it.copy(delayBetweenRequestsSec = sec.coerceIn(0, 15)) }
+        updateAndPersistSettings { it.copy(delayBetweenRequestsSec = sec.coerceIn(0, 30)) }
     }
 
     fun updateFontSize(sp: Float) {
@@ -296,7 +296,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         }
 
         val uri = Uri.parse(uriStr)
-        val targets = doc.scannedPageIndices.take(MAX_OCR_PAGES_PER_RUN)
+        val targets = doc.scannedPageIndices
         if (targets.isEmpty()) return
 
         activeJob?.cancel()
@@ -318,7 +318,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                             pipelineProgress = PipelineProgress(
                                 stage = PipelineStage.OCR_PROCESSING,
                                 statusText = "قراءة OCR للصفحة ${idx + 1} من ${targets.size}",
-                                detailText = "باستخدام ${settings.effectiveModel} (قد يتأثر بحدود المجاني)",
+                                detailText = "باستخدام ${settings.effectiveModel}",
                                 currentChunk = idx + 1,
                                 totalChunks = targets.size,
                                 fraction = (idx.toFloat() / targets.size.toFloat()).coerceIn(0.08f, 0.95f)
@@ -352,9 +352,6 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val newWarnings = doc.warnings.toMutableList()
-                if (doc.scannedPageIndices.size > MAX_OCR_PAGES_PER_RUN) {
-                    newWarnings.add("لأسباب تتعلق بحدود المجاني، عولجت أول $MAX_OCR_PAGES_PER_RUN صفحة مصورة فقط من أصل ${doc.scannedPageIndices.size}.")
-                }
                 val remainingScanned = doc.scannedPageIndices.filter { pIdx ->
                     val txt = updatedPages.getOrNull(pIdx).orEmpty()
                     txt.count { !it.isWhitespace() } < 25
@@ -429,6 +426,15 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun clearSelectedChunks() {
         _uiState.update { it.copy(selectedChunkIndices = emptySet()) }
+    }
+
+    fun selectFirstNChunks(count: Int) {
+        _uiState.update { state ->
+            val chunks = state.document?.chunks.orEmpty()
+            val safeCount = count.coerceIn(0, chunks.size)
+            val chosen = chunks.take(safeCount).map { it.index }.toSet()
+            state.copy(selectedChunkIndices = chosen)
+        }
     }
 
     fun setRange(start: String, end: String) {
@@ -524,7 +530,12 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         val doc = state.document ?: return
         val (chunks, scopeLabel) = computeEffectiveChunks(state)
         if (chunks.isEmpty()) {
-            _uiState.update { it.copy(errorMessage = "لا يوجد نص محدد في النطاق المختار للتلخيص.") }
+            val rangeHint = if (state.scopeMode == ScopeMode.RANGE && doc.format == DocumentFormat.PDF) {
+                "النطاق المحدد (${scopeLabel}) لا يحتوي على نص قابل للنسخ — قد تكون هذه الصفحات مصورة (جرّب زر OCR)."
+            } else {
+                "لا يوجد نص محدد في النطاق المختار للتلخيص."
+            }
+            _uiState.update { it.copy(errorMessage = rangeHint) }
             return
         }
         lastSummarizedChunks = chunks
@@ -707,9 +718,5 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun canResummarizeSameScope(): Boolean {
         return _uiState.value.document != null && lastSummarizedChunks.isNotEmpty()
-    }
-
-    companion object {
-        private const val MAX_OCR_PAGES_PER_RUN = 15
     }
 }

@@ -110,7 +110,7 @@ fun SettingsContent(
         // Provider Selector Cards
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "اختر المزود النشط (أولوية للمجاني)",
+                text = "اختر المزود النشط (بدون قيود داخل التطبيق)",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -455,10 +455,10 @@ fun SettingsContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // Free-Tier Rate Limit & Map-Reduce Controls
+        // Performance & Map-Reduce Controls
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "ضبط المعالجة المرحلية وحماية الحدود المجانية",
+                text = "ضبط المعالجة المرحلية والأداء الشخصي",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -486,16 +486,16 @@ fun SettingsContent(
                             )
                         }
                         Slider(
-                            value = settings.maxChunkWords.toFloat(),
-                            onValueChange = { onUpdateMaxChunkWords((it / 250f).roundToInt() * 250) },
-                            valueRange = 1000f..8000f,
+                            value = settings.maxChunkWords.toFloat().coerceIn(1000f, 25000f),
+                            onValueChange = { onUpdateMaxChunkWords((it / 500f).roundToInt() * 500) },
+                            valueRange = 1000f..25000f,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
                                 activeTrackColor = MaterialTheme.colorScheme.primary
                             )
                         )
                         Text(
-                            "أجزاء أصغر تناسب الموديلات المجانية ذات نافذة السياق المحدودة.",
+                            "التطبيق لا يفرض أي حد على عدد الصفحات أو الفصول؛ الأجزاء الأكبر تعني طلبات أقل وسرعة أعلى.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -509,15 +509,15 @@ fun SettingsContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("الانتظار بين الأجزاء (لتجنب 429)", style = MaterialTheme.typography.bodyMedium)
+                            Text("الانتظار الاختياري بين الأجزاء", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "${settings.delayBetweenRequestsSec} ثانية",
+                                if (settings.delayBetweenRequestsSec == 0) "بدون انتظار" else "${settings.delayBetweenRequestsSec} ثانية",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
                         Slider(
-                            value = settings.delayBetweenRequestsSec.toFloat(),
+                            value = settings.delayBetweenRequestsSec.toFloat().coerceIn(0f, 10f),
                             onValueChange = { onUpdateDelaySeconds(it.roundToInt()) },
                             valueRange = 0f..10f,
                             steps = 9,
@@ -525,6 +525,11 @@ fun SettingsContent(
                                 thumbColor = MaterialTheme.colorScheme.secondary,
                                 activeTrackColor = MaterialTheme.colorScheme.secondary
                             )
+                        )
+                        Text(
+                            "اتركه على «بدون انتظار» لأقصى سرعة، وزِده فقط لو فرض خادم المزود نفسه حداً في الدقيقة (429).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -544,9 +549,9 @@ fun SettingsContent(
                             )
                         }
                         Slider(
-                            value = settings.summaryFontSizeSp,
+                            value = settings.summaryFontSizeSp.coerceIn(13f, 22f),
                             onValueChange = onUpdateFontSize,
-                            valueRange = 13f..21f,
+                            valueRange = 13f..22f,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
                                 activeTrackColor = MaterialTheme.colorScheme.primary

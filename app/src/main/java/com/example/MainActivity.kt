@@ -330,6 +330,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onToggleChunk = { viewModel.toggleChunkSelection(it) },
                             onSelectAllChunks = { viewModel.selectAllChunks() },
                             onClearSelectedChunks = { viewModel.clearSelectedChunks() },
+                            onSelectFirstNChunks = { viewModel.selectFirstNChunks(it) },
                             onRangeChange = { s, e -> viewModel.setRange(s, e) },
                             onStyleChange = { viewModel.setStyle(it) },
                             onLengthChange = { viewModel.setLength(it) },

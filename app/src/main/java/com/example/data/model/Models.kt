@@ -18,26 +18,27 @@ enum class AiProviderType(
 ) {
     BUILT_IN_GEMINI(
         displayNameAr = "Gemini المدمج (بدون مفتاح API)",
-        subtitleAr = "فائق السرعة • جاهز للعمل فوراً بدون مفاتيح",
+        subtitleAr = "فائق السرعة • يعمل عبر Firebase App Check",
         defaultBaseUrl = "",
         defaultModel = "gemini-3.5-flash-lite",
         supportsVision = true,
         requiresApiKey = false,
-        freeHintAr = "يعمل مباشرة عبر gemini-3.5-flash-lite فائق السرعة (بث فوري) مع تبديل تلقائي إلى gemini-4-hydrogen — يدعم OCR العربي والتلخيص المتوازي بدون أي مفتاح.",
+        freeHintAr = "يعمل عبر gemini-3.5-flash-lite مع تبديل تلقائي إلى gemini-4-hydrogen. في نسخ APK المثبتة خارج AI Studio، لو رفض Firebase التحقق (App Check/403) استخدم مفتاحك الشخصي من «Gemini API» بالأسفل لتفادي ذلك نهائياً.",
         presetModels = emptyList()
     ),
     GEMINI(
         displayNameAr = "Gemini API (مفتاح خاص)",
-        subtitleAr = "مفتاح خاص من Google AI Studio",
+        subtitleAr = "مباشر بدون Firebase — الأنسب للاستخدام الشخصي على الهاتف",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
-        defaultModel = "gemini-4-hydrogen",
+        defaultModel = "gemini-3.5-flash-lite",
         supportsVision = true,
         requiresApiKey = true,
-        freeHintAr = "اختياري: استخدم مفتاحك الشخصي من Google AI Studio إن أردت",
+        freeHintAr = "أكثر خيار موثوق على الهاتف لأنه يتجاوز Firebase App Check بالكامل. احصل على مفتاح من aistudio.google.com/apikey.",
         presetModels = listOf(
-            "gemini-4-hydrogen" to "Gemini 4 Hydrogen (الأفضل)",
             "gemini-3.5-flash-lite" to "Gemini 3.5 Flash-Lite (أسرع)",
-            "gemini-3.8-flash" to "Gemini 3.8 Flash"
+            "gemini-3.8-flash" to "Gemini 3.8 Flash (الأقوى)",
+            "gemini-flash-latest" to "Gemini Flash Latest (تلقائي)",
+            "gemini-4-hydrogen" to "Gemini 4 Hydrogen"
         )
     ),
     OPENROUTER(

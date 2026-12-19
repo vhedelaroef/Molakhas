@@ -121,6 +121,7 @@ fun HomeScreen(
     onToggleChunk: (Int) -> Unit,
     onSelectAllChunks: () -> Unit,
     onClearSelectedChunks: () -> Unit,
+    onSelectFirstNChunks: (Int) -> Unit,
     onRangeChange: (String, String) -> Unit,
     onStyleChange: (SummaryStyle) -> Unit,
     onLengthChange: (SummaryLength) -> Unit,
@@ -210,6 +211,7 @@ fun HomeScreen(
                             onToggleChunk = onToggleChunk,
                             onSelectAll = onSelectAllChunks,
                             onClearAll = onClearSelectedChunks,
+                            onSelectFirstN = onSelectFirstNChunks,
                             onRangeChange = onRangeChange
                         )
                     }
@@ -265,7 +267,7 @@ fun HomeScreen(
                     Text(
                         text = when {
                             document == null -> "ارفع كتاباً أو ملفاً للبدء"
-                            !settings.hasValidKeyOrLocal -> "اضبط مفتاح API المجاني للبدء"
+                            !settings.hasValidKeyOrLocal -> "اضبط مفتاح API للبدء"
                             effectiveSelectedChunks.isEmpty() -> "حدد فصلاً أو نطاقاً واحداً على الأقل"
                             effectiveSelectedChunks.size > 1 -> "ابدأ التلخيص المرحلي (${effectiveSelectedChunks.size} أجزاء)"
                             else -> "ابدأ التلخيص الآن"
@@ -771,11 +773,13 @@ private fun ScopeSelectorCard(
     onToggleChunk: (Int) -> Unit,
     onSelectAll: () -> Unit,
     onClearAll: () -> Unit,
+    onSelectFirstN: (Int) -> Unit,
     onRangeChange: (String, String) -> Unit
 ) {
     val selectedWords = effectiveChunks.sumOf { it.wordCount }
     val selectedTokens = effectiveChunks.sumOf { it.estimatedTokens }
     val willMapReduce = effectiveChunks.size > 1 || selectedWords > maxChunkWords
+    var customChapterCount by remember(document.id) { mutableStateOf("") }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -788,7 +792,7 @@ private fun ScopeSelectorCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "نطاق التلخيص",
+                text = "نطاق التلخيص (عدد الصفحات أو الفصول)",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -810,7 +814,10 @@ private fun ScopeSelectorCard(
             }
 
             AnimatedVisibility(visible = scopeMode == ScopeMode.CHAPTERS) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val chapterPresets = remember(document.chunks.size) {
+                    listOf(1, 2, 3, 5, 10).filter { it < document.chunks.size }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -827,6 +834,71 @@ private fun ScopeSelectorCard(
                             }
                             TextButton(onClick = onClearAll) {
                                 Text("إلغاء", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    // Quick "first N chapters" picker
+                    if (document.chunks.size > 1) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "تحديد سريع لأول عدة فصول:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (chapterPresets.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    chapterPresets.forEach { count ->
+                                        val isMatch = selectedChunkIndices == (1..count).toSet()
+                                        FilterChip(
+                                            selected = isMatch,
+                                            onClick = { onSelectFirstN(count) },
+                                            label = { Text("أول $count") },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("first_n_chapters_$count"),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = customChapterCount,
+                                    onValueChange = { customChapterCount = it.filter(Char::isDigit).take(4) },
+                                    label = { Text("عدد فصول من البداية (حتى ${document.chunks.size})") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("custom_chapter_count_input")
+                                )
+                                Button(
+                                    onClick = {
+                                        val n = customChapterCount.toIntOrNull() ?: return@Button
+                                        if (n > 0) onSelectFirstN(n)
+                                    },
+                                    enabled = (customChapterCount.toIntOrNull() ?: 0) > 0,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("apply_chapter_count_button"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("تحديد")
+                                }
                             }
                         }
                     }
@@ -883,23 +955,84 @@ private fun ScopeSelectorCard(
             AnimatedVisibility(visible = scopeMode == ScopeMode.RANGE) {
                 val isPdfPages = document.format == DocumentFormat.PDF && document.pageTexts.isNotEmpty()
                 val maxNum = if (isPdfPages) document.totalPages else document.chunks.size
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (isPdfPages) {
-                            "حدد نطاق الصفحات (من 1 إلى $maxNum)"
-                        } else {
-                            "حدد نطاق الأجزاء/الفصول (من 1 إلى $maxNum)"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                val presets = remember(isPdfPages, maxNum) {
+                    val base = if (isPdfPages) listOf(5, 10, 20, 50, 100) else listOf(1, 2, 3, 5, 10)
+                    base.filter { it in 1 until maxNum }
+                }
+                val sRaw = rangeStart.toIntOrNull() ?: 1
+                val eRaw = rangeEnd.toIntOrNull() ?: sRaw
+                val lo = minOf(sRaw, eRaw).coerceIn(1, maxNum.coerceAtLeast(1))
+                val hi = maxOf(sRaw, eRaw).coerceIn(lo, maxNum.coerceAtLeast(1))
+                val spanCount = (hi - lo + 1).coerceAtLeast(0)
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isPdfPages) {
+                                "حدد نطاق الصفحات (من 1 إلى $maxNum)"
+                            } else {
+                                "حدد نطاق الأجزاء/الفصول (من 1 إلى $maxNum)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = if (isPdfPages) "$spanCount صفحة" else "$spanCount جزء",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (presets.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "سريع:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            presets.forEach { count ->
+                                val selected = lo == 1 && hi == count
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onRangeChange("1", count.toString()) },
+                                    label = {
+                                        Text(if (isPdfPages) "أول $count ص" else "أول $count")
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("range_preset_$count"),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OutlinedTextField(
                             value = rangeStart,
-                            onValueChange = { onRangeChange(it.filter(Char::isDigit), rangeEnd) },
+                            onValueChange = { onRangeChange(it.filter(Char::isDigit).take(5), rangeEnd) },
                             label = { Text(if (isPdfPages) "من صفحة" else "من جزء") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
@@ -910,7 +1043,7 @@ private fun ScopeSelectorCard(
                         )
                         OutlinedTextField(
                             value = rangeEnd,
-                            onValueChange = { onRangeChange(rangeStart, it.filter(Char::isDigit)) },
+                            onValueChange = { onRangeChange(rangeStart, it.filter(Char::isDigit).take(5)) },
                             label = { Text(if (isPdfPages) "إلى صفحة" else "إلى جزء") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,

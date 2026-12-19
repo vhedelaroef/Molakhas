@@ -75,6 +75,26 @@ class MultiProviderAiClient {
         }
     }
 
+    private fun findSavedFallbackProvider(
+        settings: ApiSettings,
+        requireVision: Boolean = false
+    ): AiProviderType? {
+        val candidates = listOf(
+            AiProviderType.GEMINI,
+            AiProviderType.OPENROUTER,
+            AiProviderType.DEEPSEEK,
+            AiProviderType.CUSTOM
+        )
+        return candidates.firstOrNull { provider ->
+            if (requireVision && !provider.supportsVision) return@firstOrNull false
+            val cfg = settings.configs[provider] ?: return@firstOrNull false
+            val url = cfg.baseUrl.ifBlank { provider.defaultBaseUrl }
+            cfg.apiKey.isNotBlank() ||
+                (provider == AiProviderType.CUSTOM &&
+                    (url.contains("localhost") || url.contains("127.0.0.1") || url.contains("10.0.2.2")))
+        }
+    }
+
     suspend fun generateText(
         settings: ApiSettings,
         systemPrompt: String,
@@ -83,16 +103,31 @@ class MultiProviderAiClient {
         onStreamDelta: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
-            return@withContext firebaseAi.generateText(
-                systemPrompt = systemPrompt,
-                userPrompt = userPrompt,
-                maxOutputTokens = maxOutputTokens,
-                onStreamDelta = onStreamDelta
-            )
+            return@withContext try {
+                firebaseAi.generateText(
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    maxOutputTokens = maxOutputTokens,
+                    onStreamDelta = onStreamDelta
+                )
+            } catch (e: AiApiException) {
+                val fallbackProvider = if (e.isQuotaOrAuth || e.isRateLimit) {
+                    findSavedFallbackProvider(settings, requireVision = false)
+                } else null
+                if (fallbackProvider != null) {
+                    val fbSettings = settings.copy(activeProvider = fallbackProvider)
+                    when (fallbackProvider) {
+                        AiProviderType.GEMINI -> callGemini(fbSettings, systemPrompt, userPrompt, null, maxOutputTokens)
+                        else -> callOpenAiCompatible(fbSettings, systemPrompt, userPrompt, null, maxOutputTokens)
+                    }
+                } else {
+                    throw e
+                }
+            }
         }
         if (!settings.hasValidKeyOrLocal) {
             throw AiApiException(
-                "لم يتم ضبط مفتاح API للمزود ${settings.activeProvider.displayNameAr}. اختر «Gemini المدمج (بدون مفتاح)» من الإعدادات للعمل فوراً.",
+                "لم يتم ضبط مفتاح API للمزود ${settings.activeProvider.displayNameAr}. أضف مفتاحك في الإعدادات أو فعّل «Gemini المدمج».",
                 isQuotaOrAuth = true
             )
         }
@@ -114,26 +149,42 @@ class MultiProviderAiClient {
         settings: ApiSettings,
         jpegBytes: ByteArray
     ): String = withContext(Dispatchers.IO) {
+        val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
+        val usr = "استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً."
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
-            return@withContext firebaseAi.extractTextFromImage(jpegBytes)
+            return@withContext try {
+                firebaseAi.extractTextFromImage(jpegBytes)
+            } catch (e: AiApiException) {
+                val fallbackProvider = if (e.isQuotaOrAuth || e.isRateLimit) {
+                    findSavedFallbackProvider(settings, requireVision = true)
+                } else null
+                if (fallbackProvider != null) {
+                    val fbSettings = settings.copy(activeProvider = fallbackProvider)
+                    if (fallbackProvider == AiProviderType.GEMINI) {
+                        callGemini(fbSettings, sys, usr, jpegBytes, 8192)
+                    } else {
+                        callOpenAiCompatible(fbSettings, sys, usr, jpegBytes, 8192)
+                    }
+                } else {
+                    throw e
+                }
+            }
         }
         if (!settings.hasValidKeyOrLocal) {
             throw AiApiException(
-                "يتطلب OCR عبر الذكاء الاصطناعي تفعيل «Gemini المدمج (بدون مفتاح)» أو مفتاح رؤية في الإعدادات.",
+                "يتطلب OCR عبر الذكاء الاصطناعي تفعيل «Gemini المدمج» أو إدخال مفتاح رؤية في الإعدادات.",
                 isQuotaOrAuth = true
             )
         }
         if (!settings.activeProvider.supportsVision) {
             throw AiApiException(
-                "المزود الحالي (${settings.activeProvider.displayNameAr}) لا يدعم قراءة الصور (Vision OCR). حوّل إلى Gemini المدمج (بدون مفتاح)."
+                "المزود الحالي (${settings.activeProvider.displayNameAr}) لا يدعم قراءة الصور (Vision OCR). حوّل إلى Gemini API أو Gemini المدمج."
             )
         }
-        val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
-        val usr = "استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً."
         when (settings.activeProvider) {
             AiProviderType.BUILT_IN_GEMINI -> firebaseAi.extractTextFromImage(jpegBytes)
-            AiProviderType.GEMINI -> callGemini(settings, sys, usr, jpegBytes, 4096)
-            else -> callOpenAiCompatible(settings, sys, usr, jpegBytes, 4096)
+            AiProviderType.GEMINI -> callGemini(settings, sys, usr, jpegBytes, 8192)
+            else -> callOpenAiCompatible(settings, sys, usr, jpegBytes, 8192)
         }
     }
 
@@ -205,10 +256,14 @@ class MultiProviderAiClient {
             val sb = StringBuilder()
             if (contentParts != null) {
                 for (i in 0 until contentParts.length()) {
-                    sb.append(contentParts.getJSONObject(i).optString("text", ""))
+                    val part = contentParts.getJSONObject(i)
+                    if (part.optBoolean("thought", false)) continue
+                    sb.append(part.optString("text", ""))
                 }
             }
-            sb.toString().trim()
+            sb.toString().trim().ifEmpty {
+                throw AiApiException("لم يُعد Gemini أي نص لهذا الطلب.")
+            }
         }
     }
 
@@ -303,7 +358,7 @@ class MultiProviderAiClient {
                             httpCode = 404
                         )
                         429 -> throw AiApiException(
-                            "تجاوزت حد الاستخدام المجاني مؤقتاً (HTTP 429 Rate Limit). يُنصح بالانتظار قليلاً أو زيادة التأخير بين الأجزاء أو تجربة موديل مجاني بديل.",
+                            "الخادم أعاد حد طلبات مؤقت (HTTP 429). التطبيق لا يضع أي حد، لكن المزود نفسه يحدد عدد الطلبات في الدقيقة حسب خطتك — انتظر ثوانٍ أو زِد «الانتظار بين الأجزاء».",
                             httpCode = 429,
                             isRateLimit = true,
                             isQuotaOrAuth = true

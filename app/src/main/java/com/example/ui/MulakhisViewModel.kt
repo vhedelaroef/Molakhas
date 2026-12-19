@@ -4,8 +4,10 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.AiChapterDetector
 import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
+import com.example.data.ai.NetworkHelper
 import com.example.data.local.ApiSettingsStore
 import com.example.data.local.MulakhisDatabase
 import com.example.data.local.SummaryEntity
@@ -25,6 +27,7 @@ import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.parser.DocumentParser
+import com.example.data.parser.SampleDocuments
 import com.example.data.parser.TextChunker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -41,7 +44,8 @@ data class MainUiState(
     val settings: ApiSettings = ApiSettings(),
     val connectionTestState: ConnectionTestState = ConnectionTestState.Idle,
     val showSettingsSheet: Boolean = false,
-    val document: ParsedDocument? = null,
+    val loadedDocuments: List<ParsedDocument> = emptyList(),
+    val activeDocumentIds: Set<String> = emptySet(),
     val scopeMode: ScopeMode = ScopeMode.FULL,
     val selectedChunkIndices: Set<Int> = emptySet(),
     val rangeStart: String = "1",
@@ -53,16 +57,27 @@ data class MainUiState(
     val customInstructions: String = "",
     val pipelineProgress: PipelineProgress = PipelineProgress(),
     val isBusy: Boolean = false,
+    val isDetectingChapters: Boolean = false,
     val errorMessage: String? = null,
     val activeResult: ActiveSummaryResult? = null,
     val snackbarMessage: String? = null
-)
+) {
+    val activeDocuments: List<ParsedDocument>
+        get() = loadedDocuments.filter { it.id in activeDocumentIds }
+
+    val document: ParsedDocument?
+        get() = activeDocuments.singleOrNull()
+}
 
 class MulakhisViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsStore = ApiSettingsStore(application)
     private val parser = DocumentParser(application)
-    private val aiClient = MultiProviderAiClient()
+    private val aiClient = MultiProviderAiClient(
+        appContext = application,
+        networkStatusProvider = { NetworkHelper.checkStatus(application) }
+    )
+    private val chapterDetector = AiChapterDetector(aiClient)
     private val summarizer = MapReduceSummarizer(aiClient)
     private val summaryDao = MulakhisDatabase.getInstance(application).summaryDao()
 
@@ -75,6 +90,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var activeJob: Job? = null
+    private var lastSummarizedDoc: ParsedDocument? = null
     private var lastSummarizedChunks: List<DocumentChunk> = emptyList()
     private var lastSummarizedScopeLabel: String = ""
 
@@ -180,9 +196,12 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- Document Import & OCR ---
+    // --- Multi-Book & Multi-Image Document Import ---
 
-    fun handlePickedUri(uri: Uri) {
+    fun handlePickedUri(uri: Uri) = handlePickedUris(listOf(uri))
+
+    fun handlePickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
             try {
@@ -192,47 +211,78 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         errorMessage = null,
                         pipelineProgress = PipelineProgress(
                             stage = PipelineStage.EXTRACTING,
-                            statusText = "جارٍ استخراج النص من الملف...",
-                            fraction = 0.25f
+                            statusText = if (uris.size == 1) {
+                                "جارٍ استخراج النص من الملف..."
+                            } else {
+                                "جارٍ قراءة ${uris.size} ملفات..."
+                            },
+                            fraction = 0.2f
                         )
                     )
                 }
 
-                val parsed = parser.parseUri(
-                    uri = uri,
-                    maxChunkWords = _uiState.value.settings.maxChunkWords,
-                    onProgress = { msg ->
-                        _uiState.update { state ->
-                            val isChunking = msg.contains("تقسيم") || msg.contains("فصول")
-                            state.copy(
-                                pipelineProgress = PipelineProgress(
-                                    stage = if (isChunking) PipelineStage.CHUNKING else PipelineStage.EXTRACTING,
-                                    statusText = msg,
-                                    fraction = if (isChunking) 0.78f else 0.42f
+                val added = mutableListOf<ParsedDocument>()
+                uris.forEachIndexed { idx, uri ->
+                    val parsed = parser.parseUri(
+                        uri = uri,
+                        maxChunkWords = _uiState.value.settings.maxChunkWords,
+                        onProgress = { msg ->
+                            _uiState.update { state ->
+                                val isChunking = msg.contains("تقسيم") || msg.contains("فصول")
+                                val baseFraction = idx.toFloat() / uris.size.coerceAtLeast(1).toFloat()
+                                val stepSpan = 1f / uris.size.coerceAtLeast(1).toFloat()
+                                val prefix = if (uris.size > 1) "[${idx + 1}/${uris.size}] " else ""
+                                state.copy(
+                                    pipelineProgress = PipelineProgress(
+                                        stage = if (isChunking) PipelineStage.CHUNKING else PipelineStage.EXTRACTING,
+                                        statusText = "$prefix$msg",
+                                        fraction = (baseFraction + stepSpan * (if (isChunking) 0.8f else 0.45f)).coerceIn(0.1f, 0.96f)
+                                    )
                                 )
-                            )
+                            }
                         }
-                    }
-                )
-
-                val defaultEnd = if (parsed.format == DocumentFormat.PDF && parsed.totalPages > 0) {
-                    parsed.totalPages.toString()
-                } else {
-                    parsed.chunks.size.coerceAtLeast(1).toString()
+                    )
+                    added.add(parsed)
                 }
 
-                _uiState.update {
-                    it.copy(
-                        document = parsed,
-                        scopeMode = ScopeMode.FULL,
-                        selectedChunkIndices = parsed.chunks.map { c -> c.index }.toSet(),
-                        rangeStart = "1",
+                _uiState.update { state ->
+                    val mergedDocs = state.loadedDocuments + added
+                    val mergedActive = state.activeDocumentIds + added.map { it.id }
+                    val singleDoc = mergedDocs.filter { it.id in mergedActive }.singleOrNull()
+                    val defaultEnd = if (singleDoc != null) {
+                        if (singleDoc.format == DocumentFormat.PDF && singleDoc.totalPages > 0) {
+                            singleDoc.totalPages.toString()
+                        } else {
+                            singleDoc.chunks.size.coerceAtLeast(1).toString()
+                        }
+                    } else {
+                        state.rangeEnd
+                    }
+                    val nextSelectedChunks = singleDoc?.chunks?.map { c -> c.index }?.toSet()
+                        ?: state.selectedChunkIndices
+
+                    val snackMsg = when (added.size) {
+                        1 -> {
+                            val d = added.first()
+                            if (d.chunks.isNotEmpty()) {
+                                "تم إضافة «${d.title.take(24)}»: ${d.chunks.size} جزء • ${d.totalWords} كلمة"
+                            } else {
+                                "تم إضافة «${d.title.take(24)}»"
+                            }
+                        }
+                        else -> "تم إضافة ${added.size} كتب/ملفات بنجاح"
+                    }
+
+                    state.copy(
+                        loadedDocuments = mergedDocs,
+                        activeDocumentIds = mergedActive,
+                        scopeMode = if (mergedActive.size > 1) ScopeMode.FULL else ScopeMode.FULL,
+                        selectedChunkIndices = nextSelectedChunks,
+                        rangeStart = if (singleDoc != null) "1" else state.rangeStart,
                         rangeEnd = defaultEnd,
                         isBusy = false,
                         pipelineProgress = PipelineProgress(),
-                        snackbarMessage = if (parsed.chunks.isNotEmpty()) {
-                            "تم التحليل: ${parsed.chunks.size} جزء • ${parsed.totalWords} كلمة"
-                        } else null
+                        snackbarMessage = snackMsg
                     )
                 }
             } catch (_: CancellationException) {
@@ -249,31 +299,133 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun handlePickedImages(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isBusy = true,
+                        errorMessage = null,
+                        pipelineProgress = PipelineProgress(
+                            stage = PipelineStage.EXTRACTING,
+                            statusText = "جارٍ تجهيز ${uris.size} صورة للـ OCR...",
+                            fraction = 0.5f
+                        )
+                    )
+                }
+                val doc = parser.createMultiImageDocument(uris)
+                _uiState.update { state ->
+                    val mergedDocs = state.loadedDocuments + doc
+                    val mergedActive = state.activeDocumentIds + doc.id
+                    state.copy(
+                        loadedDocuments = mergedDocs,
+                        activeDocumentIds = mergedActive,
+                        scopeMode = ScopeMode.FULL,
+                        isBusy = false,
+                        pipelineProgress = PipelineProgress(),
+                        snackbarMessage = if (uris.size == 1) {
+                            "تمت إضافة الصورة — اضغط «استخراج النص (OCR)» لقراءتها"
+                        } else {
+                            "تمت إضافة ${uris.size} صور معاً — اضغط «استخراج النص (OCR)» لقراءتها كلها"
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pipelineProgress = PipelineProgress(),
+                        errorMessage = "تعذر تجهيز الصور: ${e.localizedMessage ?: "خطأ غير متوقع"}"
+                    )
+                }
+            }
+        }
+    }
+
     fun handleDirectText(title: String, body: String) {
         if (body.isBlank()) return
         val parsed = parser.parseDirectText(title, body, _uiState.value.settings.maxChunkWords)
-        _uiState.update {
-            it.copy(
-                document = parsed,
+        _uiState.update { state ->
+            val mergedDocs = state.loadedDocuments + parsed
+            val mergedActive = state.activeDocumentIds + parsed.id
+            val singleDoc = mergedDocs.filter { it.id in mergedActive }.singleOrNull()
+            state.copy(
+                loadedDocuments = mergedDocs,
+                activeDocumentIds = mergedActive,
                 scopeMode = ScopeMode.FULL,
-                selectedChunkIndices = parsed.chunks.map { c -> c.index }.toSet(),
+                selectedChunkIndices = singleDoc?.chunks?.map { c -> c.index }?.toSet() ?: emptySet(),
                 rangeStart = "1",
-                rangeEnd = parsed.chunks.size.coerceAtLeast(1).toString(),
+                rangeEnd = (singleDoc?.chunks?.size ?: 1).coerceAtLeast(1).toString(),
                 errorMessage = null,
-                snackbarMessage = "تم تقسيم النص إلى ${parsed.chunks.size} جزء (${parsed.totalWords} كلمة)"
+                snackbarMessage = "تمت إضافة النص (${parsed.chunks.size} جزء • ${parsed.totalWords} كلمة)"
             )
         }
     }
 
     fun loadSampleBook(sampleId: String) {
-        val sample = com.example.data.parser.SampleDocuments.books.firstOrNull { it.id == sampleId } ?: return
+        val sample = SampleDocuments.books.firstOrNull { it.id == sampleId } ?: return
         handleDirectText(sample.title, sample.rawText)
+    }
+
+    fun toggleDocumentActive(docId: String) {
+        _uiState.update { state ->
+            val nextActive = if (state.activeDocumentIds.contains(docId)) {
+                state.activeDocumentIds - docId
+            } else {
+                state.activeDocumentIds + docId
+            }
+            val singleDoc = state.loadedDocuments.filter { it.id in nextActive }.singleOrNull()
+            val nextEnd = if (singleDoc != null) {
+                if (singleDoc.format == DocumentFormat.PDF && singleDoc.totalPages > 0) {
+                    singleDoc.totalPages.toString()
+                } else {
+                    singleDoc.chunks.size.coerceAtLeast(1).toString()
+                }
+            } else {
+                state.rangeEnd
+            }
+            state.copy(
+                activeDocumentIds = nextActive,
+                scopeMode = if (nextActive.size >= 2) ScopeMode.FULL else state.scopeMode,
+                selectedChunkIndices = singleDoc?.chunks?.map { c -> c.index }?.toSet() ?: emptySet(),
+                rangeStart = "1",
+                rangeEnd = nextEnd,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun removeDocument(docId: String) {
+        _uiState.update { state ->
+            val remainingDocs = state.loadedDocuments.filterNot { it.id == docId }
+            val remainingActive = state.activeDocumentIds - docId
+            val finalActive = if (remainingActive.isEmpty() && remainingDocs.size == 1) {
+                setOf(remainingDocs.first().id)
+            } else {
+                remainingActive
+            }
+            val singleDoc = remainingDocs.filter { it.id in finalActive }.singleOrNull()
+            state.copy(
+                loadedDocuments = remainingDocs,
+                activeDocumentIds = finalActive,
+                selectedChunkIndices = singleDoc?.chunks?.map { c -> c.index }?.toSet() ?: emptySet(),
+                rangeStart = "1",
+                rangeEnd = singleDoc?.let { d ->
+                    if (d.format == DocumentFormat.PDF && d.totalPages > 0) d.totalPages.toString()
+                    else d.chunks.size.coerceAtLeast(1).toString()
+                } ?: "1",
+                errorMessage = null
+            )
+        }
     }
 
     fun clearDocument() {
         _uiState.update {
             it.copy(
-                document = null,
+                loadedDocuments = emptyList(),
+                activeDocumentIds = emptySet(),
                 selectedChunkIndices = emptySet(),
                 errorMessage = null,
                 pipelineProgress = PipelineProgress()
@@ -281,10 +433,19 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun runVisionOcr() {
-        val doc = _uiState.value.document ?: return
-        val uriStr = doc.sourceUriString ?: return
-        val settings = _uiState.value.settings
+    // --- Vision OCR (supports multi-image & scanned PDFs) ---
+
+    fun runVisionOcr(docId: String? = null) {
+        val state = _uiState.value
+        val doc = if (docId != null) {
+            state.loadedDocuments.firstOrNull { it.id == docId }
+        } else {
+            state.activeDocuments.firstOrNull { it.scannedPageIndices.isNotEmpty() && it.allSourceUris.isNotEmpty() }
+        } ?: return
+
+        val uris = doc.allSourceUris.map { Uri.parse(it) }
+        if (uris.isEmpty()) return
+        val settings = state.settings
 
         if (!settings.hasValidKeyOrLocal || !settings.activeProvider.supportsVision) {
             _uiState.update {
@@ -295,7 +456,6 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        val uri = Uri.parse(uriStr)
         val targets = doc.scannedPageIndices
         if (targets.isEmpty()) return
 
@@ -304,7 +464,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
             try {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null) }
                 val updatedPages = if (doc.format == DocumentFormat.IMAGE) {
-                    mutableListOf("")
+                    MutableList(uris.size) { "" }
                 } else {
                     doc.pageTexts.toMutableList()
                 }
@@ -327,9 +487,10 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     }
 
                     val jpeg = if (doc.format == DocumentFormat.IMAGE) {
-                        parser.loadImageAsJpeg(uri)
+                        val imgUri = uris.getOrNull(pageIdx)
+                        if (imgUri != null) parser.loadImageAsJpeg(imgUri) else null
                     } else {
-                        parser.renderPdfPageToJpeg(uri, pageIdx)
+                        parser.renderPdfPageToJpeg(uris.first(), pageIdx)
                     }
 
                     if (jpeg == null) {
@@ -341,24 +502,22 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
                         if (extracted.isNullOrBlank()) {
                             failed++
-                        } else {
-                            if (doc.format == DocumentFormat.IMAGE) {
-                                updatedPages[0] = extracted
-                            } else if (pageIdx in updatedPages.indices) {
-                                updatedPages[pageIdx] = extracted
-                            }
+                        } else if (pageIdx in updatedPages.indices) {
+                            updatedPages[pageIdx] = extracted
                         }
                     }
                 }
 
-                val newWarnings = doc.warnings.toMutableList()
                 val remainingScanned = doc.scannedPageIndices.filter { pIdx ->
                     val txt = updatedPages.getOrNull(pIdx).orEmpty()
                     txt.count { !it.isWhitespace() } < 25
                 }
 
                 val newChunks = if (doc.format == DocumentFormat.IMAGE) {
-                    val (c, _) = TextChunker.splitTextIntoChunks(updatedPages.firstOrNull().orEmpty(), settings.maxChunkWords)
+                    val joinedPages = updatedPages.mapIndexedNotNull { i, text ->
+                        if (text.isBlank()) null else "[صفحة ${i + 1}]\n$text"
+                    }.joinToString("\n\n")
+                    val (c, _) = TextChunker.splitTextIntoChunks(joinedPages, settings.maxChunkWords)
                     c
                 } else {
                     TextChunker.splitPagesIntoChunks(updatedPages, emptyList(), settings.maxChunkWords)
@@ -373,14 +532,16 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     ocrAttempted = true,
                     ocrFailedCount = failed,
                     ocrTotalAttempted = attempted,
-                    warnings = newWarnings
+                    warnings = if (remainingScanned.isEmpty() && newChunks.isNotEmpty()) emptyList() else doc.warnings
                 )
 
                 val failPct = updatedDoc.ocrFailurePercent
-                _uiState.update {
-                    it.copy(
-                        document = updatedDoc,
-                        selectedChunkIndices = newChunks.map { c -> c.index }.toSet(),
+                _uiState.update { st ->
+                    val updatedList = st.loadedDocuments.map { if (it.id == doc.id) updatedDoc else it }
+                    val single = updatedList.filter { it.id in st.activeDocumentIds }.singleOrNull()
+                    st.copy(
+                        loadedDocuments = updatedList,
+                        selectedChunkIndices = single?.chunks?.map { c -> c.index }?.toSet() ?: st.selectedChunkIndices,
                         isBusy = false,
                         pipelineProgress = PipelineProgress(),
                         snackbarMessage = "اكتمل OCR: نجح ${attempted - failed}/$attempted (نسبة الفشل: $failPct%)"
@@ -394,6 +555,94 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         pipelineProgress = PipelineProgress(),
                         errorMessage = "فشل استخراج OCR: ${e.localizedMessage}"
+                    )
+                }
+            }
+        }
+    }
+
+    // --- AI Chapter Detection ---
+
+    fun detectChaptersWithAi(docId: String? = null) {
+        val state = _uiState.value
+        val doc = if (docId != null) {
+            state.loadedDocuments.firstOrNull { it.id == docId }
+        } else {
+            state.document
+        } ?: return
+
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "يرجى تفعيل «Gemini المدمج» أو إدخال مفتاح API في الإعدادات لتشغيل تحديد الفصول بالذكاء الاصطناعي."
+                )
+            }
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isBusy = true,
+                        isDetectingChapters = true,
+                        errorMessage = null,
+                        pipelineProgress = PipelineProgress(
+                            stage = PipelineStage.CHUNKING,
+                            statusText = "جارٍ تحليل فصول الكتاب بالذكاء الاصطناعي...",
+                            detailText = "فحص الفهرس والعناوين الداخلية",
+                            fraction = 0.35f
+                        )
+                    )
+                }
+
+                val newChunks = chapterDetector.detectChapters(
+                    document = doc,
+                    settings = settings,
+                    onStatus = { msg ->
+                        _uiState.update { st ->
+                            st.copy(
+                                pipelineProgress = st.pipelineProgress.copy(
+                                    statusText = msg,
+                                    fraction = 0.65f
+                                )
+                            )
+                        }
+                    }
+                )
+
+                val updatedDoc = doc.copy(
+                    chunks = newChunks,
+                    hasTocFromFile = true,
+                    totalWords = newChunks.sumOf { it.wordCount },
+                    totalEstimatedTokens = newChunks.sumOf { it.estimatedTokens }
+                )
+
+                _uiState.update { st ->
+                    val updatedList = st.loadedDocuments.map { if (it.id == doc.id) updatedDoc else it }
+                    st.copy(
+                        loadedDocuments = updatedList,
+                        scopeMode = ScopeMode.CHAPTERS,
+                        selectedChunkIndices = newChunks.map { it.index }.toSet(),
+                        isBusy = false,
+                        isDetectingChapters = false,
+                        pipelineProgress = PipelineProgress(),
+                        snackbarMessage = "تم تحديد ${newChunks.size} فصل/قسم بالذكاء الاصطناعي ✓"
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(isBusy = false, isDetectingChapters = false, pipelineProgress = PipelineProgress())
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        isDetectingChapters = false,
+                        pipelineProgress = PipelineProgress(),
+                        errorMessage = e.message ?: "تعذر تحديد الفصول بالذكاء الاصطناعي."
                     )
                 }
             }
@@ -473,7 +722,28 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun computeEffectiveChunks(state: MainUiState = _uiState.value): Pair<List<DocumentChunk>, String> {
-        val doc = state.document ?: return emptyList<DocumentChunk>() to ""
+        val activeDocs = state.activeDocuments
+        if (activeDocs.isEmpty()) return emptyList<DocumentChunk>() to ""
+
+        if (activeDocs.size >= 2) {
+            val combined = mutableListOf<DocumentChunk>()
+            var idx = 1
+            activeDocs.forEach { doc ->
+                val shortBook = doc.title.take(26)
+                doc.chunks.forEach { c ->
+                    combined.add(
+                        c.copy(
+                            index = idx++,
+                            title = "«$shortBook» • ${c.title}"
+                        )
+                    )
+                }
+            }
+            val label = "${activeDocs.size} كتب محددة"
+            return combined to label
+        }
+
+        val doc = activeDocs.first()
         return when (state.scopeMode) {
             ScopeMode.FULL -> doc.chunks to "الكتاب / الملف بالكامل"
             ScopeMode.CHAPTERS -> {
@@ -523,25 +793,53 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun buildSummarizerDocument(activeDocs: List<ParsedDocument>): ParsedDocument {
+        if (activeDocs.size == 1) return activeDocs.first()
+        val combinedTitle = if (activeDocs.size == 2) {
+            "${activeDocs[0].title.take(24)} + ${activeDocs[1].title.take(24)}"
+        } else {
+            "${activeDocs[0].title.take(24)} + ${activeDocs.size - 1} كتب أخرى"
+        }
+        return ParsedDocument(
+            id = activeDocs.joinToString("_") { it.id.take(6) },
+            title = combinedTitle,
+            fileName = "${activeDocs.size}_books",
+            format = activeDocs.first().format,
+            fileSizeBytes = activeDocs.sumOf { it.fileSizeBytes },
+            totalPages = activeDocs.sumOf { it.totalPages },
+            totalWords = activeDocs.sumOf { it.totalWords },
+            totalEstimatedTokens = activeDocs.sumOf { it.totalEstimatedTokens }
+        )
+    }
+
     // --- Summarization Execution ---
 
     fun startSummarization() {
         val state = _uiState.value
-        val doc = state.document ?: return
+        val activeDocs = state.activeDocuments
+        if (activeDocs.isEmpty()) return
+
         val (chunks, scopeLabel) = computeEffectiveChunks(state)
         if (chunks.isEmpty()) {
-            val rangeHint = if (state.scopeMode == ScopeMode.RANGE && doc.format == DocumentFormat.PDF) {
+            val single = activeDocs.singleOrNull()
+            val rangeHint = if (single != null && state.scopeMode == ScopeMode.RANGE && single.format == DocumentFormat.PDF) {
                 "النطاق المحدد (${scopeLabel}) لا يحتوي على نص قابل للنسخ — قد تكون هذه الصفحات مصورة (جرّب زر OCR)."
+            } else if (activeDocs.any { it.scannedPageIndices.isNotEmpty() && it.chunks.isEmpty() }) {
+                "الكتب/الصور المحددة لا تحتوي على نص بعد — اضغط «استخراج النص (OCR)» أولاً."
             } else {
                 "لا يوجد نص محدد في النطاق المختار للتلخيص."
             }
             _uiState.update { it.copy(errorMessage = rangeHint) }
             return
         }
+
+        val targetDoc = buildSummarizerDocument(activeDocs)
+        lastSummarizedDoc = targetDoc
         lastSummarizedChunks = chunks
         lastSummarizedScopeLabel = scopeLabel
+
         runSummarizerJob(
-            doc = doc,
+            doc = targetDoc,
             chunks = chunks,
             scopeLabel = scopeLabel,
             style = state.selectedStyle,
@@ -559,7 +857,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
         targetSizeValue: String = ""
     ) {
-        val doc = _uiState.value.document ?: return
+        val doc = lastSummarizedDoc ?: _uiState.value.activeDocuments.takeIf { it.isNotEmpty() }
+            ?.let { buildSummarizerDocument(it) } ?: return
         if (lastSummarizedChunks.isEmpty()) return
         val cleanTarget = targetSizeValue.filter(Char::isDigit).take(6)
         _uiState.update {
@@ -675,7 +974,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     fun cancelActiveJob() {
         activeJob?.cancel()
         activeJob = null
-        _uiState.update { it.copy(isBusy = false, pipelineProgress = PipelineProgress()) }
+        _uiState.update { it.copy(isBusy = false, isDetectingChapters = false, pipelineProgress = PipelineProgress()) }
     }
 
     fun openSavedSummary(entity: SummaryEntity) {
@@ -717,6 +1016,6 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun canResummarizeSameScope(): Boolean {
-        return _uiState.value.document != null && lastSummarizedChunks.isNotEmpty()
+        return lastSummarizedDoc != null && lastSummarizedChunks.isNotEmpty()
     }
 }

@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.isFirebaseInitialized
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.ConnectionTestState
@@ -85,6 +87,8 @@ fun SettingsContent(
 ) {
     val active = settings.activeProvider
     val currentConfig = settings.currentConfig
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
     var showKey by remember(active) { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -116,7 +120,12 @@ fun SettingsContent(
             )
             AiProviderType.entries.forEach { provider ->
                 val isSelected = provider == active
-                val isReady = !provider.requiresApiKey || settings.configs[provider]?.apiKey?.isNotBlank() == true
+                val isBuiltInUnconfigured = provider == AiProviderType.BUILT_IN_GEMINI && !firebaseReady
+                val isReady = if (provider == AiProviderType.BUILT_IN_GEMINI) {
+                    firebaseReady
+                } else {
+                    settings.configs[provider]?.apiKey?.isNotBlank() == true
+                }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -176,7 +185,14 @@ fun SettingsContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (isReady) {
+                        if (isBuiltInUnconfigured) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = "Firebase غير مهيّأ في هذه النسخة",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else if (isReady) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = if (!provider.requiresApiKey) "جاهز بدون مفتاح" else "مفتاح محفوظ",
@@ -184,6 +200,50 @@ fun SettingsContent(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Missing Firebase config notice when Built-in Gemini is selected in an APK built without google-services.json
+        if (active == AiProviderType.BUILT_IN_GEMINI && !firebaseReady) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "هذا الـ APK مبني بدون ملف app/google-services.json، لذلك «Gemini المدمج» غير مهيّأ هنا. للعمل فوراً بدون Firebase انتقل إلى «Gemini API (مفتاح خاص)» أو أضف الملف/السر GOOGLE_SERVICES_JSON عند بناء الـ APK في GitHub.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                    Button(
+                        onClick = { onSelectProvider(AiProviderType.GEMINI) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("switch_to_gemini_api_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text("التبديل إلى Gemini API (مفتاح خاص)")
                     }
                 }
             }

@@ -321,8 +321,12 @@ data class ParsedDocument(
     val ocrAttempted: Boolean = false,
     val ocrFailedCount: Int = 0,
     val ocrTotalAttempted: Int = 0,
-    val sourceUriString: String? = null
+    val sourceUriString: String? = null,
+    val sourceUriStrings: List<String> = emptyList()
 ) {
+    val allSourceUris: List<String>
+        get() = if (sourceUriStrings.isNotEmpty()) sourceUriStrings else listOfNotNull(sourceUriString)
+
     val scannedRatioPercent: Int
         get() = if (totalPages > 0) ((scannedPageIndices.size * 100f) / totalPages).toInt() else 0
 

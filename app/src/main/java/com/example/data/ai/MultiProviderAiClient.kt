@@ -1,20 +1,26 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.util.Base64
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.ConnectionTestState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.IOException
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 class AiApiException(
     override val message: String,
@@ -24,11 +30,29 @@ class AiApiException(
     val isQuotaOrAuth: Boolean = false
 ) : IOException(message)
 
-class MultiProviderAiClient {
+class MultiProviderAiClient(
+    appContext: Context? = null,
+    private val networkStatusProvider: () -> NetworkStatus = { NetworkStatus(isConnected = true) }
+) {
 
-    private val firebaseAi = FirebaseAiService()
+    private val firebaseAi = FirebaseAiService(appContext)
+
+    private val sharedPool = ConnectionPool(5, 5, TimeUnit.MINUTES)
 
     private val client = OkHttpClient.Builder()
+        .connectionPool(sharedPool)
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    // Secondary HTTP/1.1-only client used automatically if carrier/router firewalls stall HTTP/2 or TLS ALPN
+    private val http1FallbackClient = OkHttpClient.Builder()
+        .connectionPool(sharedPool)
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .retryOnConnectionFailure(true)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
@@ -36,10 +60,35 @@ class MultiProviderAiClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    private fun ensureNetworkAvailable() {
+        val status = networkStatusProvider()
+        if (!status.isConnected) {
+            throw AiApiException(
+                "لا يوجد اتصال بالإنترنت حالياً على الجهاز. تأكد من تشغيل Wi-Fi أو بيانات الهاتف ثم أعد المحاولة."
+            )
+        }
+    }
+
+    private fun shouldTryFallbackProvider(error: AiApiException): Boolean {
+        if (error.isQuotaOrAuth || error.isRateLimit) return true
+        val msg = error.message
+        return msg.contains("App Check", ignoreCase = true) ||
+            msg.contains("403") ||
+            msg.contains("جدار الحماية") ||
+            msg.contains("firewall", ignoreCase = true) ||
+            msg.contains("SSL", ignoreCase = true)
+    }
+
     suspend fun testConnection(settings: ApiSettings): ConnectionTestState = withContext(Dispatchers.IO) {
         if (!settings.hasValidKeyOrLocal) {
             return@withContext ConnectionTestState.Error(
                 "يرجى إدخال مفتاح API أولاً أو اختيار «Gemini المدمج (بدون مفتاح API)»."
+            )
+        }
+        val net = networkStatusProvider()
+        if (!net.isConnected) {
+            return@withContext ConnectionTestState.Error(
+                "لا يوجد اتصال بالإنترنت حالياً. شغّل Wi-Fi أو بيانات الهاتف وأعد اختبار الاتصال."
             )
         }
         val start = System.currentTimeMillis()
@@ -102,6 +151,7 @@ class MultiProviderAiClient {
         maxOutputTokens: Int = 4096,
         onStreamDelta: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
+        ensureNetworkAvailable()
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
             return@withContext try {
                 firebaseAi.generateText(
@@ -111,7 +161,7 @@ class MultiProviderAiClient {
                     onStreamDelta = onStreamDelta
                 )
             } catch (e: AiApiException) {
-                val fallbackProvider = if (e.isQuotaOrAuth || e.isRateLimit) {
+                val fallbackProvider = if (shouldTryFallbackProvider(e)) {
                     findSavedFallbackProvider(settings, requireVision = false)
                 } else null
                 if (fallbackProvider != null) {
@@ -149,13 +199,14 @@ class MultiProviderAiClient {
         settings: ApiSettings,
         jpegBytes: ByteArray
     ): String = withContext(Dispatchers.IO) {
+        ensureNetworkAvailable()
         val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
         val usr = "استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً."
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
             return@withContext try {
                 firebaseAi.extractTextFromImage(jpegBytes)
             } catch (e: AiApiException) {
-                val fallbackProvider = if (e.isQuotaOrAuth || e.isRateLimit) {
+                val fallbackProvider = if (shouldTryFallbackProvider(e)) {
                     findSavedFallbackProvider(settings, requireVision = true)
                 } else null
                 if (fallbackProvider != null) {
@@ -341,60 +392,87 @@ class MultiProviderAiClient {
         provider: AiProviderType,
         parseSuccess: (String) -> String
     ): String {
-        try {
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val serverMsg = extractErrorMessage(body)
-                    val lower = serverMsg.lowercase()
-                    when (response.code) {
-                        401, 403 -> throw AiApiException(
-                            "مفتاح API غير صالح أو مرفوض الصلاحية (${response.code}). تأكد من نسخ المفتاح الصحيح للمزود ${provider.displayNameAr}.",
-                            httpCode = response.code,
-                            isQuotaOrAuth = true
-                        )
-                        404 -> throw AiApiException(
-                            "الموديل أو الرابط غير موجود (404). تحقق من اسم الموديل و Base URL.\n${serverMsg.take(180)}",
-                            httpCode = 404
-                        )
-                        429 -> throw AiApiException(
-                            "الخادم أعاد حد طلبات مؤقت (HTTP 429). التطبيق لا يضع أي حد، لكن المزود نفسه يحدد عدد الطلبات في الدقيقة حسب خطتك — انتظر ثوانٍ أو زِد «الانتظار بين الأجزاء».",
-                            httpCode = 429,
-                            isRateLimit = true,
-                            isQuotaOrAuth = true
-                        )
-                        413 -> throw AiApiException(
-                            "حجم النص تجاوز نافذة السياق المسموح بها (413 Payload Too Large). صغّر «الحد الأقصى للجزء» في الإعدادات.",
-                            httpCode = 413,
-                            isContextLimit = true
-                        )
-                        400 -> {
-                            val isCtx = lower.contains("context") || lower.contains("token") ||
-                                lower.contains("too long") || lower.contains("maximum")
-                            throw AiApiException(
-                                if (isCtx) {
-                                    "تجاوز النص نافذة السياق للموديل (Context Window). قلل حجم الجزء في الإعدادات وأعد المحاولة.\n${serverMsg.take(140)}"
-                                } else {
-                                    "طلب غير مقبول (400): ${serverMsg.take(220)}"
-                                },
-                                httpCode = 400,
-                                isContextLimit = isCtx
-                            )
-                        }
-                        else -> throw AiApiException(
-                            "خطأ من الخادم (${response.code}): ${serverMsg.take(220)}",
-                            httpCode = response.code
-                        )
-                    }
-                }
-                return parseSuccess(body)
-            }
+        val net = networkStatusProvider()
+        return try {
+            executeWithClient(client, request, provider, parseSuccess)
         } catch (e: AiApiException) {
             throw e
-        } catch (_: SocketTimeoutException) {
-            throw AiApiException("انتهت مهلة انتظار الرد من الخادم. جرب تقليل حجم الجزء أو استخدام موديل أسرع.")
-        } catch (e: IOException) {
-            throw AiApiException("تعذر الاتصال بالإنترنت أو الخادم: ${e.localizedMessage ?: "تحقق من الشبكة"}")
+        } catch (e: Exception) {
+            val shouldRetryHttp1 = e is SSLException ||
+                e is ProtocolException ||
+                e is EOFException ||
+                e is SocketTimeoutException
+            if (shouldRetryHttp1) {
+                try {
+                    executeWithClient(http1FallbackClient, request, provider, parseSuccess)
+                } catch (retryEx: AiApiException) {
+                    throw retryEx
+                } catch (_: SocketTimeoutException) {
+                    val netHint = if (net.isVpnActive) " (ملاحظة: اتصال VPN نشط حالياً — جرّب إيقافه مؤقتاً)." else ""
+                    throw AiApiException("انتهت مهلة انتظار الرد من الخادم حتى عبر HTTP/1.1$netHint. جرب تقليل حجم الجزء أو موديل أسرع.")
+                } catch (retryIo: IOException) {
+                    val netHint = if (net.transportLabelAr.isNotBlank()) " [الشبكة: ${net.transportLabelAr}]" else ""
+                    throw AiApiException("تعذر الاتصال بالخادم بعد المحاولة عبر HTTP/2 و HTTP/1.1$netHint: ${retryIo.localizedMessage ?: "قد يكون جدار الحماية أو الشبكة تعيق الاتصال"}")
+                }
+            } else {
+                val netHint = if (net.transportLabelAr.isNotBlank()) " [الشبكة: ${net.transportLabelAr}]" else ""
+                throw AiApiException("تعذر الاتصال بالإنترنت أو الخادم$netHint: ${e.localizedMessage ?: "تحقق من الشبكة"}")
+            }
+        }
+    }
+
+    private fun executeWithClient(
+        httpClient: OkHttpClient,
+        request: Request,
+        provider: AiProviderType,
+        parseSuccess: (String) -> String
+    ): String {
+        httpClient.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val serverMsg = extractErrorMessage(body)
+                val lower = serverMsg.lowercase()
+                when (response.code) {
+                    401, 403 -> throw AiApiException(
+                        "مفتاح API غير صالح أو مرفوض الصلاحية (${response.code}). تأكد من نسخ المفتاح الصحيح للمزود ${provider.displayNameAr}.",
+                        httpCode = response.code,
+                        isQuotaOrAuth = true
+                    )
+                    404 -> throw AiApiException(
+                        "الموديل أو الرابط غير موجود (404). تحقق من اسم الموديل و Base URL.\n${serverMsg.take(180)}",
+                        httpCode = 404
+                    )
+                    429 -> throw AiApiException(
+                        "الخادم أعاد حد طلبات مؤقت (HTTP 429). التطبيق لا يضع أي حد، لكن المزود نفسه يحدد عدد الطلبات في الدقيقة حسب خطتك — انتظر ثوانٍ أو زِد «الانتظار بين الأجزاء».",
+                        httpCode = 429,
+                        isRateLimit = true,
+                        isQuotaOrAuth = true
+                    )
+                    413 -> throw AiApiException(
+                        "حجم النص تجاوز نافذة السياق المسموح بها (413 Payload Too Large). صغّر «الحد الأقصى للجزء» في الإعدادات.",
+                        httpCode = 413,
+                        isContextLimit = true
+                    )
+                    400 -> {
+                        val isCtx = lower.contains("context") || lower.contains("token") ||
+                            lower.contains("too long") || lower.contains("maximum")
+                        throw AiApiException(
+                            if (isCtx) {
+                                "تجاوز النص نافذة السياق للموديل (Context Window). قلل حجم الجزء في الإعدادات وأعد المحاولة.\n${serverMsg.take(140)}"
+                            } else {
+                                "طلب غير مقبول (400): ${serverMsg.take(220)}"
+                            },
+                            httpCode = 400,
+                            isContextLimit = isCtx
+                        )
+                    }
+                    else -> throw AiApiException(
+                        "خطأ من الخادم (${response.code}): ${serverMsg.take(220)}",
+                        httpCode = response.code
+                    )
+                }
+            }
+            return parseSuccess(body)
         }
     }
 

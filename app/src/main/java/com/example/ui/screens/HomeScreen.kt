@@ -97,7 +97,8 @@ import com.example.ui.components.TargetSizeSelector
 @Composable
 fun HomeScreen(
     settings: ApiSettings,
-    document: ParsedDocument?,
+    loadedDocuments: List<ParsedDocument>,
+    activeDocumentIds: Set<String>,
     scopeMode: ScopeMode,
     selectedChunkIndices: Set<Int>,
     rangeStart: String,
@@ -110,13 +111,17 @@ fun HomeScreen(
     pipelineProgress: PipelineProgress,
     errorMessage: String?,
     isBusy: Boolean,
+    isDetectingChapters: Boolean,
     effectiveSelectedChunks: List<DocumentChunk>,
     onPickFile: () -> Unit,
     onPickImage: () -> Unit,
     onPasteText: (title: String, body: String) -> Unit,
     onLoadSample: (String) -> Unit,
+    onToggleDocumentActive: (String) -> Unit,
+    onRemoveDocument: (String) -> Unit,
     onClearDocument: () -> Unit,
-    onRunOcr: () -> Unit,
+    onRunOcrForDoc: (String) -> Unit,
+    onDetectChaptersAi: (String) -> Unit,
     onScopeModeChange: (ScopeMode) -> Unit,
     onToggleChunk: (Int) -> Unit,
     onSelectAllChunks: () -> Unit,
@@ -134,6 +139,10 @@ fun HomeScreen(
     onOpenSettingsSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeDocuments = remember(loadedDocuments, activeDocumentIds) {
+        loadedDocuments.filter { it.id in activeDocumentIds }
+    }
+    val singleDocument = activeDocuments.singleOrNull()
     var showPasteDialog by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -155,7 +164,7 @@ fun HomeScreen(
             // 2. Upload Action Bar + Instant Preview Samples
             item {
                 UploadActionsCard(
-                    hasDocument = document != null,
+                    hasDocument = loadedDocuments.isNotEmpty(),
                     enabled = !isBusy,
                     onPickFile = onPickFile,
                     onPickImage = onPickImage,
@@ -185,34 +194,48 @@ fun HomeScreen(
                 }
             }
 
-            // 5. Loaded Document Card + Honest Technical Warnings + OCR button
-            if (document != null) {
+            // 5. Loaded Documents Card (1 or multiple books/image sets with selection checkboxes)
+            if (loadedDocuments.isNotEmpty()) {
                 item {
-                    DocumentInfoCard(
-                        document = document,
+                    LoadedDocumentsCard(
+                        loadedDocuments = loadedDocuments,
+                        activeDocumentIds = activeDocumentIds,
                         enabled = !isBusy,
-                        onClear = onClearDocument,
-                        onRunOcr = onRunOcr
+                        onToggleActive = onToggleDocumentActive,
+                        onRemoveDoc = onRemoveDocument,
+                        onClearAll = onClearDocument,
+                        onRunOcrForDoc = onRunOcrForDoc
                     )
                 }
 
-                // 6. Scope Selector (Full / Chapters / Custom Range)
-                if (document.chunks.isNotEmpty() || document.totalPages > 0) {
+                // 6. Scope Selector (Single book: Full / Chapters / Range + AI Chapter Detection; Multi-book: combined card)
+                if (singleDocument != null && (singleDocument.chunks.isNotEmpty() || singleDocument.totalPages > 0)) {
                     item {
                         ScopeSelectorCard(
-                            document = document,
+                            document = singleDocument,
                             scopeMode = scopeMode,
                             selectedChunkIndices = selectedChunkIndices,
                             rangeStart = rangeStart,
                             rangeEnd = rangeEnd,
                             effectiveChunks = effectiveSelectedChunks,
                             maxChunkWords = settings.maxChunkWords,
+                            isBusy = isBusy,
+                            isDetectingChapters = isDetectingChapters,
+                            onDetectChaptersAi = { onDetectChaptersAi(singleDocument.id) },
                             onScopeModeChange = onScopeModeChange,
                             onToggleChunk = onToggleChunk,
                             onSelectAll = onSelectAllChunks,
                             onClearAll = onClearSelectedChunks,
                             onSelectFirstN = onSelectFirstNChunks,
                             onRangeChange = onRangeChange
+                        )
+                    }
+                } else if (activeDocuments.size >= 2) {
+                    item {
+                        MultiBookCombinedCard(
+                            activeDocuments = activeDocuments,
+                            effectiveChunks = effectiveSelectedChunks,
+                            maxChunkWords = settings.maxChunkWords
                         )
                     }
                 }
@@ -236,7 +259,7 @@ fun HomeScreen(
 
             // 8. Primary Summarize CTA
             item {
-                val canSummarize = document != null && effectiveSelectedChunks.isNotEmpty() && !isBusy
+                val canSummarize = activeDocuments.isNotEmpty() && effectiveSelectedChunks.isNotEmpty() && !isBusy
                 Button(
                     onClick = {
                         if (!settings.hasValidKeyOrLocal) {
@@ -266,9 +289,11 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = when {
-                            document == null -> "ارفع كتاباً أو ملفاً للبدء"
+                            loadedDocuments.isEmpty() -> "ارفع كتاباً أو ملفاً للبدء"
+                            activeDocuments.isEmpty() -> "حدد كتاباً واحداً على الأقل"
                             !settings.hasValidKeyOrLocal -> "اضبط مفتاح API للبدء"
-                            effectiveSelectedChunks.isEmpty() -> "حدد فصلاً أو نطاقاً واحداً على الأقل"
+                            effectiveSelectedChunks.isEmpty() -> "حدد فصلاً أو شغّل OCR أولاً"
+                            activeDocuments.size >= 2 -> "ابدأ تلخيص ${activeDocuments.size} كتب معاً (${effectiveSelectedChunks.size} جزء)"
                             effectiveSelectedChunks.size > 1 -> "ابدأ التلخيص المرحلي (${effectiveSelectedChunks.size} أجزاء)"
                             else -> "ابدأ التلخيص الآن"
                         },
@@ -461,12 +486,12 @@ private fun UploadActionsCard(
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (hasDocument) "تغيير الكتاب أو رفع ملف آخر" else "ارفع كتاباً أو مستنداً",
+                        text = if (hasDocument) "إضافة كتاب أو عدة كتب أخرى" else "ارفع كتاباً أو عدة كتب",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "يدعم PDF • EPUB • DOCX • TXT • MD (أي حجم)",
+                        text = "يدعم PDF • EPUB • DOCX • TXT • MD (يمكن اختيار أكثر من كتاب)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -496,7 +521,7 @@ private fun UploadActionsCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("صورة (OCR)", maxLines = 1)
+                Text("صور متعددة (OCR)", maxLines = 1)
             }
 
             OutlinedButton(
@@ -558,12 +583,17 @@ private fun UploadActionsCard(
 }
 
 @Composable
-private fun DocumentInfoCard(
-    document: ParsedDocument,
+private fun LoadedDocumentsCard(
+    loadedDocuments: List<ParsedDocument>,
+    activeDocumentIds: Set<String>,
     enabled: Boolean,
-    onClear: () -> Unit,
-    onRunOcr: () -> Unit
+    onToggleActive: (String) -> Unit,
+    onRemoveDoc: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onRunOcrForDoc: (String) -> Unit
 ) {
+    val activeCount = loadedDocuments.count { it.id in activeDocumentIds }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -576,156 +606,274 @@ private fun DocumentInfoCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Icon(
-                            imageVector = when (document.format) {
-                                DocumentFormat.PDF -> Icons.AutoMirrored.Rounded.MenuBook
-                                DocumentFormat.IMAGE -> Icons.Rounded.DocumentScanner
-                                else -> Icons.Rounded.Description
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier
-                                .padding(10.dp)
-                                .size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = document.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${document.format.labelAr} • ${DocumentParser.formatBytes(document.fileSizeBytes)}" +
-                                if (document.hasTocFromFile) " • تم استخراج الفهرس" else "",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                Column {
+                    Text(
+                        text = if (loadedDocuments.size == 1) "الكتاب المضاف" else "الكتب والمستندات المضافة",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (loadedDocuments.size == 1) {
+                            "يمكنك إضافة كتب أخرى للدمج والمقارنة"
+                        } else {
+                            "المحدد للتعامل: $activeCount من ${loadedDocuments.size}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                IconButton(
-                    onClick = onClear,
+                TextButton(
+                    onClick = onClearAll,
                     enabled = enabled,
                     modifier = Modifier.testTag("clear_document_button")
                 ) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "إزالة الملف",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Text("مسح الكل", color = MaterialTheme.colorScheme.error)
                 }
             }
 
-            // Stats Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (document.totalPages > 0) {
-                    MiniStatChip("الصفحات", "${document.totalPages}", Modifier.weight(1f))
-                }
-                MiniStatChip("الأجزاء", "${document.chunks.size}", Modifier.weight(1f))
-                MiniStatChip("الكلمات", formatCompactNumber(document.totalWords), Modifier.weight(1f))
-                MiniStatChip("≈ التوكنات", formatCompactNumber(document.totalEstimatedTokens), Modifier.weight(1f))
-            }
-
-            // OCR Failure Report if attempted
-            if (document.ocrAttempted && document.ocrTotalAttempted > 0) {
-                val failPct = document.ocrFailurePercent
-                val isHighFail = failPct >= 40
+            loadedDocuments.forEach { doc ->
+                val isActive = doc.id in activeDocumentIds
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isHighFail) {
-                        MaterialTheme.colorScheme.errorContainer
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = enabled) { onToggleActive(doc.id) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
                     } else {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-                    }
-                ) {
-                    Text(
-                        text = "نتيجة OCR: نجح استخراج ${document.ocrTotalAttempted - document.ocrFailedCount} من ${document.ocrTotalAttempted} صفحة • نسبة الفشل: $failPct%",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = if (isHighFail) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        modifier = Modifier.padding(10.dp)
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.outlineVariant
                     )
-                }
-            }
-
-            // Honest Technical Warnings
-            if (document.warnings.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    document.warnings.forEach { warning ->
-                        Surface(
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f))
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.Top
+                            Checkbox(
+                                checked = isActive,
+                                onCheckedChange = { if (enabled) onToggleActive(doc.id) },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("toggle_doc_${doc.id.take(6)}")
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
+                                    imageVector = when (doc.format) {
+                                        DocumentFormat.PDF -> Icons.AutoMirrored.Rounded.MenuBook
+                                        DocumentFormat.IMAGE -> Icons.Rounded.DocumentScanner
+                                        else -> Icons.Rounded.Description
+                                    },
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier
+                                        .padding(8.dp)
+                                        .size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = doc.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${doc.format.labelAr} • ${DocumentParser.formatBytes(doc.fileSizeBytes)}" +
+                                        if (doc.hasTocFromFile) " • فهرس جاهز" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemoveDoc(doc.id) },
+                                enabled = enabled,
+                                modifier = Modifier.testTag("remove_doc_${doc.id.take(6)}")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "إزالة ${doc.title}",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
+                            }
+                        }
+
+                        // Compact stats row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (doc.totalPages > 0) {
+                                MiniStatChip(
+                                    if (doc.format == DocumentFormat.IMAGE) "الصور" else "الصفحات",
+                                    "${doc.totalPages}",
+                                    Modifier.weight(1f)
+                                )
+                            }
+                            MiniStatChip("الأجزاء", "${doc.chunks.size}", Modifier.weight(1f))
+                            MiniStatChip("الكلمات", formatCompactNumber(doc.totalWords), Modifier.weight(1f))
+                            MiniStatChip("≈ توكن", formatCompactNumber(doc.totalEstimatedTokens), Modifier.weight(1f))
+                        }
+
+                        // OCR Report
+                        if (doc.ocrAttempted && doc.ocrTotalAttempted > 0) {
+                            val failPct = doc.ocrFailurePercent
+                            val isHighFail = failPct >= 40
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isHighFail) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                                }
+                            ) {
+                                Text(
+                                    text = "نتيجة OCR: نجح ${doc.ocrTotalAttempted - doc.ocrFailedCount} من ${doc.ocrTotalAttempted} • الفشل: $failPct%",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = if (isHighFail) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+
+                        // Technical warnings
+                        if (doc.warnings.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                doc.warnings.forEach { warning ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.68f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(9.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.WarningAmber,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = warning,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Vision OCR button per doc (supports multiple images or scanned PDF pages)
+                        if (doc.scannedPageIndices.isNotEmpty() && doc.allSourceUris.isNotEmpty()) {
+                            Button(
+                                onClick = { onRunOcrForDoc(doc.id) },
+                                enabled = enabled,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("run_ocr_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                )
+                            ) {
+                                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = warning,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f)
+                                    when {
+                                        doc.format == DocumentFormat.IMAGE && doc.allSourceUris.size > 1 ->
+                                            "استخراج النص من ${doc.scannedPageIndices.size} صور (Vision OCR)"
+                                        doc.format == DocumentFormat.IMAGE ->
+                                            "استخراج النص من الصورة (Vision OCR)"
+                                        else ->
+                                            "قراءة ${doc.scannedPageIndices.size} صفحة مصورة (OCR)"
+                                    }
                                 )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            // Offer Vision OCR button when scanned PDF pages or image are present
-            if (document.scannedPageIndices.isNotEmpty() && document.sourceUriString != null) {
-                Button(
-                    onClick = onRunOcr,
-                    enabled = enabled,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("run_ocr_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    )
+@Composable
+private fun MultiBookCombinedCard(
+    activeDocuments: List<ParsedDocument>,
+    effectiveChunks: List<DocumentChunk>,
+    maxChunkWords: Int
+) {
+    val totalWords = effectiveChunks.sumOf { it.wordCount }
+    val totalTokens = effectiveChunks.sumOf { it.estimatedTokens }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "وضع الكتب المتعددة (${activeDocuments.size} كتب محددة)",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "سيتم تلخيص أو مقارنة جميع الكتب المحددة معاً مع نسب كل فكرة إلى كتابها. لتحديد فصول أو صفحات معينة من كتاب واحد، أزل علامة الصح عن بقية الكتب.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "الإجمالي: ${effectiveChunks.size} جزء • ${formatCompactNumber(totalWords)} كلمة • ≈${formatCompactNumber(totalTokens)} توكن",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
-                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        if (document.format == DocumentFormat.IMAGE) {
-                            "استخراج النص من الصورة (Vision OCR)"
-                        } else {
-                            "محاولة قراءة ${document.scannedPageIndices.size} صفحة مصورة (OCR)"
-                        }
+                        text = if (effectiveChunks.size > 1 || totalWords > maxChunkWords) "Map-Reduce" else "طلب مباشر",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -769,6 +917,9 @@ private fun ScopeSelectorCard(
     rangeEnd: String,
     effectiveChunks: List<DocumentChunk>,
     maxChunkWords: Int,
+    isBusy: Boolean,
+    isDetectingChapters: Boolean,
+    onDetectChaptersAi: () -> Unit,
     onScopeModeChange: (ScopeMode) -> Unit,
     onToggleChunk: (Int) -> Unit,
     onSelectAll: () -> Unit,
@@ -796,6 +947,37 @@ private fun ScopeSelectorCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
+
+            // AI Chapter Detection Button
+            OutlinedButton(
+                onClick = onDetectChaptersAi,
+                enabled = !isBusy && !isDetectingChapters && (document.chunks.isNotEmpty() || document.pageTexts.isNotEmpty()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("detect_chapters_ai_button"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+            ) {
+                if (isDetectingChapters) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("جارٍ تحديد الفصول بالذكاء الاصطناعي...")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("تحديد فصول الكتاب بالذكاء الاصطناعي")
+                }
+            }
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 ScopeMode.entries.forEachIndexed { idx, mode ->

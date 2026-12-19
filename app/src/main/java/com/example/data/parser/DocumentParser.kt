@@ -88,6 +88,40 @@ class DocumentParser(private val context: Context) {
         }
     }
 
+    suspend fun createMultiImageDocument(uris: List<Uri>): ParsedDocument = withContext(Dispatchers.IO) {
+        require(uris.isNotEmpty()) { "لم يتم تحديد أي صور." }
+        val metas = uris.map { queryFileMeta(it) }
+        val totalSize = metas.sumOf { it.second }
+        val firstName = metas.first().first.substringBeforeLast('.').ifBlank { "صورة مستند" }
+        val title = if (uris.size == 1) {
+            firstName
+        } else {
+            "صور مستند (${uris.size} صفحات)"
+        }
+        val fileName = if (uris.size == 1) {
+            metas.first().first
+        } else {
+            "${uris.size}_images.img"
+        }
+        val warningMsg = if (uris.size == 1) {
+            "هذه صورة بدون طبقة نصية. اضغط على «استخراج النص (OCR)» لقراءتها عبر Gemini المدمج أو موديل رؤية."
+        } else {
+            "تم إضافة ${uris.size} صور بدون طبقة نصية. اضغط على «استخراج النص (OCR)» لقراءتها كلها بالترتيب في مستند واحد."
+        }
+        ParsedDocument(
+            id = UUID.randomUUID().toString(),
+            title = title,
+            fileName = fileName,
+            format = DocumentFormat.IMAGE,
+            fileSizeBytes = totalSize,
+            totalPages = uris.size,
+            scannedPageIndices = uris.indices.toList(),
+            warnings = listOf(warningMsg),
+            sourceUriString = uris.first().toString(),
+            sourceUriStrings = uris.map { it.toString() }
+        )
+    }
+
     fun parseDirectText(title: String, rawText: String, maxChunkWords: Int): ParsedDocument {
         val clean = TextChunker.normalizeText(rawText)
         val (chunks, hasHeadings) = TextChunker.splitTextIntoChunks(clean, maxChunkWords)

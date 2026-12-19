@@ -104,21 +104,21 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
     // Pending content to write for SAF export
     var pendingExportText by remember { mutableStateOf("") }
 
-    // Zero-permission SAF Document Picker (PDF, EPUB, DOCX, TXT, MD)
+    // Zero-permission SAF Multi-Document Picker (PDF, EPUB, DOCX, TXT, MD)
     val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.handlePickedUri(uri)
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.handlePickedUris(uris)
         }
     }
 
-    // Zero-permission Android Photo Picker for OCR images
+    // Zero-permission Android Multi-Photo Picker for batch OCR images
     val pickImageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.handlePickedUri(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.handlePickedImages(uris)
         }
     }
 
@@ -167,7 +167,8 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
     }
 
     val effectiveChunks = remember(
-        state.document,
+        state.loadedDocuments,
+        state.activeDocumentIds,
         state.scopeMode,
         state.selectedChunkIndices,
         state.rangeStart,
@@ -291,7 +292,8 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                     when (state.activeTab) {
                         AppTab.SUMMARIZE -> HomeScreen(
                             settings = state.settings,
-                            document = state.document,
+                            loadedDocuments = state.loadedDocuments,
+                            activeDocumentIds = state.activeDocumentIds,
                             scopeMode = state.scopeMode,
                             selectedChunkIndices = state.selectedChunkIndices,
                             rangeStart = state.rangeStart,
@@ -304,6 +306,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             pipelineProgress = state.pipelineProgress,
                             errorMessage = state.errorMessage,
                             isBusy = state.isBusy,
+                            isDetectingChapters = state.isDetectingChapters,
                             effectiveSelectedChunks = effectiveChunks,
                             onPickFile = {
                                 openDocumentLauncher.launch(
@@ -324,8 +327,11 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             },
                             onPasteText = { title, body -> viewModel.handleDirectText(title, body) },
                             onLoadSample = { sampleId -> viewModel.loadSampleBook(sampleId) },
+                            onToggleDocumentActive = { docId -> viewModel.toggleDocumentActive(docId) },
+                            onRemoveDocument = { docId -> viewModel.removeDocument(docId) },
                             onClearDocument = { viewModel.clearDocument() },
-                            onRunOcr = { viewModel.runVisionOcr() },
+                            onRunOcrForDoc = { docId -> viewModel.runVisionOcr(docId) },
+                            onDetectChaptersAi = { docId -> viewModel.detectChaptersWithAi(docId) },
                             onScopeModeChange = { viewModel.setScopeMode(it) },
                             onToggleChunk = { viewModel.toggleChunkSelection(it) },
                             onSelectAllChunks = { viewModel.selectAllChunks() },

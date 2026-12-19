@@ -1,8 +1,10 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Log
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -43,25 +45,50 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded"
 )
 
-class FirebaseAiService {
+class FirebaseAiService(
+    private val appContext: Context? = null
+) {
+
+    private fun ensureFirebaseInitialized() {
+        val ctx = appContext?.applicationContext
+        if (ctx != null) {
+            if (!isFirebaseInitialized(ctx)) {
+                throw AiApiException(
+                    message = "هذه النسخة (APK) تم بناؤها بدون ملف إعدادات Firebase (app/google-services.json)، لذلك «Gemini المدمج» غير مهيّأ فيها.\n" +
+                        "الحل الفوري المضمون: افتح «الإعدادات» واختر «Gemini API (مفتاح خاص)» وضع مفتاحك الشخصي من aistudio.google.com/apikey (يعمل مباشرة بدون Firebase).\n" +
+                        "أو لبناء APK يدعم المدمج: أضف app/google-services.json أو السر GOOGLE_SERVICES_JSON في GitHub ثم أعد البناء.",
+                    isQuotaOrAuth = true
+                )
+            }
+        } else if (runCatching { FirebaseApp.getInstance() }.isFailure) {
+            throw AiApiException(
+                message = "هذه النسخة (APK) تم بناؤها بدون ملف إعدادات Firebase (app/google-services.json)، لذلك «Gemini المدمج» غير مهيّأ فيها.\n" +
+                    "الحل الفوري المضمون: افتح «الإعدادات» واختر «Gemini API (مفتاح خاص)» وضع مفتاحك الشخصي.",
+                isQuotaOrAuth = true
+            )
+        }
+    }
 
     private fun createModel(
         modelName: String,
         level: ThinkingLevel,
         systemInstructionText: String?,
         maxOutputTokens: Int
-    ): GenerativeModel = Firebase.ai.generativeModel(
-        modelName = modelName,
-        systemInstruction = systemInstructionText?.takeIf { it.isNotBlank() }?.let {
-            content { text(it) }
-        },
-        generationConfig = generationConfig {
-            this.maxOutputTokens = maxOutputTokens.coerceIn(1024, 16384)
-            thinkingConfig = thinkingConfig {
-                thinkingLevel = level
+    ): GenerativeModel {
+        ensureFirebaseInitialized()
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            systemInstruction = systemInstructionText?.takeIf { it.isNotBlank() }?.let {
+                content { text(it) }
+            },
+            generationConfig = generationConfig {
+                this.maxOutputTokens = maxOutputTokens.coerceIn(1024, 16384)
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
-        }
-    )
+        )
+    }
 
     private val defaultPrimaryModel by lazy {
         createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, null, 4096)
@@ -105,13 +132,13 @@ class FirebaseAiService {
     }
 
     suspend fun testConnection(): String {
-        val model = createModel(
-            modelName = PRIMARY_FAST_MODEL,
-            level = ThinkingLevel.MINIMAL,
-            systemInstructionText = "أجب بكلمة واحدة فقط.",
-            maxOutputTokens = 1024
-        )
         try {
+            val model = createModel(
+                modelName = PRIMARY_FAST_MODEL,
+                level = ThinkingLevel.MINIMAL,
+                systemInstructionText = "أجب بكلمة واحدة فقط.",
+                maxOutputTokens = 1024
+            )
             return withTimeout(TEST_TIMEOUT_MS) {
                 val response = model.generateContent("قل: متصل")
                 response.text?.trim().orEmpty().ifEmpty { "متصل" }
@@ -120,6 +147,8 @@ class FirebaseAiService {
             Log.e(TAG, "Connection test timed out after ${TEST_TIMEOUT_MS}ms", e)
             throw AiApiException("انتهت مهلة اختبار الاتصال (${TEST_TIMEOUT_MS / 1000} ث). تحقق من الشبكة وأعد المحاولة.")
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
             throw e
         } catch (e: Exception) {
             val cause = buildCauseSummary(e)
@@ -192,18 +221,17 @@ class FirebaseAiService {
             else -> FALLBACK_TIMEOUT_MS
         }
 
-        val primary = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
-            defaultPrimaryModel
-        } else {
-            createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
-        }
-        val fallback = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
-            defaultFallbackModel
-        } else {
-            createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
-        }
-
         try {
+            val primary = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
+                defaultPrimaryModel
+            } else {
+                createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
+            }
+            val fallback = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
+                defaultFallbackModel
+            } else {
+                createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
+            }
             return runStreamWithUnaryFallback(
                 primary = primary,
                 fallback = fallback,
@@ -246,10 +274,9 @@ class FirebaseAiService {
         val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
             ?: throw AiApiException("تعذر قراءة بيانات الصورة لاستخراج النص.")
         val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
-        val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 4096)
-        val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 4096)
-
         try {
+            val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 4096)
+            val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 4096)
             val prompt: Content = content {
                 image(bitmap)
                 text("استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً.")
@@ -299,7 +326,7 @@ class FirebaseAiService {
             message = when {
                 isRate -> "خادم Gemini أعاد حد طلبات مؤقت (429). انتظر قليلاً وأعد المحاولة أو استخدم مفتاحك الشخصي من الإعدادات."
                 isAppCheck -> "حجب خادم Firebase الطلب عبر App Check (403) — يحدث هذا غالباً في نسخ APK المثبتة خارج AI Studio أو عند عدم تطابق شهادة التوقيع.\nالسبب: $displayCause\nالحل المضمون: افتح «الإعدادات» واختر «Gemini API (مفتاح خاص)» وضع مفتاحك الشخصي لتجاوز Firebase تماماً."
-                isMissingConfig -> "ملف إعدادات Firebase غير مفعّل في هذه النسخة ($displayCause). اختر «Gemini API (مفتاح خاص)» من «الإعدادات»."
+                isMissingConfig -> "هذه النسخة (APK) تم بناؤها بدون ملف إعدادات Firebase (app/google-services.json).\nالسبب: $displayCause\nالحل الفوري: افتح «الإعدادات» واختر «Gemini API (مفتاح خاص)» وضع مفتاحك الشخصي من aistudio.google.com/apikey."
                 isNetwork -> "مشكلة اتصال أو جدار حماية/شبكة تمنع الوصول إلى خادم Firebase ($displayCause). تحقق من الإنترنت أو جرّب إيقاف مانع الإعلانات/VPN."
                 else -> "خطأ في Gemini المدمج: $displayCause"
             },

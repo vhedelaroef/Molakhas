@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -798,7 +799,7 @@ private fun LoadedDocumentsCard(
                                 enabled = enabled,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("run_ocr_button"),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -809,14 +810,16 @@ private fun LoadedDocumentsCard(
                                 Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    when {
+                                    text = when {
                                         doc.format == DocumentFormat.IMAGE && doc.allSourceUris.size > 1 ->
-                                            "استخراج النص من ${doc.scannedPageIndices.size} صور (Vision OCR)"
+                                            "استخراج النص من ${doc.scannedPageIndices.size} صور (OCR)"
                                         doc.format == DocumentFormat.IMAGE ->
-                                            "استخراج النص من الصورة (Vision OCR)"
+                                            "استخراج النص من الصورة (OCR)"
                                         else ->
                                             "قراءة ${doc.scannedPageIndices.size} صفحة مصورة (OCR)"
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

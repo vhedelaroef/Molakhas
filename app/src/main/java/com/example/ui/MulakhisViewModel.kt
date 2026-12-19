@@ -470,8 +470,9 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 }
                 var failed = 0
                 var attempted = 0
+                var lastOcrError: String? = null
 
-                targets.forEachIndexed { idx, pageIdx ->
+                for ((idx, pageIdx) in targets.withIndex()) {
                     attempted++
                     _uiState.update {
                         it.copy(
@@ -495,15 +496,30 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
                     if (jpeg == null) {
                         failed++
+                        lastOcrError = "تعذر قراءة ملف الصورة أو تحويله (قد يكون الملف تالفاً أو بدون صلاحية قراءة)."
                     } else {
-                        val extracted = runCatching {
-                            aiClient.extractTextFromImage(settings, jpeg)
-                        }.getOrNull()
-
-                        if (extracted.isNullOrBlank()) {
+                        try {
+                            val extracted = aiClient.extractTextFromImage(settings, jpeg)
+                            if (extracted.isBlank()) {
+                                failed++
+                                if (lastOcrError == null) {
+                                    lastOcrError = "لم يعثر الذكاء الاصطناعي على نص واضح داخل الصورة."
+                                }
+                            } else if (pageIdx in updatedPages.indices) {
+                                updatedPages[pageIdx] = extracted
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (apiEx: com.example.data.ai.AiApiException) {
                             failed++
-                        } else if (pageIdx in updatedPages.indices) {
-                            updatedPages[pageIdx] = extracted
+                            lastOcrError = apiEx.message
+                            // Stop looping through remaining pages on auth/missing-config/Firebase errors
+                            if (apiEx.isQuotaOrAuth) {
+                                break
+                            }
+                        } catch (e: Exception) {
+                            failed++
+                            lastOcrError = e.localizedMessage ?: "خطأ غير متوقع أثناء قراءة الصورة."
                         }
                     }
                 }
@@ -536,6 +552,11 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 )
 
                 val failPct = updatedDoc.ocrFailurePercent
+                val surfacedError = if (failed == attempted && !lastOcrError.isNullOrBlank()) {
+                    lastOcrError
+                } else {
+                    null
+                }
                 _uiState.update { st ->
                     val updatedList = st.loadedDocuments.map { if (it.id == doc.id) updatedDoc else it }
                     val single = updatedList.filter { it.id in st.activeDocumentIds }.singleOrNull()
@@ -544,7 +565,10 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         selectedChunkIndices = single?.chunks?.map { c -> c.index }?.toSet() ?: st.selectedChunkIndices,
                         isBusy = false,
                         pipelineProgress = PipelineProgress(),
-                        snackbarMessage = "اكتمل OCR: نجح ${attempted - failed}/$attempted (نسبة الفشل: $failPct%)"
+                        errorMessage = surfacedError,
+                        snackbarMessage = if (surfacedError == null) {
+                            "اكتمل OCR: نجح ${attempted - failed}/$attempted (نسبة الفشل: $failPct%)"
+                        } else null
                     )
                 }
             } catch (_: CancellationException) {

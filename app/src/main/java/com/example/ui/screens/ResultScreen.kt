@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
@@ -54,11 +56,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ActiveSummaryResult
+import com.example.data.model.OutputMode
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.ui.components.MarkdownView
+import com.example.ui.components.OutputModeSelector
 import com.example.ui.components.TargetSizeSelector
+import com.example.ui.i18n.LocalAppStrings
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,12 +75,15 @@ fun ResultScreen(
     onCopy: () -> Unit,
     onExportMarkdown: () -> Unit,
     onExportPlainText: () -> Unit,
+    onExportPdf: () -> Unit,
+    onExportPng: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
-    onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String) -> Unit,
+    onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String, OutputMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
+    val strings = LocalAppStrings.current
     var showResummarizeSheet by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -192,7 +200,43 @@ fun ResultScreen(
                             ) {
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("نسخ")
+                                Text(strings.copy)
+                            }
+
+                            OutlinedButton(
+                                onClick = onExportPdf,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("export_pdf_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.exportPdf, color = MaterialTheme.colorScheme.primary)
+                            }
+
+                            OutlinedButton(
+                                onClick = onExportPng,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("export_png_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.exportImage, color = MaterialTheme.colorScheme.secondary)
                             }
 
                             OutlinedButton(
@@ -204,7 +248,7 @@ fun ResultScreen(
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("تحميل MD")
+                                Text(strings.exportMd)
                             }
 
                             OutlinedButton(
@@ -216,7 +260,7 @@ fun ResultScreen(
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("تحميل TXT")
+                                Text(strings.exportTxt)
                             }
 
                             if (canResummarizeSameScope) {
@@ -235,7 +279,7 @@ fun ResultScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("إعادة بشكل آخر", color = MaterialTheme.colorScheme.secondary)
+                                    Text(strings.resummarize, color = MaterialTheme.colorScheme.secondary)
                                 }
                             }
                         }
@@ -266,6 +310,7 @@ fun ResultScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var pickedStyle by remember { mutableStateOf(result.style) }
         var pickedLength by remember { mutableStateOf(result.length) }
+        var pickedMode by remember { mutableStateOf(result.outputMode) }
         var pickedUnit by remember { mutableStateOf(result.targetSizeUnit) }
         var pickedValue by remember { mutableStateOf(result.targetSizeValue) }
         var extraInstr by remember { mutableStateOf(result.customInstructions) }
@@ -288,9 +333,15 @@ fun ResultScreen(
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    "اختر أسلوباً أو حجماً أو تعليمات جديدة لـ «${result.scopeLabel}» دون إعادة رفع الملف.",
+                    "اختر أسلوباً أو وضعاً (تلخيص/توسيع) أو حجماً جديداً لـ «${result.scopeLabel}» دون إعادة رفع الملف.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutputModeSelector(
+                    selectedMode = pickedMode,
+                    onModeChange = { pickedMode = it },
+                    tagPrefix = "sheet_output_mode"
                 )
 
                 Row(
@@ -371,7 +422,8 @@ fun ResultScreen(
                             pickedLength,
                             extraInstr.trim(),
                             pickedUnit,
-                            pickedValue.trim()
+                            pickedValue.trim(),
+                            pickedMode
                         )
                     },
                     modifier = Modifier

@@ -6,9 +6,14 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.stringsFor
 
 private val ColorTokenHighest = androidx.compose.ui.graphics.Color(0xFF283446)
 
@@ -52,8 +57,17 @@ val MulakhisShapes = Shapes(
 )
 
 @Composable
-fun MulakhisTheme(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+fun MulakhisTheme(
+    language: AppLanguage = AppLanguage.AR,
+    content: @Composable () -> Unit
+) {
+    val direction = if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val strings = remember(language) { stringsFor(language) }
+    CompositionLocalProvider(
+        LocalLayoutDirection provides direction,
+        LocalAppLanguage provides language,
+        LocalAppStrings provides strings
+    ) {
         MaterialTheme(
             colorScheme = MulakhisDarkScheme,
             typography = MulakhisTypography,

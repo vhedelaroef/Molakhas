@@ -1,0 +1,912 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.data.model.ApiSettings
+import com.example.data.model.OutputMode
+import com.example.data.model.PipelineProgress
+import com.example.data.model.SummaryStyle
+import com.example.data.model.TargetSizeUnit
+import com.example.data.video.VideoItem
+import com.example.data.video.VideoPlatform
+import com.example.data.video.VideoService
+import com.example.ui.components.CompactOutputConfiguratorCard
+import com.example.ui.components.PipelineProgressCard
+import com.example.ui.i18n.LocalAppStrings
+
+@Composable
+fun VideosScreen(
+    settings: ApiSettings,
+    selectedPlatform: VideoPlatform,
+    searchQuery: String,
+    searchResults: List<VideoItem>,
+    hasSearched: Boolean,
+    isSearching: Boolean,
+    linksInput: String,
+    videoQueue: List<VideoItem>,
+    videoError: String?,
+    isBusy: Boolean,
+    pipelineProgress: PipelineProgress,
+    outputMode: OutputMode,
+    selectedStyle: SummaryStyle,
+    targetSizeUnit: TargetSizeUnit,
+    targetSizeValue: String,
+    useTimeRange: Boolean,
+    startMin: String,
+    endMin: String,
+    onSelectPlatform: (VideoPlatform) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onLinksInputChange: (String) -> Unit,
+    onAddLinks: () -> Unit,
+    onToggleVideoInQueue: (VideoItem) -> Unit,
+    onRemoveFromQueue: (String) -> Unit,
+    onClearQueue: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenSettingsSheet: () -> Unit,
+    onSummarizeVideos: () -> Unit,
+    onCancelPipeline: () -> Unit,
+    onOutputModeChange: (OutputMode) -> Unit,
+    onTargetSizeUnitChange: (TargetSizeUnit) -> Unit,
+    onTargetSizeValueChange: (String) -> Unit,
+    onUseTimeRangeChange: (Boolean) -> Unit,
+    onStartMinChange: (String) -> Unit,
+    onEndMinChange: (String) -> Unit,
+    onApplyTimePreset: (Int?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+    var inputMode by remember { mutableStateOf(0) } // 0 = search, 1 = links
+
+    val queuedKeys = remember(videoQueue) {
+        videoQueue.map { "${it.platform.name}:${it.id}" }.toSet()
+    }
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VideoLibrary,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = strings.videosHeader,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = strings.videosSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Platform selector chips
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VideoPlatform.entries.forEach { platform ->
+                        val isSelected = platform == selectedPlatform
+                        val accent = Color(platform.badgeColorHex)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectPlatform(platform) },
+                            label = {
+                                Text(
+                                    platform.displayName,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = when (platform) {
+                                        VideoPlatform.YOUTUBE -> Icons.Rounded.PlayArrow
+                                        VideoPlatform.TIKTOK -> Icons.Rounded.Movie
+                                        VideoPlatform.INSTAGRAM -> Icons.Rounded.VideoLibrary
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                selectedBorderColor = accent,
+                                selectedBorderWidth = 1.5.dp
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("video_platform_${platform.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // Search vs Paste Links toggle
+            item {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = inputMode == 0,
+                        onClick = { inputMode = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        modifier = Modifier.testTag("video_mode_search")
+                    ) {
+                        Text(strings.modeSearch, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = inputMode == 1,
+                        onClick = { inputMode = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = {
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        modifier = Modifier.testTag("video_mode_links")
+                    ) {
+                        Text(strings.modeLinks, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            // Video custom minutes range card
+            item {
+                VideoTimeRangeCard(
+                    useTimeRange = useTimeRange,
+                    startMin = startMin,
+                    endMin = endMin,
+                    onUseTimeRangeChange = onUseTimeRangeChange,
+                    onStartMinChange = onStartMinChange,
+                    onEndMinChange = onEndMinChange,
+                    onApplyPreset = onApplyTimePreset
+                )
+            }
+
+            // Output mode (Summarize / Balanced / Expand) + exact target size card
+            item {
+                CompactOutputConfiguratorCard(
+                    selectedMode = outputMode,
+                    selectedStyle = selectedStyle,
+                    selectedUnit = targetSizeUnit,
+                    valueText = targetSizeValue,
+                    onModeChange = onOutputModeChange,
+                    onUnitChange = onTargetSizeUnitChange,
+                    onValueChange = onTargetSizeValueChange,
+                    tagPrefix = "video_output"
+                )
+            }
+
+            // Active Pipeline Progress
+            if (isBusy) {
+                item {
+                    PipelineProgressCard(
+                        progress = pipelineProgress,
+                        onCancel = onCancelPipeline
+                    )
+                }
+            }
+
+            // Error Alert Banner
+            if (!videoError.isNullOrBlank()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = videoError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onDismissError,
+                                modifier = Modifier.testTag("video_dismiss_error")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Selected Queue Card + Primary Summarize CTA
+            if (videoQueue.isNotEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${strings.selectedQueueTitle} (${videoQueue.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                TextButton(
+                                    onClick = onClearQueue,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("video_clear_queue")
+                                ) {
+                                    Text(strings.clearAll, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                videoQueue.forEach { queued ->
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { if (!isBusy) onRemoveFromQueue("${queued.platform.name}:${queued.id}") },
+                                        label = {
+                                            Text(
+                                                text = "${queued.platform.displayName}: ${queued.title.take(22)}",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Remove",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        colors = InputChipDefaults.inputChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier.height(48.dp)
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
+                                    else onSummarizeVideos()
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("summarize_videos_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.summarizeVideosCta(videoQueue.size),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Input Panel (Search OR Links)
+            if (inputMode == 0) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = {
+                                Text(
+                                    strings.searchPlaceholder,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchQueryChange("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("video_search_input")
+                        )
+
+                        Button(
+                            onClick = onSearch,
+                            enabled = searchQuery.isNotBlank() && !isSearching,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .height(56.dp)
+                                .testTag("video_search_button")
+                        ) {
+                            if (isSearching) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Text(strings.searchButton, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                // Search results list (YouTube-style cards)
+                if (isSearching) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = strings.searchingLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (searchResults.isEmpty()) {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Text(
+                                    text = if (hasSearched) strings.noResultsFound else strings.noResultsYet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(searchResults, key = { "${it.platform.name}:${it.id}" }) { video ->
+                        val isSelected = "${video.platform.name}:${video.id}" in queuedKeys
+                        VideoResultCard(
+                            video = video,
+                            selected = isSelected,
+                            openLabel = strings.openExternal,
+                            onToggle = { onToggleVideoInQueue(video) },
+                            onOpenExternal = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.url)))
+                                }
+                            }
+                        )
+                    }
+                }
+            } else {
+                // Direct links multiline paste mode
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = linksInput,
+                                onValueChange = onLinksInputChange,
+                                placeholder = { Text(strings.linksPlaceholder) },
+                                minLines = 4,
+                                maxLines = 8,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("video_links_input")
+                            )
+                            Button(
+                                onClick = onAddLinks,
+                                enabled = linksInput.isNotBlank() && !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("video_add_links_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.addLinksButton)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun VideoResultCard(
+    video: VideoItem,
+    selected: Boolean,
+    openLabel: String,
+    onToggle: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    val accent = Color(video.platform.badgeColorHex)
+    var bitmap by remember(video.thumbnailUrl) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(video.thumbnailUrl) {
+        if (video.thumbnailUrl.isNotBlank()) {
+            bitmap = VideoService.loadThumbnail(video.thumbnailUrl)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .testTag("video_result_${video.id.take(8)}"),
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Column {
+            // 16:9 YouTube-style thumbnail header
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = bitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = when (video.platform) {
+                            VideoPlatform.YOUTUBE -> Icons.Rounded.PlayArrow
+                            VideoPlatform.TIKTOK -> Icons.Rounded.Movie
+                            VideoPlatform.INSTAGRAM -> Icons.Rounded.VideoLibrary
+                        },
+                        contentDescription = video.platform.displayName,
+                        tint = accent.copy(alpha = 0.7f),
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
+
+                // Platform badge top-start
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xCC0D1117),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = video.platform.displayName,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+
+                // Selection checkmark top-end
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color(0x990D1117),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (selected) "Selected" else "Select",
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+                        modifier = Modifier
+                            .padding(4.dp)
+                            .size(22.dp)
+                    )
+                }
+
+                // Duration badge bottom-end
+                if (video.duration.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xDD000000),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = video.duration,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Card details
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = video.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = buildList {
+                        if (video.author.isNotBlank()) add(video.author)
+                        if (video.viewCount.isNotBlank()) add(video.viewCount)
+                        if (video.publishedTime.isNotBlank()) add(video.publishedTime)
+                    }.joinToString(" • ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    AnimatedVisibility(visible = video.snippet.isNotBlank()) {
+                        Text(
+                            text = video.snippet,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onOpenExternal,
+                    modifier = Modifier.testTag("open_video_${video.id.take(8)}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = openLabel,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoTimeRangeCard(
+    useTimeRange: Boolean,
+    startMin: String,
+    endMin: String,
+    onUseTimeRangeChange: (Boolean) -> Unit,
+    onStartMinChange: (String) -> Unit,
+    onEndMinChange: (String) -> Unit,
+    onApplyPreset: (Int?) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val presets = listOf(5, 10, 15, 30, 60)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (useTimeRange) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = strings.videoTimeRangeTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !useTimeRange,
+                    onClick = { onApplyPreset(null) },
+                    label = { Text(strings.videoFull, maxLines = 1) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("video_time_full"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                )
+                presets.forEach { min ->
+                    val isPreset = useTimeRange && (startMin.isBlank() || startMin == "0") && endMin == min.toString()
+                    FilterChip(
+                        selected = isPreset,
+                        onClick = { onApplyPreset(min) },
+                        label = { Text("0–$min min", maxLines = 1) },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("video_time_preset_$min"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    )
+                }
+                FilterChip(
+                    selected = useTimeRange && presets.none { (startMin.isBlank() || startMin == "0") && endMin == it.toString() },
+                    onClick = { onUseTimeRangeChange(true) },
+                    label = { Text(strings.videoCustomMin, maxLines = 1) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("video_time_custom")
+                )
+            }
+
+            AnimatedVisibility(visible = useTimeRange) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = startMin,
+                        onValueChange = { onStartMinChange(it.filter(Char::isDigit).take(4)) },
+                        label = { Text(strings.fromMin) },
+                        placeholder = { Text("0") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("video_start_min_input")
+                    )
+                    OutlinedTextField(
+                        value = endMin,
+                        onValueChange = { onEndMinChange(it.filter(Char::isDigit).take(4)) },
+                        label = { Text(strings.toMin) },
+                        placeholder = { Text("15") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("video_end_min_input")
+                    )
+                }
+            }
+        }
+    }
+}

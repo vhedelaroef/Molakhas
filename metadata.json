@@ -1,6 +1,6 @@
 {
-  "name": "مُلَخِّص",
-  "description": "تطبيق عربي بالوضع الليلي لتلخيص الكتب والملفات الضخمة (PDF, EPUB, DOCX, TXT, MD) والصور بدعم تعدد مزودي الذكاء الاصطناعي والمفاتيح المجانية وتقنية Map-Reduce.",
+  "name": "Artificial Summarizer",
+  "description": "Multi-language AI summarizer for books, documents (PDF, EPUB, DOCX, TXT, MD), images (OCR), and YouTube/TikTok/Instagram videos with Map-Reduce and PDF/PNG export.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

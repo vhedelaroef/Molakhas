@@ -1,7 +1,24 @@
 package com.example.data.model
 
+enum class AppLanguage(
+    val code: String,
+    val nativeName: String,
+    val aiLanguageName: String,
+    val isRtl: Boolean
+) {
+    AR("ar", "العربية", "Arabic", true),
+    EN("en", "English", "English", false),
+    FR("fr", "Français", "French", false),
+    DE("de", "Deutsch", "German", false),
+    IT("it", "Italiano", "Italian", false),
+    ES("es", "Español", "Spanish", false),
+    NL("nl", "Nederlands", "Dutch", false)
+}
+
 enum class AppTab(val labelAr: String) {
     SUMMARIZE("تلخيص"),
+    VIDEOS("فيديو"),
+    WEB("مواقع"),
     LIBRARY("المكتبة"),
     SETTINGS("الإعدادات")
 }
@@ -103,7 +120,8 @@ data class ApiSettings(
     },
     val maxChunkWords: Int = 2200,
     val delayBetweenRequestsSec: Int = 0,
-    val summaryFontSizeSp: Float = 15.5f
+    val summaryFontSizeSp: Float = 15.5f,
+    val appLanguage: AppLanguage = AppLanguage.AR
 ) {
     val currentConfig: ProviderConfig
         get() = configs[activeProvider] ?: ProviderConfig(
@@ -165,16 +183,38 @@ enum class SummaryLength(val titleAr: String, val instructionAr: String) {
     DETAILED("مفصل", "اجعل الملخص غنياً ومفصلاً مع الاحتفاظ بالأمثلة والتعريفات والتسلسل المنطقي.")
 }
 
+enum class OutputMode(
+    val titleAr: String,
+    val shortTitleAr: String,
+    val descAr: String
+) {
+    SUMMARIZE(
+        titleAr = "تلخيص واختصار",
+        shortTitleAr = "تلخيص",
+        descAr = "استخلاص أهم الأفكار بإيجاز ووضوح"
+    ),
+    BALANCED(
+        titleAr = "تغطية شاملة",
+        shortTitleAr = "شامل",
+        descAr = "الحفاظ على جميع التفاصيل والأمثلة والنتائج"
+    ),
+    EXPAND(
+        titleAr = "توسيع وتفصيل",
+        shortTitleAr = "توسيع",
+        descAr = "شرح أعمق وتوسيع النص (مثلاً من 3000 إلى 6000 كلمة) بالاعتماد على المحتوى الأصلي"
+    )
+}
+
 enum class TargetSizeUnit(
     val labelAr: String,
     val hintAr: String,
     val presets: List<String>
 ) {
     AUTO("تلقائي", "", emptyList()),
-    WORDS("كلمات", "مثال: 300", listOf("150", "300", "500", "1000")),
-    CHARACTERS("حروف", "مثال: 1500", listOf("500", "1000", "2000", "4000")),
-    PAGES("صفحات", "مثال: 2", listOf("1", "2", "3", "5")),
-    BULLET_COUNT("عدد نقاط", "مثال: 10", listOf("5", "10", "15", "20"));
+    WORDS("كلمات", "مثال: 6000", listOf("300", "1000", "3000", "6000")),
+    CHARACTERS("حروف", "مثال: 10000", listOf("1000", "3000", "8000", "20000")),
+    PAGES("صفحات", "مثال: 5", listOf("1", "3", "5", "10")),
+    BULLET_COUNT("عدد نقاط", "مثال: 10", listOf("5", "10", "15", "25"));
 
     val defaultValue: String
         get() = presets.getOrNull(1).orEmpty()
@@ -221,59 +261,73 @@ fun isLongTargetSize(unit: TargetSizeUnit, rawValue: String): Boolean {
     return targetWords >= 750
 }
 
-fun resolveTargetMaxOutputTokens(unit: TargetSizeUnit, rawValue: String): Int {
+fun resolveTargetMaxOutputTokens(
+    unit: TargetSizeUnit,
+    rawValue: String,
+    outputMode: OutputMode = OutputMode.SUMMARIZE
+): Int {
+    if (outputMode == OutputMode.EXPAND && unit == TargetSizeUnit.AUTO) return 16384
     val n = rawValue.trim().toIntOrNull() ?: return 4096
-    if (n <= 0) return 4096
+    if (n <= 0) return if (outputMode == OutputMode.EXPAND) 16384 else 4096
     return when (unit) {
         TargetSizeUnit.PAGES -> when {
-            n >= 5 -> 16384
+            n >= 4 -> 16384
             n >= 2 -> 8192
             else -> 4096
         }
         TargetSizeUnit.WORDS -> when {
-            n >= 2000 -> 16384
-            n >= 700 -> 8192
+            n >= 1500 -> 16384
+            n >= 650 -> 8192
             else -> 4096
         }
         TargetSizeUnit.CHARACTERS -> when {
-            n >= 10000 -> 16384
-            n >= 3500 -> 8192
+            n >= 8000 -> 16384
+            n >= 3000 -> 8192
             else -> 4096
         }
         TargetSizeUnit.BULLET_COUNT -> when {
-            n >= 50 -> 16384
-            n >= 25 -> 8192
+            n >= 45 -> 16384
+            n >= 20 -> 8192
             else -> 4096
         }
-        TargetSizeUnit.AUTO -> 4096
+        TargetSizeUnit.AUTO -> if (outputMode == OutputMode.EXPAND) 16384 else 4096
     }
 }
 
-fun buildTargetSizeInstruction(unit: TargetSizeUnit, rawValue: String): String? {
+fun buildTargetSizeInstruction(
+    unit: TargetSizeUnit,
+    rawValue: String,
+    outputMode: OutputMode = OutputMode.SUMMARIZE
+): String? {
     val n = rawValue.trim().toIntOrNull() ?: return null
     if (unit == TargetSizeUnit.AUTO || n <= 0) return null
+    val modeHint = when (outputMode) {
+        OutputMode.EXPAND -> "أنت في وضع التوسيع والتفصيل العميق: يُسمح بل ويُطلب منك أن يكون الناتج أطول بكثير من النص الأصلي (مثلاً ضعفه أو أكثر) عبر شرح معمّق، تفكيك الأفكار، توضيح الروابط المنطقية، أمثلة تطبيقية وتوضيحية مرتبطة مباشرة بمحتوى النص، واستخلاص الدروس العملية دون اختلاق حقائق أو اقتباسات مزيفة."
+        OutputMode.BALANCED -> "حافظ على تغطية شاملة لكل الأفكار الرئيسية والفرعية والأمثلة الواردة في النص."
+        OutputMode.SUMMARIZE -> "تجنب الحشو الفارغ وركز على الجوهر والأفكار الداعمة بوضوح."
+    }
     return when (unit) {
         TargetSizeUnit.AUTO -> null
         TargetSizeUnit.WORDS -> {
             val minWords = (n * 0.90).toInt().coerceAtLeast(20)
-            "التزم بأن يكون طول الملخص النهائي قريباً جداً من $n كلمة (بحد أدنى صارم لا يقل عن $minWords كلمة). توسّع في الشرح المتوازن والأفكار الداعمة والأمثلة الواردة في النص دون حشو فارغ، ولا تتوقف مبكراً أبداً. هذا القيد يتجاوز مستوى الطول العام."
+            "التزم بأن يكون طول النص النهائي قريباً جداً من $n كلمة (بحد أدنى صارم لا يقل عن $minWords كلمة). $modeHint لا تتوقف مبكراً أبداً. هذا القيد يتجاوز مستوى الطول العام."
         }
         TargetSizeUnit.CHARACTERS -> {
             val approxWords = (n / 5.5).toInt().coerceAtLeast(30)
-            "التزم بأن يكون طول الملخص النهائي حوالي $n حرف (بما في ذلك المسافات، أي قرابة $approxWords كلمة عربية تقريباً). لا تقصّر النص عن المطلوب وتناول التفاصيل بوضوح وعمق. هذا القيد يتجاوز مستوى الطول العام."
+            "التزم بأن يكون طول النص النهائي حوالي $n حرف (بما في ذلك المسافات، أي قرابة $approxWords كلمة تقريباً). $modeHint لا تقصّر النص عن المطلوب. هذا القيد يتجاوز مستوى الطول العام."
         }
         TargetSizeUnit.PAGES -> {
             val targetWords = n * WORDS_PER_ARABIC_PAGE
-            val maxWords = n * 520
+            val maxWords = n * 540
             val sectionPlan = if (n >= 2) {
-                "قسّم الملخص إلى $n أقسام رئيسية مرقمة واضحة (يمثل كل قسم صفحة كاملة ≈ $WORDS_PER_ARABIC_PAGE كلمة لكل قسم، مستخدماً عناوين ##) مع فقرات سردية غنية وتحليل وأمثلة وتعريفات من النص في كل قسم."
+                "قسّم المخرج إلى $n أقسام رئيسية مرقمة واضحة (يمثل كل قسم صفحة كاملة ≈ $WORDS_PER_ARABIC_PAGE كلمة لكل قسم، مستخدماً عناوين ##) مع فقرات سردية غنية وتحليل وأمثلة وتعريفات مستمدة من النص في كل قسم."
             } else {
-                "قدّم صفحة كاملة غنية ومفصلة (فقرات متماسكة + أهم النقاط والأمثلة من النص، وليس مجرد أسطر مقتضبة)."
+                "قدّم صفحة كاملة غنية ومفصلة (فقرات متماسكة + أهم النقاط والأمثلة، وليس مجرد أسطر مقتضبة)."
             }
-            "الهدف الحجمي الصارم: ${formatTargetSizeLabel(unit, rawValue).removePrefix("≈ ")} كاملة، أي ما لا يقل عن $targetWords كلمة عربية (النطاق المثالي $targetWords إلى $maxWords كلمة). يُمنع تماماً الاختصار المخل أو التوقف قبل بلوغ هذا الطول. $sectionPlan هذا القيد يتجاوز مستوى الطول العام وأي ميل للاختصار."
+            "الهدف الحجمي الصارم: ${formatTargetSizeLabel(unit, rawValue).removePrefix("≈ ")} كاملة، أي ما لا يقل عن $targetWords كلمة (النطاق المثالي $targetWords إلى $maxWords كلمة). $modeHint يُمنع التوقف قبل بلوغ هذا الطول. $sectionPlan هذا القيد يتجاوز مستوى الطول العام."
         }
         TargetSizeUnit.BULLET_COUNT ->
-            "التزم بإخراج الملخص في هيئة $n نقطة رئيسية بالضبط (لا أكثر ولا أقل)، واجعل كل نقطة مركزة وواضحة وتغطي جانباً مستقلاً من النص دون تكرار. هذا القيد يتجاوز مستوى الطول العام."
+            "التزم بإخراج النتيجة في هيئة $n نقطة رئيسية بالضبط (لا أكثر ولا أقل)، واجعل كل نقطة واضحة وتغطي جانباً مستقلاً دون تكرار. $modeHint هذا القيد يتجاوز مستوى الطول العام."
     }
 }
 
@@ -290,7 +344,9 @@ enum class DocumentFormat(val labelAr: String, val extension: String) {
     TXT("TXT", "txt"),
     MD("Markdown", "md"),
     IMAGE("صورة", "img"),
-    TEXT_INPUT("نص مباشر", "txt")
+    TEXT_INPUT("نص مباشر", "txt"),
+    VIDEO("فيديو", "vid"),
+    WEB("موقع ويب", "html")
 }
 
 data class DocumentChunk(
@@ -384,5 +440,6 @@ data class ActiveSummaryResult(
     val usedMapReduce: Boolean,
     val targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
     val targetSizeValue: String = "",
-    val targetSizeLabel: String = ""
+    val targetSizeLabel: String = "",
+    val outputMode: OutputMode = OutputMode.SUMMARIZE
 )

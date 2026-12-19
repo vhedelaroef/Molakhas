@@ -4,6 +4,7 @@ import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.DocumentChunk
+import com.example.data.model.OutputMode
 import com.example.data.model.ParsedDocument
 import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
@@ -34,19 +35,36 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         settings: ApiSettings,
         targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
         targetSizeValue: String = "",
+        outputMode: OutputMode = OutputMode.SUMMARIZE,
         onProgress: (PipelineProgress) -> Unit
     ): ActiveSummaryResult {
         if (selectedChunks.isEmpty()) {
             throw AiApiException("لا توجد أجزاء أو فصول محددة تحتوي على نص قابل للتلخيص.")
         }
 
-        val targetSizeInstruction = buildTargetSizeInstruction(targetSizeUnit, targetSizeValue)
-        val targetSizeLabel = formatTargetSizeLabel(targetSizeUnit, targetSizeValue)
-        val targetWordsGoal = estimateTargetWords(targetSizeUnit, targetSizeValue)
-        val preserveRichDetails = isLongTargetSize(targetSizeUnit, targetSizeValue)
-        val finalMaxOutputTokens = resolveTargetMaxOutputTokens(targetSizeUnit, targetSizeValue)
-
         val totalWords = selectedChunks.sumOf { it.wordCount }
+        val explicitTargetInstruction = buildTargetSizeInstruction(targetSizeUnit, targetSizeValue, outputMode)
+        val rawSizeLabel = formatTargetSizeLabel(targetSizeUnit, targetSizeValue)
+        val explicitTargetWords = estimateTargetWords(targetSizeUnit, targetSizeValue)
+
+        // In EXPAND mode without explicit target size, automatically target ~1.8x source length (min 1500 words)
+        val targetWordsGoal = explicitTargetWords ?: if (outputMode == OutputMode.EXPAND) {
+            (totalWords * 1.8).toInt().coerceAtLeast(1500)
+        } else null
+        val targetSizeInstruction = explicitTargetInstruction ?: if (outputMode == OutputMode.EXPAND && targetWordsGoal != null) {
+            "أنت في وضع التوسيع والتفصيل العميق: اكتب معالجة شاملة ومفصلة تستهدف نحو $targetWordsGoal كلمة (أطول من النص الأصلي عبر شرح أعمق وتفكيك الأفكار وأمثلة توضيحية مستمدة من المحتوى نفسه دون اختلاق حقائق)."
+        } else null
+        val targetSizeLabel = when {
+            rawSizeLabel.isNotEmpty() && outputMode != OutputMode.SUMMARIZE -> "${outputMode.shortTitleAr} • $rawSizeLabel"
+            rawSizeLabel.isNotEmpty() -> rawSizeLabel
+            outputMode == OutputMode.EXPAND -> "${outputMode.shortTitleAr} • ≈ $targetWordsGoal كلمة"
+            outputMode == OutputMode.BALANCED -> outputMode.shortTitleAr
+            else -> ""
+        }
+
+        val preserveRichDetails = outputMode != OutputMode.SUMMARIZE || isLongTargetSize(targetSizeUnit, targetSizeValue)
+        val finalMaxOutputTokens = resolveTargetMaxOutputTokens(targetSizeUnit, targetSizeValue, outputMode)
+
         val isFastGemini = settings.activeProvider == AiProviderType.BUILT_IN_GEMINI ||
             settings.activeProvider == AiProviderType.GEMINI
 
@@ -77,12 +95,13 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             )
             callWithRateLimitRetry(
                 settings = settings,
-                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction),
+                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction, outputMode, settings.appLanguage),
                 userPrompt = buildFinalPrompt(
                     title = document.title,
                     scopeLabel = scopeLabel,
                     style = style,
                     length = length,
+                    outputMode = outputMode,
                     customInstructions = customInstructions,
                     targetSizeLabel = targetSizeLabel,
                     content = combinedDirectContent,
@@ -256,12 +275,13 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             val combinedText = currentBatch.joinToString("\n\n---\n\n")
             callWithRateLimitRetry(
                 settings = settings,
-                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction),
+                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction, outputMode, settings.appLanguage),
                 userPrompt = buildFinalPrompt(
                     title = document.title,
                     scopeLabel = scopeLabel,
                     style = style,
                     length = length,
+                    outputMode = outputMode,
                     customInstructions = customInstructions,
                     targetSizeLabel = targetSizeLabel,
                     content = combinedText,
@@ -289,11 +309,12 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             ) to combinedText
         }
 
-        // Automatic continuation/expansion pass when output is significantly shorter than requested target size
+        // Automatic continuation/expansion pass when output is shorter than requested target size OR in EXPAND mode
         val finalMarkdown = if (targetWordsGoal != null && targetSizeUnit != TargetSizeUnit.BULLET_COUNT) {
             expandIfShort(
                 documentTitle = document.title,
                 style = style,
+                outputMode = outputMode,
                 targetSizeUnit = targetSizeUnit,
                 targetSizeLabel = targetSizeLabel,
                 targetWordsGoal = targetWordsGoal,
@@ -338,14 +359,16 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             createdAtMillis = System.currentTimeMillis(),
             usedMapReduce = !useDirect,
             targetSizeUnit = targetSizeUnit,
-            targetSizeValue = if (targetSizeLabel.isNotEmpty()) targetSizeValue.trim() else "",
-            targetSizeLabel = targetSizeLabel
+            targetSizeValue = if (rawSizeLabel.isNotEmpty()) targetSizeValue.trim() else "",
+            targetSizeLabel = targetSizeLabel,
+            outputMode = outputMode
         )
     }
 
     private suspend fun expandIfShort(
         documentTitle: String,
         style: SummaryStyle,
+        outputMode: OutputMode,
         targetSizeUnit: TargetSizeUnit,
         targetSizeLabel: String,
         targetWordsGoal: Int,
@@ -357,8 +380,9 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         onProgress: (PipelineProgress) -> Unit
     ): String {
         var accumulated = draftMarkdown.trim()
-        val minAcceptableWords = (targetWordsGoal * 0.80).toInt().coerceAtLeast(80)
-        val maxExpansionRounds = 4
+        val minAcceptableRatio = if (outputMode == OutputMode.EXPAND) 0.85 else 0.80
+        val minAcceptableWords = (targetWordsGoal * minAcceptableRatio).toInt().coerceAtLeast(80)
+        val maxExpansionRounds = if (targetWordsGoal >= 3500 || outputMode == OutputMode.EXPAND) 6 else 4
         var round = 1
 
         // Generous source context window for accurate continuation passes
@@ -403,7 +427,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 ## قواعد صارمة للاستكمال:
                 1. لا تعد كتابة المقدمة ولا تكرر ما سبق ذكره.
                 2. ابدأ مباشرة بعنوان فرعي جديد أو قسم تالٍ يكمل الفصول والمحاور والأمثلة والتحليلات والتعريفات والنتائج العملية من النص المصدر.
-                3. التزم تماماً بالمعلومات الموجودة في النص المصدر دون اختلاق حقائق خارجية.
+                ${if (outputMode == OutputMode.EXPAND) "3. أنت في وضع التوسيع العميق: توسّع في الشرح، فكّك المفاهيم إلى خطوات منطقية، أضف تطبيقات عملية وأمثلة توضيحية مستمدة من موضوع النص لتصل بسلاسة للطول المطلوب (مثلاً 6000 كلمة) دون حشو فارغ أو اختلاق حقائق/اقتباسات زائفة." else "3. التزم تماماً بالمعلومات الموجودة في النص المصدر دون اختلاق حقائق خارجية."}
                 4. حافظ على أسلوب Markdown المتناسق مع الجزء السابق.
 
                 ## نهاية النص السابق (لربط الاستكمال بسلاسة):
@@ -416,7 +440,11 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             val addition = try {
                 callWithRateLimitRetry(
                     settings = settings,
-                    systemPrompt = "أنت خبير إعداد ملخصات عربية شاملة ومفصلة. مهمتك الوحيدة الآن هي استكمال الملخص بأقسام إضافية غنية ووافية ملتزمة بالنص المصدر دون تكرار أو اختصار مخل.",
+                    systemPrompt = if (outputMode == OutputMode.EXPAND) {
+                        "You are an expert educator and long-form analytical writer. Expand and deepen the text strictly in ${settings.appLanguage.aiLanguageName} with rich new sections, deeper explanations, structured breakdowns, and grounded illustrative examples without repeating earlier content or inventing fake facts/quotes."
+                    } else {
+                        "You are an expert long-form summarizer. Continue the summary strictly in ${settings.appLanguage.aiLanguageName} with rich new sections faithful to the source text without repeating earlier content."
+                    },
                     userPrompt = continuePrompt,
                     onProgress = onProgress,
                     baseStage = PipelineStage.MERGING,
@@ -466,25 +494,26 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         totalChunks: Int,
         fraction: Float
     ): String {
+        val langName = settings.appLanguage.aiLanguageName
         val detailInstruction = if (preserveRichDetails) {
-            "استخلص ملخصاً تفصيلياً غنياً لهذا الجزء باللغة العربية يحفظ الأفكار الرئيسية والفرعية والحجج والأمثلة والتعريفات والأسماء والتواريخ والاستنتاجات دون اختصار مخل."
+            "Extract a rich, detailed summary of this section in $langName preserving main ideas, sub-points, arguments, examples, definitions, names, dates, and conclusions."
         } else {
-            "لخّص هذا الجزء بدقة باللغة العربية في نقاط موجزة ومركزة مع حفظ الأفكار الرئيسية والأسماء والتواريخ المهمة فقط (دون حشو)."
+            "Summarize this section accurately in $langName using concise bullet points preserving key ideas, names, and dates."
         }
         val chunkPrompt = """
-            العنوان: ${document.title}
-            الجزء: ${chunk.title}
+            Title: ${document.title}
+            Section: ${chunk.title}
             $detailInstruction
-            ${if (customInstructions.isNotBlank()) "تعليمات خاصة: $customInstructions" else ""}
+            ${if (customInstructions.isNotBlank()) "Special instructions: $customInstructions" else ""}
             
             ${chunk.text}
         """.trimIndent()
         return callWithRateLimitRetry(
             settings = settings,
             systemPrompt = if (preserveRichDetails) {
-                "محلل ومُلخِّص كتب متعمق. حافظ على التفاصيل المهمة والأمثلة والتعريفات والسياق الكامل لكل فصل."
+                "Expert analyst and summarizer. Output strictly in $langName and preserve key details, examples, and definitions."
             } else {
-                "مُلخِّص كتب دقيق وسريع. التزم بالنص فقط واكتب نقاطاً عربية مركزة ومباشرة."
+                "Fast, accurate summarizer. Output strictly in $langName using concise points faithful to the source."
             },
             userPrompt = chunkPrompt,
             onProgress = onProgress,
@@ -579,39 +608,47 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         length: SummaryLength,
         customInstructions: String,
         targetSizeUnit: TargetSizeUnit,
-        targetSizeInstruction: String?
+        targetSizeInstruction: String?,
+        outputMode: OutputMode,
+        outputLanguage: com.example.data.model.AppLanguage
     ): String {
         val styleRule = when (style) {
             SummaryStyle.BULLET_POINTS ->
-                "قدّم الملخص بصيغة Markdown على شكل نقاط مركزة (Bullet Points) تحت عناوين رئيسية واضحة، مع إبراز الكلمات المفتاحية بالخط العريض (**...**)."
+                "قدّم النتيجة بصيغة Markdown على شكل نقاط واضحة تحت عناوين رئيسية، مع إبراز الكلمات المفتاحية بالخط العريض (**...**)."
             SummaryStyle.NARRATIVE ->
-                "قدّم الملخص بصيغة Markdown بأسلوب سردي مترابط وسلس كأنه مقال تحريري راقٍ يربط الأفكار ببعضها، مع عناوين فرعية موجزة."
+                "قدّم النتيجة بصيغة Markdown بأسلوب سردي مترابط وسلس كأنه مقال تحريري راقٍ يربط الأفكار ببعضها، مع عناوين فرعية منظمة."
             SummaryStyle.DETAILED_BY_CHAPTER ->
-                "قدّم الملخص بصيغة Markdown تفصيلياً حسب الفصول/الأجزاء، لكل فصل عنوان (##) ثم فقرة تمهيدية وأهم النقاط والاستنتاجات."
+                "قدّم النتيجة بصيغة Markdown تفصيلياً حسب الفصول/الأجزاء، لكل فصل عنوان (##) ثم فقرة تمهيدية وأهم النقاط والاستنتاجات."
             SummaryStyle.MIND_MAP ->
-                """قدّم الملخص كخريطة ذهنية نصية هرمية (شجرة أفكار) داخل كتلة نصية ```text باستخدام الرموز: ├── و └── و │ لربط الفكرة المحورية بالفروع الرئيسية والتفاصيل الفرعية، ثم أضف تحتها قسماً موجزاً «خلاصة الروابط الرئيسية».""".trimIndent()
+                """قدّم النتيجة كخريطة ذهنية نصية هرمية (شجرة أفكار) داخل كتلة نصية ```text باستخدام الرموز: ├── و └── و │ لربط الفكرة المحورية بالفروع الرئيسية والتفاصيل الفرعية، ثم أضف تحتها قسماً لشرح الروابط الرئيسية.""".trimIndent()
             SummaryStyle.QA_REVIEW ->
-                "قدّم الملخص على شكل أسئلة وأجوبة للمراجعة بصيغة Markdown: لكل سؤال عنوان فرعي يبدأ بـ **س:** متبوعاً بإجابة دقيقة وواضحة تبدأ بـ **ج:** تغطي المفاهيم الجوهرية للامتحان أو المذاكرة."
+                "قدّم النتيجة على شكل أسئلة وأجوبة للمراجعة بصيغة Markdown: لكل سؤال عنوان فرعي متبوع بإجابة دقيقة وواضحة تغطي المفاهيم الجوهرية."
         }
         val lengthOrTargetRule = if (targetSizeInstruction != null) {
             val bulletOverride = if (targetSizeUnit == TargetSizeUnit.BULLET_COUNT && style != SummaryStyle.BULLET_POINTS) {
-                "\nملاحظة تنسيقية: نظراً لتحديد عدد نقاط مخصص، قدّم الأفكار في صورة قائمة نقاط مرقمة أو نقطية (- ) مطابقة للعدد المطلوب."
+                "\nFormatting note: Since an exact bullet count was requested, output items as a numbered or bulleted list matching the requested count."
             } else ""
-            "قيد الحجم الدقيق المطلوب (أولوية قصوى): $targetSizeInstruction$bulletOverride"
+            "Strict target length constraint (highest priority): $targetSizeInstruction$bulletOverride"
         } else {
-            "مستوى التفصيل المطلوب: ${length.instructionAr}"
+            "Detail level: ${length.instructionAr}"
         }
-        val extra = if (customInstructions.isNotBlank()) "\nتعليمات المستخدم الإضافية (أولوية قصوى): $customInstructions" else ""
-        val roleLine = if (targetSizeUnit == TargetSizeUnit.PAGES && targetSizeInstruction != null) {
-            "أنت خبير إعداد مراجعات وتقارير عربية شاملة ومعمّقة وطويلة النفس (تكتب شرحاً وافياً متماسكاً لا مختصرات مقتضبة)."
-        } else {
-            "أنت خبير تلخيص كتب ومستندات باللغة العربية الفصحى الواضحة والسلسة."
+        val extra = if (customInstructions.isNotBlank()) "\nUser extra instructions (highest priority): $customInstructions" else ""
+        val languageRule = "CRITICAL OUTPUT LANGUAGE RULE: Write the ENTIRE final output strictly in ${outputLanguage.aiLanguageName} (${outputLanguage.nativeName}), including all headings, bullets, labels, and Q&A markers, regardless of the source text language."
+        val roleLine = when (outputMode) {
+            OutputMode.EXPAND -> "You are an expert educator, analyst, and long-form writer. Your job is to EXPAND and DEEPEN the provided material into a richer, clearer, longer work (e.g., expanding 3000 source words into 6000 well-structured words when requested)."
+            OutputMode.BALANCED -> "You are an expert comprehensive analyst who preserves all key ideas, sub-points, nuances, and examples."
+            OutputMode.SUMMARIZE -> "You are an expert document, book, video, and web summarizer."
+        }
+        val fidelityRule = when (outputMode) {
+            OutputMode.EXPAND -> "Ground every concept in the provided source text. You may explain nuances in greater depth, add clear step-by-step breakdowns, connect related ideas, and offer practical illustrative examples clearly framed as explanations—do NOT invent fake statistics, fake citations, or false quotes."
+            else -> "Do not fabricate facts absent from the source text; stay completely faithful to the provided material."
         }
         return """
             $roleLine
+            $languageRule
             $styleRule
             $lengthOrTargetRule
-            لا تختلق حقائق غير موجودة في النص المصدر، والتزم بالدقة التامة والأمانة العلمية.$extra
+            $fidelityRule$extra
         """.trimIndent()
     }
 
@@ -620,23 +657,30 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         scopeLabel: String,
         style: SummaryStyle,
         length: SummaryLength,
+        outputMode: OutputMode,
         customInstructions: String,
         targetSizeLabel: String,
         content: String,
         isReduced: Boolean
     ): String {
+        val taskTitle = when (outputMode) {
+            OutputMode.EXPAND -> "# المطلوب توسيعه وشرحه بعمق"
+            OutputMode.BALANCED -> "# المطلوب تغطيته بالكامل بالتفصيل"
+            OutputMode.SUMMARIZE -> "# المطلوب تلخيصه"
+        }
         val sourceNote = if (isReduced) {
-            "فيما يلي الملخصات المرحلية لأجزاء الكتاب/الملف:"
+            "فيما يلي الملخصات/الملاحظات المرحلية لأجزاء المصدر:"
         } else {
             "فيما يلي النص الكامل للنطاق المحدد:"
         }
         val targetLine = if (targetSizeLabel.isNotBlank()) "\n- الحجم المستهدف بدقة: $targetSizeLabel" else ""
         val customLine = if (customInstructions.isNotBlank()) "\n- تعليمات خاصة: $customInstructions" else ""
         return """
-            # المطلوب تلخيصه
+            $taskTitle
             - العنوان: $title
             - النطاق: $scopeLabel
-            - أسلوب الملخص: ${style.titleAr}
+            - الوضع: ${outputMode.titleAr}
+            - الأسلوب: ${style.titleAr}
             - الطول: ${if (targetSizeLabel.isNotBlank()) targetSizeLabel else length.titleAr}$targetLine$customLine
             
             $sourceNote

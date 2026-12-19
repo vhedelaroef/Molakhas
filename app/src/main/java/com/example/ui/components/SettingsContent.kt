@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Speed
@@ -66,7 +67,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ai.isFirebaseInitialized
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
+import com.example.data.model.AppLanguage
 import com.example.data.model.ConnectionTestState
+import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.roundToInt
 
 @Composable
@@ -80,6 +83,7 @@ fun SettingsContent(
     onUpdateMaxChunkWords: (Int) -> Unit,
     onUpdateDelaySeconds: (Int) -> Unit,
     onUpdateFontSize: (Float) -> Unit,
+    onUpdateLanguage: (AppLanguage) -> Unit,
     onTestConnection: () -> Unit,
     onClearAllKeys: () -> Unit,
     showHeader: Boolean = true,
@@ -88,6 +92,7 @@ fun SettingsContent(
     val active = settings.activeProvider
     val currentConfig = settings.currentConfig
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val firebaseReady = remember(context) { isFirebaseInitialized(context) }
     var showKey by remember(active) { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -99,15 +104,76 @@ fun SettingsContent(
         if (showHeader) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "إعدادات مزودي الذكاء الاصطناعي",
+                    text = strings.settingsTitle,
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "تُحفظ المفاتيح محلياً على جهازك فقط ولا تُرسل إلى أي خادم وسيط.",
+                    text = strings.settingsSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // Language Picker Card (7 languages: AR, EN, FR, DE, IT, ES, NL)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.languageSectionTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = strings.languageHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        val isSelected = lang == settings.appLanguage
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onUpdateLanguage(lang) },
+                            label = {
+                                Text(
+                                    text = lang.nativeName,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("lang_chip_${lang.code}")
+                        )
+                    }
+                }
             }
         }
 

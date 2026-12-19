@@ -313,6 +313,110 @@ class FirebaseAiService(
         }
     }
 
+    private fun buildTimeRangeInstruction(startMinute: Int?, endMinute: Int?): String {
+        val s = startMinute?.coerceAtLeast(0)
+        val e = endMinute?.coerceAtLeast(0)
+        return when {
+            s != null && e != null && e > s ->
+                " IMPORTANT: Transcribe ONLY the segment from [${"%02d:00".format(s)}] to [${"%02d:00".format(e)}]. Skip everything outside this window."
+            e != null && e > 0 ->
+                " IMPORTANT: Transcribe ONLY from the start [00:00] up to [${"%02d:00".format(e)}]. Stop after minute $e."
+            s != null && s > 0 ->
+                " IMPORTANT: Start transcribing ONLY from [${"%02d:00".format(s)}] onward to the end of the media."
+            else -> ""
+        }
+    }
+
+    suspend fun transcribeAudio(
+        audioBytes: ByteArray,
+        mimeType: String,
+        languageName: String = "Arabic",
+        startMinute: Int? = null,
+        endMinute: Int? = null
+    ): String {
+        if (audioBytes.isEmpty()) return ""
+        val rangeHint = buildTimeRangeInstruction(startMinute, endMinute)
+        val sys = "You are a precise verbatim speech-to-text transcriber. Transcribe all spoken words accurately with approximate timestamps [MM:SS] every ~30 seconds. Do not summarize or invent words. Preserve the original spoken language (hint: often $languageName or English).$rangeHint"
+        try {
+            val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 16384)
+            val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 16384)
+            val prompt: Content = content {
+                inlineData(audioBytes, mimeType)
+                text("Transcribe all spoken speech from this audio track verbatim with periodic [MM:SS] timestamps.$rangeHint If there is no speech at all, return an empty string.")
+            }
+            return runStreamWithUnaryFallback(
+                primary = primary,
+                fallback = fallback,
+                primaryTimeoutMs = 95_000L,
+                fallbackTimeoutMs = 115_000L,
+                streamCall = { model ->
+                    val accumulated = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) accumulated.append(delta)
+                    }
+                    accumulated.toString().trim()
+                },
+                unaryFallbackCall = { model ->
+                    model.generateContent(prompt).text?.trim().orEmpty()
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val causeSummary = buildCauseSummary(e)
+            Log.e(TAG, "Firebase AI audio transcription failed: $causeSummary", e)
+            throw mapToAiApiException(e, causeSummary)
+        }
+    }
+
+    suspend fun transcribeVideoUrl(
+        videoUrl: String,
+        mimeType: String = "video/mp4",
+        languageName: String = "Arabic",
+        startMinute: Int? = null,
+        endMinute: Int? = null
+    ): String {
+        if (videoUrl.isBlank()) return ""
+        val rangeHint = buildTimeRangeInstruction(startMinute, endMinute)
+        val sys = "You are a precise video transcript extractor. Produce a complete verbatim transcript of the spoken content in the video with approximate timestamps [MM:SS] every ~30 seconds, plus key on-screen text if essential. Do not summarize.$rangeHint"
+        try {
+            val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 16384)
+            val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 16384)
+            val prompt: Content = content {
+                fileData(videoUrl, mimeType)
+                text("Extract a full verbatim transcript of everything spoken in this video in its original spoken language (user language: $languageName). Include [MM:SS] timestamps.$rangeHint")
+            }
+            return runStreamWithUnaryFallback(
+                primary = primary,
+                fallback = fallback,
+                primaryTimeoutMs = 80_000L,
+                fallbackTimeoutMs = 100_000L,
+                streamCall = { model ->
+                    val accumulated = StringBuilder()
+                    model.generateContentStream(prompt).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) accumulated.append(delta)
+                    }
+                    accumulated.toString().trim()
+                },
+                unaryFallbackCall = { model ->
+                    model.generateContent(prompt).text?.trim().orEmpty()
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val causeSummary = buildCauseSummary(e)
+            Log.e(TAG, "Firebase AI video URL transcription failed: $causeSummary", e)
+            throw mapToAiApiException(e, causeSummary)
+        }
+    }
+
     private fun mapToAiApiException(e: Exception, causeSummary: String): AiApiException {
         val lower = causeSummary.lowercase()
         val isRate = e is QuotaExceededException || lower.contains("429") || lower.contains("quota")

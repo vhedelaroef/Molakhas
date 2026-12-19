@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">مُلَخِّص</string>
+    <string name="app_name">Artificial Summarizer</string>
     <string name="tab_summarize">تلخيص</string>
     <string name="tab_library">المكتبة</string>
     <string name="tab_settings">الإعدادات</string>

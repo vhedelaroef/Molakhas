@@ -14,10 +14,12 @@ import com.example.data.local.SummaryEntity
 import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppTab
 import com.example.data.model.ConnectionTestState
 import com.example.data.model.DocumentChunk
 import com.example.data.model.DocumentFormat
+import com.example.data.model.OutputMode
 import com.example.data.model.ParsedDocument
 import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
@@ -29,6 +31,11 @@ import com.example.data.model.TargetSizeUnit
 import com.example.data.parser.DocumentParser
 import com.example.data.parser.SampleDocuments
 import com.example.data.parser.TextChunker
+import com.example.data.video.VideoItem
+import com.example.data.video.VideoPlatform
+import com.example.data.video.VideoService
+import com.example.data.web.WebPageItem
+import com.example.data.web.WebService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +59,7 @@ data class MainUiState(
     val rangeEnd: String = "1",
     val selectedStyle: SummaryStyle = SummaryStyle.BULLET_POINTS,
     val selectedLength: SummaryLength = SummaryLength.MEDIUM,
+    val outputMode: OutputMode = OutputMode.SUMMARIZE,
     val targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
     val targetSizeValue: String = "",
     val customInstructions: String = "",
@@ -60,7 +68,27 @@ data class MainUiState(
     val isDetectingChapters: Boolean = false,
     val errorMessage: String? = null,
     val activeResult: ActiveSummaryResult? = null,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    // Video summarization state (YouTube, TikTok, Instagram)
+    val videoPlatform: VideoPlatform = VideoPlatform.YOUTUBE,
+    val videoSearchQuery: String = "",
+    val videoSearchResults: List<VideoItem> = emptyList(),
+    val videoHasSearched: Boolean = false,
+    val isSearchingVideos: Boolean = false,
+    val videoLinksInput: String = "",
+    val videoQueue: List<VideoItem> = emptyList(),
+    val videoError: String? = null,
+    val videoUseTimeRange: Boolean = false,
+    val videoStartMin: String = "",
+    val videoEndMin: String = "",
+    // Web summarization state (single or multiple websites)
+    val webSearchQuery: String = "",
+    val webSearchResults: List<WebPageItem> = emptyList(),
+    val webHasSearched: Boolean = false,
+    val isSearchingWeb: Boolean = false,
+    val webLinksInput: String = "",
+    val webQueue: List<WebPageItem> = emptyList(),
+    val webError: String? = null
 ) {
     val activeDocuments: List<ParsedDocument>
         get() = loadedDocuments.filter { it.id in activeDocumentIds }
@@ -173,6 +201,10 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun updateFontSize(sp: Float) {
         updateAndPersistSettings { it.copy(summaryFontSizeSp = sp.coerceIn(13f, 22f)) }
+    }
+
+    fun updateLanguage(language: AppLanguage) {
+        updateAndPersistSettings { it.copy(appLanguage = language) }
     }
 
     fun clearAllApiKeys() {
@@ -722,6 +754,10 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(selectedLength = length) }
     }
 
+    fun setOutputMode(mode: OutputMode) {
+        _uiState.update { it.copy(outputMode = mode) }
+    }
+
     fun setTargetSizeUnit(unit: TargetSizeUnit) {
         _uiState.update { state ->
             val nextValue = when {
@@ -870,7 +906,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
             length = state.selectedLength,
             customInstructions = state.customInstructions.trim(),
             targetSizeUnit = state.targetSizeUnit,
-            targetSizeValue = state.targetSizeValue.trim()
+            targetSizeValue = state.targetSizeValue.trim(),
+            outputMode = state.outputMode
         )
     }
 
@@ -879,7 +916,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         length: SummaryLength,
         extraInstructions: String,
         targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
-        targetSizeValue: String = ""
+        targetSizeValue: String = "",
+        outputMode: OutputMode = _uiState.value.outputMode
     ) {
         val doc = lastSummarizedDoc ?: _uiState.value.activeDocuments.takeIf { it.isNotEmpty() }
             ?.let { buildSummarizerDocument(it) } ?: return
@@ -888,9 +926,9 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 activeResult = null,
-                activeTab = AppTab.SUMMARIZE,
                 selectedStyle = style,
                 selectedLength = length,
+                outputMode = outputMode,
                 customInstructions = extraInstructions,
                 targetSizeUnit = targetSizeUnit,
                 targetSizeValue = cleanTarget
@@ -904,7 +942,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
             length = length,
             customInstructions = extraInstructions,
             targetSizeUnit = targetSizeUnit,
-            targetSizeValue = cleanTarget
+            targetSizeValue = cleanTarget,
+            outputMode = outputMode
         )
     }
 
@@ -916,7 +955,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         length: SummaryLength,
         customInstructions: String,
         targetSizeUnit: TargetSizeUnit,
-        targetSizeValue: String
+        targetSizeValue: String,
+        outputMode: OutputMode
     ) {
         val settings = _uiState.value.settings
         activeJob?.cancel()
@@ -928,7 +968,11 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         errorMessage = null,
                         pipelineProgress = PipelineProgress(
                             stage = PipelineStage.SUMMARIZING_CHUNKS,
-                            statusText = "جارٍ تجهيز ${chunks.size} جزء للتلخيص...",
+                            statusText = if (outputMode == OutputMode.EXPAND) {
+                                "جارٍ تجهيز ${chunks.size} جزء للتوسيع والتفصيل..."
+                            } else {
+                                "جارٍ تجهيز ${chunks.size} جزء للتلخيص..."
+                            },
                             fraction = 0.12f
                         )
                     )
@@ -944,6 +988,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     settings = settings,
                     targetSizeUnit = targetSizeUnit,
                     targetSizeValue = targetSizeValue,
+                    outputMode = outputMode,
                     onProgress = { prog ->
                         _uiState.update { it.copy(pipelineProgress = prog) }
                     }
@@ -1041,5 +1086,513 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun canResummarizeSameScope(): Boolean {
         return lastSummarizedDoc != null && lastSummarizedChunks.isNotEmpty()
+    }
+
+    // --- Video Search, Queue & Summarization (YouTube, TikTok, Instagram) ---
+
+    fun selectVideoPlatform(platform: VideoPlatform) {
+        _uiState.update {
+            it.copy(
+                videoPlatform = platform,
+                videoSearchResults = emptyList(),
+                videoHasSearched = false,
+                videoError = null
+            )
+        }
+    }
+
+    fun updateVideoSearchQuery(query: String) {
+        _uiState.update { it.copy(videoSearchQuery = query) }
+    }
+
+    fun updateVideoLinksInput(text: String) {
+        _uiState.update { it.copy(videoLinksInput = text) }
+    }
+
+    fun dismissVideoError() {
+        _uiState.update { it.copy(videoError = null) }
+    }
+
+    fun setVideoUseTimeRange(enabled: Boolean) {
+        _uiState.update { it.copy(videoUseTimeRange = enabled) }
+    }
+
+    fun setVideoStartMin(value: String) {
+        _uiState.update { it.copy(videoStartMin = value.filter(Char::isDigit).take(4)) }
+    }
+
+    fun setVideoEndMin(value: String) {
+        _uiState.update { it.copy(videoEndMin = value.filter(Char::isDigit).take(4)) }
+    }
+
+    fun applyVideoTimePreset(endMin: Int?) {
+        _uiState.update {
+            if (endMin == null) {
+                it.copy(videoUseTimeRange = false, videoStartMin = "", videoEndMin = "")
+            } else {
+                it.copy(videoUseTimeRange = true, videoStartMin = "0", videoEndMin = endMin.toString())
+            }
+        }
+    }
+
+    fun searchVideos() {
+        val state = _uiState.value
+        val query = state.videoSearchQuery.trim()
+        if (query.isEmpty()) return
+        val platform = state.videoPlatform
+        val langCode = state.settings.appLanguage.code
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isSearchingVideos = true, videoError = null, videoHasSearched = true)
+            }
+            try {
+                val results = VideoService.search(platform, query, langCode)
+                _uiState.update {
+                    it.copy(
+                        isSearchingVideos = false,
+                        videoSearchResults = results
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isSearchingVideos = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingVideos = false,
+                        videoError = "تعذر البحث في ${platform.displayName}: ${e.localizedMessage ?: "خطأ في الاتصال"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleVideoInQueue(item: VideoItem) {
+        val key = "${item.platform.name}:${item.id}"
+        _uiState.update { state ->
+            val exists = state.videoQueue.any { "${it.platform.name}:${it.id}" == key }
+            val next = if (exists) {
+                state.videoQueue.filterNot { "${it.platform.name}:${it.id}" == key }
+            } else {
+                state.videoQueue + item
+            }
+            state.copy(videoQueue = next, videoError = null)
+        }
+    }
+
+    fun addVideoLinks() {
+        val state = _uiState.value
+        val extracted = VideoService.extractUrlsFromText(state.videoLinksInput, state.videoPlatform)
+        if (extracted.isEmpty()) {
+            _uiState.update {
+                it.copy(videoError = "لم يُعثر على روابط صالحة. الصق رابطاً أو عدة روابط تبدأ بـ https://")
+            }
+            return
+        }
+        _uiState.update { st ->
+            val existingKeys = st.videoQueue.map { "${it.platform.name}:${it.id}" }.toSet()
+            val added = extracted.filter { "${it.platform.name}:${it.id}" !in existingKeys }
+            st.copy(
+                videoQueue = st.videoQueue + added,
+                videoLinksInput = "",
+                videoError = null,
+                snackbarMessage = if (added.isEmpty()) "الروابط موجودة بالفعل في القائمة" else "تمت إضافة ${added.size} فيديو إلى القائمة"
+            )
+        }
+    }
+
+    fun removeVideoFromQueue(compositeKey: String) {
+        _uiState.update { st ->
+            st.copy(videoQueue = st.videoQueue.filterNot { "${it.platform.name}:${it.id}" == compositeKey })
+        }
+    }
+
+    fun clearVideoQueue() {
+        _uiState.update { it.copy(videoQueue = emptyList(), videoError = null) }
+    }
+
+    fun summarizeSelectedVideos() {
+        val state = _uiState.value
+        val queue = state.videoQueue
+        if (queue.isEmpty()) return
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update { it.copy(showSettingsSheet = true) }
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isBusy = true,
+                        videoError = null,
+                        pipelineProgress = PipelineProgress(
+                            stage = PipelineStage.EXTRACTING,
+                            statusText = "جارٍ استخراج نصوص الفيديوهات (0/${queue.size})...",
+                            fraction = 0.08f
+                        )
+                    )
+                }
+
+                val combinedChunks = mutableListOf<DocumentChunk>()
+                val missingTranscriptNotes = mutableListOf<String>()
+                var chunkIndex = 1
+                var succeededVideos = 0
+
+                queue.forEachIndexed { idx, video ->
+                    _uiState.update { st ->
+                        st.copy(
+                            pipelineProgress = PipelineProgress(
+                                stage = PipelineStage.EXTRACTING,
+                                statusText = "جلب محتوى ${video.platform.displayName} (${idx + 1}/${queue.size})...",
+                                detailText = video.title.take(60),
+                                currentChunk = idx + 1,
+                                totalChunks = queue.size,
+                                fraction = ((idx + 0.3f) / queue.size.coerceAtLeast(1).toFloat()) * 0.45f
+                            )
+                        )
+                    }
+
+                    val startMinArg = if (state.videoUseTimeRange) state.videoStartMin.toIntOrNull() else null
+                    val endMinArg = if (state.videoUseTimeRange) state.videoEndMin.toIntOrNull() else null
+                    val fetched = runCatching {
+                        VideoService.fetchVideoContent(
+                            item = video,
+                            preferredLangCode = settings.appLanguage.code,
+                            startMinute = startMinArg,
+                            endMinute = endMinArg,
+                            audioTranscriber = { bytes, mime ->
+                                aiClient.transcribeAudio(
+                                    settings = settings,
+                                    audioBytes = bytes,
+                                    mimeType = mime,
+                                    languageName = settings.appLanguage.aiLanguageName,
+                                    startMinute = startMinArg,
+                                    endMinute = endMinArg,
+                                    onStatus = { statusMsg ->
+                                        _uiState.update { st ->
+                                            st.copy(
+                                                pipelineProgress = st.pipelineProgress.copy(
+                                                    statusText = "[${idx + 1}/${queue.size}] $statusMsg",
+                                                    detailText = video.title.take(60)
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
+                            },
+                            youtubeUrlTranscriber = { ytUrl ->
+                                aiClient.transcribeYouTubeUrl(
+                                    settings = settings,
+                                    youtubeUrl = ytUrl,
+                                    languageName = settings.appLanguage.aiLanguageName,
+                                    startMinute = startMinArg,
+                                    endMinute = endMinArg
+                                )
+                            },
+                            onStatus = { statusMsg ->
+                                _uiState.update { st ->
+                                    st.copy(
+                                        pipelineProgress = st.pipelineProgress.copy(
+                                            statusText = "[${idx + 1}/${queue.size}] $statusMsg",
+                                            detailText = video.title.take(60)
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                    }.getOrNull()
+
+                    if (fetched != null && fetched.extractedText.isNotBlank()) {
+                        succeededVideos++
+                        if (!fetched.hasRealTranscript && fetched.note.isNotBlank()) {
+                            missingTranscriptNotes.add("${video.platform.displayName}: ${fetched.item.title.take(28)}")
+                        }
+                        val (parts, _) = TextChunker.splitTextIntoChunks(fetched.extractedText, settings.maxChunkWords)
+                        parts.forEach { part ->
+                            combinedChunks.add(
+                                part.copy(
+                                    index = chunkIndex++,
+                                    title = "[${video.platform.displayName}] ${fetched.item.title.take(40)}"
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (combinedChunks.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            pipelineProgress = PipelineProgress(),
+                            videoError = "تعذر استخراج نص أو وصف عام من الفيديوهات المحددة (قد تكون خاصة أو مقيدة من المنصة)."
+                        )
+                    }
+                    return@launch
+                }
+
+                val docTitle = if (queue.size == 1) {
+                    queue.first().title.take(60)
+                } else {
+                    "${queue.size} Videos (${queue.map { it.platform.displayName }.distinct().joinToString(" + ")})"
+                }
+                val minSuffix = if (state.videoUseTimeRange) {
+                    val s = state.videoStartMin.toIntOrNull()
+                    val e = state.videoEndMin.toIntOrNull()
+                    when {
+                        s != null && e != null && e > s -> " • $s–$e min"
+                        e != null && e > 0 -> " • 0–$e min"
+                        s != null && s > 0 -> " • $s+ min"
+                        else -> ""
+                    }
+                } else ""
+                val scopeLabel = if (queue.size == 1) {
+                    "${queue.first().platform.displayName}$minSuffix"
+                } else {
+                    "$succeededVideos / ${queue.size} videos$minSuffix"
+                }
+
+                val videoDoc = ParsedDocument(
+                    id = "videos_${System.currentTimeMillis()}",
+                    title = docTitle,
+                    fileName = "videos_${queue.size}",
+                    format = DocumentFormat.VIDEO,
+                    fileSizeBytes = combinedChunks.sumOf { it.text.length.toLong() },
+                    totalPages = queue.size,
+                    totalWords = combinedChunks.sumOf { it.wordCount },
+                    totalEstimatedTokens = combinedChunks.sumOf { it.estimatedTokens },
+                    chunks = combinedChunks
+                )
+
+                val extraNote = if (missingTranscriptNotes.isNotEmpty()) {
+                    val base = state.customInstructions.trim()
+                    val honestyHint = "Some items only provided public metadata/captions (no spoken transcript): ${missingTranscriptNotes.joinToString(", ")}. Be honest and base the output strictly on the provided text without inventing spoken details."
+                    if (base.isBlank()) honestyHint else "$base\n$honestyHint"
+                } else {
+                    state.customInstructions.trim()
+                }
+
+                lastSummarizedDoc = videoDoc
+                lastSummarizedChunks = combinedChunks
+                lastSummarizedScopeLabel = scopeLabel
+
+                runSummarizerJob(
+                    doc = videoDoc,
+                    chunks = combinedChunks,
+                    scopeLabel = scopeLabel,
+                    style = state.selectedStyle,
+                    length = state.selectedLength,
+                    customInstructions = extraNote,
+                    targetSizeUnit = state.targetSizeUnit,
+                    targetSizeValue = state.targetSizeValue.trim(),
+                    outputMode = state.outputMode
+                )
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isBusy = false, pipelineProgress = PipelineProgress()) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pipelineProgress = PipelineProgress(),
+                        videoError = e.localizedMessage ?: "حدث خطأ أثناء تلخيص الفيديوهات."
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Web Search, Queue & Summarization ---
+
+    fun updateWebSearchQuery(query: String) {
+        _uiState.update { it.copy(webSearchQuery = query) }
+    }
+
+    fun updateWebLinksInput(text: String) {
+        _uiState.update { it.copy(webLinksInput = text) }
+    }
+
+    fun dismissWebError() {
+        _uiState.update { it.copy(webError = null) }
+    }
+
+    fun searchWeb() {
+        val query = _uiState.value.webSearchQuery.trim()
+        if (query.isEmpty()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingWeb = true, webError = null, webHasSearched = true) }
+            try {
+                val results = WebService.search(query)
+                _uiState.update { it.copy(isSearchingWeb = false, webSearchResults = results) }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isSearchingWeb = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingWeb = false,
+                        webError = "تعذر البحث في الويب: ${e.localizedMessage ?: "خطأ في الاتصال"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleWebInQueue(page: WebPageItem) {
+        _uiState.update { state ->
+            val exists = state.webQueue.any { it.url == page.url }
+            val next = if (exists) state.webQueue.filterNot { it.url == page.url } else state.webQueue + page
+            state.copy(webQueue = next, webError = null)
+        }
+    }
+
+    fun addWebLinks() {
+        val extracted = WebService.extractUrlsFromText(_uiState.value.webLinksInput)
+        if (extracted.isEmpty()) {
+            _uiState.update {
+                it.copy(webError = "لم يُعثر على روابط مواقع صالحة. الصق رابطاً مثل https://example.com")
+            }
+            return
+        }
+        _uiState.update { st ->
+            val existing = st.webQueue.map { it.url }.toSet()
+            val added = extracted.filter { it.url !in existing }
+            st.copy(
+                webQueue = st.webQueue + added,
+                webLinksInput = "",
+                webError = null,
+                snackbarMessage = if (added.isEmpty()) "الروابط موجودة بالفعل في القائمة" else "تمت إضافة ${added.size} موقع إلى القائمة"
+            )
+        }
+    }
+
+    fun removeWebFromQueue(url: String) {
+        _uiState.update { st -> st.copy(webQueue = st.webQueue.filterNot { it.url == url }) }
+    }
+
+    fun clearWebQueue() {
+        _uiState.update { it.copy(webQueue = emptyList(), webError = null) }
+    }
+
+    fun summarizeSelectedWebPages() {
+        val state = _uiState.value
+        val queue = state.webQueue
+        if (queue.isEmpty()) return
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update { it.copy(showSettingsSheet = true) }
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isBusy = true,
+                        webError = null,
+                        pipelineProgress = PipelineProgress(
+                            stage = PipelineStage.EXTRACTING,
+                            statusText = "جارٍ قراءة صفحات الويب (0/${queue.size})...",
+                            fraction = 0.08f
+                        )
+                    )
+                }
+
+                val combinedChunks = mutableListOf<DocumentChunk>()
+                var chunkIndex = 1
+                var succeeded = 0
+
+                queue.forEachIndexed { idx, page ->
+                    _uiState.update { st ->
+                        st.copy(
+                            pipelineProgress = PipelineProgress(
+                                stage = PipelineStage.EXTRACTING,
+                                statusText = "قراءة ${page.domain} (${idx + 1}/${queue.size})...",
+                                detailText = page.title.take(60),
+                                currentChunk = idx + 1,
+                                totalChunks = queue.size,
+                                fraction = ((idx + 0.4f) / queue.size.coerceAtLeast(1).toFloat()) * 0.45f
+                            )
+                        )
+                    }
+
+                    val fetched = runCatching { WebService.fetchWebPageContent(page) }.getOrNull()
+                    if (fetched != null && fetched.extractedText.isNotBlank()) {
+                        succeeded++
+                        val (parts, _) = TextChunker.splitTextIntoChunks(fetched.extractedText, settings.maxChunkWords)
+                        parts.forEach { part ->
+                            combinedChunks.add(
+                                part.copy(
+                                    index = chunkIndex++,
+                                    title = "[${fetched.item.domain}] ${fetched.item.title.take(36)}"
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (combinedChunks.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            pipelineProgress = PipelineProgress(),
+                            webError = "تعذر استخراج نص مقروء من المواقع المحددة (قد تتطلب تسجيل دخول أو تحمي محتواها)."
+                        )
+                    }
+                    return@launch
+                }
+
+                val docTitle = if (queue.size == 1) {
+                    queue.first().title.take(60)
+                } else {
+                    "${queue.size} Websites (${queue.map { it.domain }.distinct().take(2).joinToString(" + ")})"
+                }
+                val scopeLabel = if (queue.size == 1) {
+                    queue.first().domain
+                } else {
+                    "$succeeded / ${queue.size} pages"
+                }
+
+                val webDoc = ParsedDocument(
+                    id = "web_${System.currentTimeMillis()}",
+                    title = docTitle,
+                    fileName = "web_${queue.size}",
+                    format = DocumentFormat.WEB,
+                    fileSizeBytes = combinedChunks.sumOf { it.text.length.toLong() },
+                    totalPages = queue.size,
+                    totalWords = combinedChunks.sumOf { it.wordCount },
+                    totalEstimatedTokens = combinedChunks.sumOf { it.estimatedTokens },
+                    chunks = combinedChunks
+                )
+
+                lastSummarizedDoc = webDoc
+                lastSummarizedChunks = combinedChunks
+                lastSummarizedScopeLabel = scopeLabel
+
+                runSummarizerJob(
+                    doc = webDoc,
+                    chunks = combinedChunks,
+                    scopeLabel = scopeLabel,
+                    style = state.selectedStyle,
+                    length = state.selectedLength,
+                    customInstructions = state.customInstructions.trim(),
+                    targetSizeUnit = state.targetSizeUnit,
+                    targetSizeValue = state.targetSizeValue.trim(),
+                    outputMode = state.outputMode
+                )
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isBusy = false, pipelineProgress = PipelineProgress()) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pipelineProgress = PipelineProgress(),
+                        webError = e.localizedMessage ?: "حدث خطأ أثناء تلخيص المواقع."
+                    )
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,381 @@
+package com.example.data.web
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import java.io.EOFException
+import java.io.IOException
+import java.net.ProtocolException
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+
+/**
+ * Real-network web search (DuckDuckGo HTML) and article text extractor for single or batch URLs.
+ * Prefers semantic HTML extraction directly; falls back to public Jina Reader for JS-heavy pages.
+ */
+object WebService {
+
+    private const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    private const val MAX_HTML_BYTES = 2_500_000
+    private const val MAX_ARTICLE_CHARS = 120_000
+
+    private val client = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(18, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val http1FallbackClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(3, 3, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val faviconCache = object : LruCache<String, Bitmap>(2 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
+    private val FULL_URL_REGEX = Regex("""https?://[^\s,;"'<>]+""", RegexOption.IGNORE_CASE)
+    private val BARE_DOMAIN_REGEX = Regex("""^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s]*)?$""", RegexOption.IGNORE_CASE)
+    private val DDG_RESULT_REGEX = Regex(
+        """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val DDG_SNIPPET_REGEX = Regex(
+        """<a[^>]*class="result__snippet"[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    suspend fun search(query: String): List<WebPageItem> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(trimmed, "UTF-8")}"
+        val html = fetchText(url) ?: throw IOException("Unable to reach web search.")
+
+        val links = DDG_RESULT_REGEX.findAll(html).toList()
+        val snippets = DDG_SNIPPET_REGEX.findAll(html).map {
+            decodeHtmlEntities(it.groupValues[1].replace(Regex("<[^>]+>"), "")).trim()
+        }.toList()
+
+        val out = mutableListOf<WebPageItem>()
+        val seen = mutableSetOf<String>()
+
+        links.forEachIndexed { idx, m ->
+            val targetUrl = unwrapDuckDuckGoUrl(m.groupValues[1])
+            if (!targetUrl.startsWith("http://", true) && !targetUrl.startsWith("https://", true)) {
+                return@forEachIndexed
+            }
+            val cleanUrl = targetUrl.substringBefore('#')
+            if (!seen.add(cleanUrl)) return@forEachIndexed
+            val title = decodeHtmlEntities(m.groupValues[2].replace(Regex("<[^>]+>"), "")).trim()
+            val domain = extractDomain(cleanUrl)
+            val snippet = snippets.getOrNull(idx).orEmpty()
+            out.add(
+                WebPageItem(
+                    id = cleanUrl.hashCode().toUInt().toString(16),
+                    title = title.ifBlank { domain },
+                    url = cleanUrl,
+                    domain = domain,
+                    snippet = snippet,
+                    faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
+                )
+            )
+            if (out.size >= 18) return@withContext out
+        }
+        out
+    }
+
+    fun extractUrlsFromText(rawText: String): List<WebPageItem> {
+        val urls = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+
+        // Grab explicit http/https URLs first
+        FULL_URL_REGEX.findAll(rawText).forEach { m ->
+            val u = m.value.trimEnd('.', ')', ']', '،', ';')
+            if (isSafePublicUrl(u) && seen.add(u)) {
+                urls.add(u)
+            }
+        }
+
+        // Also handle bare domains like "wikipedia.org/wiki/AI" on their own line/token
+        rawText.split(Regex("""[\s,]+""")).forEach { token ->
+            val cleaned = token.trim().trimEnd('.', ')', ']', '،')
+            if (!cleaned.startsWith("http", true) && BARE_DOMAIN_REGEX.matches(cleaned)) {
+                val u = "https://$cleaned"
+                if (isSafePublicUrl(u) && seen.add(u)) {
+                    urls.add(u)
+                }
+            }
+        }
+
+        return urls.map { u ->
+            val domain = extractDomain(u)
+            WebPageItem(
+                id = u.hashCode().toUInt().toString(16),
+                title = domain.ifBlank { u.take(45) },
+                url = u,
+                domain = domain,
+                faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
+            )
+        }
+    }
+
+    suspend fun fetchWebPageContent(item: WebPageItem): FetchedWebPageContent = withContext(Dispatchers.IO) {
+        if (!isSafePublicUrl(item.url)) {
+            return@withContext FetchedWebPageContent(item, "", 0, note = "Unsupported URL scheme.")
+        }
+
+        var pageTitle = item.title
+        var description = ""
+        var bodyText = ""
+        var usedReaderFallback = false
+
+        val (finalUrl, html) = runCatching { fetchTextAndFinalUrl(item.url) }
+            .getOrDefault(item.url to null)
+
+        if (!html.isNullOrBlank()) {
+            val ogTitle = extractMetaTag(html, "og:title").orEmpty()
+            val htmlTitle = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(html)?.groupValues?.get(1)?.let { decodeHtmlEntities(it.replace(Regex("<[^>]+>"), "")).trim() }.orEmpty()
+            pageTitle = ogTitle.ifBlank { htmlTitle }.ifBlank { pageTitle }
+            description = extractMetaTag(html, "og:description").orEmpty()
+                .ifBlank { extractMetaTag(html, "description").orEmpty() }
+            bodyText = extractReadableText(html)
+        }
+
+        val directWords = countWords(bodyText)
+
+        // Fallback to Jina public markdown reader for JS-heavy SPAs or blocked HTML (< 80 words)
+        if (directWords < 80) {
+            val readerText = runCatching {
+                fetchText(
+                    "https://r.jina.ai/$finalUrl",
+                    mapOf("Accept" to "text/plain", "X-Return-Format" to "text")
+                )
+            }.getOrNull()
+            if (!readerText.isNullOrBlank() && countWords(readerText) > directWords) {
+                bodyText = readerText.trim().take(MAX_ARTICLE_CHARS)
+                usedReaderFallback = true
+                // Extract title if Jina included "Title: ..."
+                val jinaTitle = Regex("""^Title:\s*(.+)$""", RegexOption.MULTILINE).find(bodyText)?.groupValues?.get(1)?.trim()
+                if (!jinaTitle.isNullOrBlank() && (pageTitle == item.domain || pageTitle.isBlank())) {
+                    pageTitle = jinaTitle
+                }
+            }
+        }
+
+        val finalDomain = extractDomain(finalUrl).ifBlank { item.domain }
+        val updatedItem = item.copy(
+            title = pageTitle.take(120),
+            url = finalUrl,
+            domain = finalDomain,
+            snippet = item.snippet.ifBlank { description.take(220) }
+        )
+
+        val sb = StringBuilder()
+        sb.appendLine("Source Website: $finalDomain")
+        sb.appendLine("Title: ${updatedItem.title}")
+        sb.appendLine("URL: $finalUrl")
+        if (description.isNotBlank()) {
+            sb.appendLine("Summary Meta: $description")
+        }
+        if (bodyText.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine(bodyText.take(MAX_ARTICLE_CHARS))
+        }
+
+        val finalText = if (bodyText.isNotBlank() || description.isNotBlank()) sb.toString().trim() else ""
+        val wc = countWords(finalText)
+        FetchedWebPageContent(
+            item = updatedItem,
+            extractedText = finalText,
+            wordCount = wc,
+            usedReaderFallback = usedReaderFallback,
+            note = if (finalText.isBlank()) "Page returned no readable text (login/paywall/bot protection)." else ""
+        )
+    }
+
+    suspend fun loadFavicon(url: String): Bitmap? = withContext(Dispatchers.IO) {
+        if (url.isBlank() || !url.startsWith("http")) return@withContext null
+        faviconCache.get(url)?.let { return@withContext it }
+        runCatching {
+            val req = Request.Builder().url(url).header("User-Agent", DESKTOP_UA).build()
+            executeWithFallback(req) { resp ->
+                if (!resp.isSuccessful) return@executeWithFallback null
+                val bytes = resp.body?.bytes() ?: return@executeWithFallback null
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) faviconCache.put(url, bmp)
+                bmp
+            }
+        }.getOrNull()
+    }
+
+    private fun extractReadableText(rawHtml: String): String {
+        // Prefer <article> or <main> container if substantial
+        val articleMatch = Regex("""<article\b[^>]*>(.*?)</article>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(rawHtml)?.groupValues?.get(1)
+        val mainMatch = Regex("""<main\b[^>]*>(.*?)</main>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(rawHtml)?.groupValues?.get(1)
+
+        val primaryRegion = when {
+            articleMatch != null && articleMatch.length > 600 -> articleMatch
+            mainMatch != null && mainMatch.length > 600 -> mainMatch
+            else -> rawHtml
+        }
+
+        var cleaned = primaryRegion
+            .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), " ")
+            .replace(Regex("""<(script|style|noscript|svg|canvas|iframe|nav|footer|aside|form|button)\b[^>]*>.*?</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "\n")
+            .replace(Regex("""<head\b[^>]*>.*?</head>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+
+        // Insert line breaks around block tags for readability
+        cleaned = cleaned
+            .replace(Regex("""</?(?:p|div|section|br|hr|li|ul|ol|tr|h[1-6]|blockquote|pre)\b[^>]*>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<[^>]+>"""), " ")
+
+        val decoded = decodeHtmlEntities(cleaned)
+        val seenLines = HashSet<String>()
+        val resultLines = mutableListOf<String>()
+
+        decoded.lineSequence().forEach { line ->
+            val trimmed = line.replace(Regex("""[ \t\u00A0]+"""), " ").trim()
+            if (trimmed.length >= 25 || (trimmed.length >= 6 && trimmed.endsWith(":"))) {
+                // Avoid repeating identical nav/cookie boilerplate
+                val norm = trimmed.lowercase()
+                if (seenLines.add(norm)) {
+                    resultLines.add(trimmed)
+                }
+            }
+        }
+        return resultLines.joinToString("\n").take(MAX_ARTICLE_CHARS)
+    }
+
+    private fun extractMetaTag(html: String, name: String): String? {
+        val escaped = Regex.escape(name)
+        val r1 = Regex("""<meta[^>]+(?:property|name)=["']$escaped["'][^>]+content=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+        val r2 = Regex("""<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']$escaped["']""", RegexOption.IGNORE_CASE)
+        val raw = r1.find(html)?.groupValues?.get(1) ?: r2.find(html)?.groupValues?.get(1) ?: return null
+        return decodeHtmlEntities(raw).trim()
+    }
+
+    private fun unwrapDuckDuckGoUrl(href: String): String {
+        val uddg = Regex("""[?&]uddg=([^&]+)""").find(href)?.groupValues?.get(1)
+        if (!uddg.isNullOrBlank()) {
+            return runCatching { URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(href)
+        }
+        return if (href.startsWith("//")) "https:$href" else href
+    }
+
+    private fun extractDomain(url: String): String = runCatching {
+        URI(url).host.orEmpty().removePrefix("www.")
+    }.getOrDefault("")
+
+    private fun isSafePublicUrl(url: String): Boolean = runCatching {
+        val uri = URI(url)
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase().orEmpty()
+        (scheme == "http" || scheme == "https") &&
+            host.isNotBlank() &&
+            host != "localhost" &&
+            !host.startsWith("127.") &&
+            !host.startsWith("10.") &&
+            !host.startsWith("192.168.") &&
+            !host.startsWith("169.254.")
+    }.getOrDefault(false)
+
+    private fun countWords(text: String): Int {
+        if (text.isBlank()) return 0
+        return text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+
+    private fun decodeHtmlEntities(s: String): String = s
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–")
+        .replace("&hellip;", "…")
+        .replace("&raquo;", "»")
+        .replace("&laquo;", "«")
+        .replace(Regex("&#(\\d+);")) { m ->
+            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+        }
+
+    private fun fetchText(url: String, extraHeaders: Map<String, String> = emptyMap()): String? {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        return executeWithFallback(builder.build()) { resp ->
+            if (!resp.isSuccessful) return@executeWithFallback null
+            val bytes = readLimited(resp, MAX_HTML_BYTES)
+            bytes.toString(Charsets.UTF_8)
+        }
+    }
+
+    private fun fetchTextAndFinalUrl(url: String): Pair<String, String?> {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+            .build()
+        return executeWithFallback(req) { resp ->
+            val finalUrl = resp.request.url.toString()
+            if (!resp.isSuccessful) {
+                finalUrl to null
+            } else {
+                val bytes = readLimited(resp, MAX_HTML_BYTES)
+                finalUrl to bytes.toString(Charsets.UTF_8)
+            }
+        }
+    }
+
+    private fun readLimited(resp: okhttp3.Response, maxBytes: Int): ByteArray {
+        val stream = resp.body?.byteStream() ?: return ByteArray(0)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (total < maxBytes) {
+            val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
+    }
+
+    private fun <T> executeWithFallback(req: Request, block: (okhttp3.Response) -> T): T {
+        return try {
+            client.newCall(req).execute().use(block)
+        } catch (e: Exception) {
+            if (e is SSLException || e is ProtocolException || e is SocketTimeoutException || e is EOFException) {
+                http1FallbackClient.newCall(req).execute().use(block)
+            } else {
+                throw e
+            }
+        }
+    }
+}

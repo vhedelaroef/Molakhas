@@ -84,7 +84,7 @@ class DocumentParser(private val context: Context) {
                 warnings = warnings + "هذه صورة بدون طبقة نصية. اضغط على «استخراج النص (OCR)» لقراءتها عبر موديل رؤية مجاني مثل Gemini API.",
                 sourceUriString = uri.toString()
             )
-            DocumentFormat.TEXT_INPUT -> parsePlainText(uri, fileName, fileSize, DocumentFormat.TXT, maxChunkWords, warnings)
+            DocumentFormat.TEXT_INPUT, DocumentFormat.VIDEO, DocumentFormat.WEB -> parsePlainText(uri, fileName, fileSize, DocumentFormat.TXT, maxChunkWords, warnings)
         }
     }
 

@@ -36,9 +36,126 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.model.OutputMode
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.model.formatTargetSizeLabel
+import com.example.ui.i18n.LocalAppStrings
+
+@Composable
+fun OutputModeSelector(
+    selectedMode: OutputMode,
+    onModeChange: (OutputMode) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "output_mode"
+) {
+    val strings = LocalAppStrings.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = strings.outputModeTitle,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            val entries = OutputMode.entries
+            entries.forEachIndexed { idx, mode ->
+                val label = when (mode) {
+                    OutputMode.SUMMARIZE -> strings.modeSummarize
+                    OutputMode.BALANCED -> strings.modeBalanced
+                    OutputMode.EXPAND -> strings.modeExpand
+                }
+                val icon = when (mode) {
+                    OutputMode.SUMMARIZE -> Icons.Rounded.Compress
+                    OutputMode.BALANCED -> Icons.Rounded.ViewAgenda
+                    OutputMode.EXPAND -> Icons.Rounded.UnfoldMore
+                }
+                SegmentedButton(
+                    selected = mode == selectedMode,
+                    onClick = { onModeChange(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(idx, entries.size),
+                    icon = {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("${tagPrefix}_${mode.name.lowercase()}")
+                ) {
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Text(
+            text = selectedMode.descAr,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selectedMode == OutputMode.EXPAND) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+    }
+}
+
+@Composable
+fun CompactOutputConfiguratorCard(
+    selectedMode: OutputMode,
+    selectedStyle: SummaryStyle,
+    selectedUnit: TargetSizeUnit,
+    valueText: String,
+    onModeChange: (OutputMode) -> Unit,
+    onUnitChange: (TargetSizeUnit) -> Unit,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "compact_output"
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selectedMode == OutputMode.EXPAND) {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutputModeSelector(
+                selectedMode = selectedMode,
+                onModeChange = onModeChange,
+                tagPrefix = "${tagPrefix}_mode"
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            TargetSizeSelector(
+                selectedStyle = selectedStyle,
+                selectedUnit = selectedUnit,
+                valueText = valueText,
+                onUnitChange = onUnitChange,
+                onValueChange = onValueChange,
+                tagPrefix = "${tagPrefix}_size"
+            )
+        }
+    }
+}
 
 @Composable
 fun TargetSizeSelector(

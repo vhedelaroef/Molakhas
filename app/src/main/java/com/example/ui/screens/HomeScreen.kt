@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
@@ -46,6 +47,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -82,8 +85,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ApiSettings
+import com.example.data.model.AppLanguage
 import com.example.data.model.DocumentChunk
 import com.example.data.model.DocumentFormat
+import com.example.data.model.OutputMode
 import com.example.data.model.ParsedDocument
 import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
@@ -92,8 +97,10 @@ import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.parser.DocumentParser
+import com.example.ui.components.OutputModeSelector
 import com.example.ui.components.PipelineProgressCard
 import com.example.ui.components.TargetSizeSelector
+import com.example.ui.i18n.LocalAppStrings
 
 @Composable
 fun HomeScreen(
@@ -106,6 +113,7 @@ fun HomeScreen(
     rangeEnd: String,
     selectedStyle: SummaryStyle,
     selectedLength: SummaryLength,
+    outputMode: OutputMode,
     targetSizeUnit: TargetSizeUnit,
     targetSizeValue: String,
     customInstructions: String,
@@ -131,6 +139,7 @@ fun HomeScreen(
     onRangeChange: (String, String) -> Unit,
     onStyleChange: (SummaryStyle) -> Unit,
     onLengthChange: (SummaryLength) -> Unit,
+    onOutputModeChange: (OutputMode) -> Unit,
     onTargetSizeUnitChange: (TargetSizeUnit) -> Unit,
     onTargetSizeValueChange: (String) -> Unit,
     onCustomInstructionsChange: (String) -> Unit,
@@ -138,8 +147,10 @@ fun HomeScreen(
     onCancelPipeline: () -> Unit,
     onDismissError: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
+    onUpdateLanguage: (AppLanguage) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val activeDocuments = remember(loadedDocuments, activeDocumentIds) {
         loadedDocuments.filter { it.id in activeDocumentIds }
     }
@@ -158,7 +169,8 @@ fun HomeScreen(
             item {
                 HeroBannerCard(
                     settings = settings,
-                    onOpenSettings = onOpenSettingsSheet
+                    onOpenSettings = onOpenSettingsSheet,
+                    onUpdateLanguage = onUpdateLanguage
                 )
             }
 
@@ -247,11 +259,13 @@ fun HomeScreen(
                 StyleConfiguratorCard(
                     selectedStyle = selectedStyle,
                     selectedLength = selectedLength,
+                    outputMode = outputMode,
                     targetSizeUnit = targetSizeUnit,
                     targetSizeValue = targetSizeValue,
                     customInstructions = customInstructions,
                     onStyleChange = onStyleChange,
                     onLengthChange = onLengthChange,
+                    onOutputModeChange = onOutputModeChange,
                     onTargetSizeUnitChange = onTargetSizeUnitChange,
                     onTargetSizeValueChange = onTargetSizeValueChange,
                     onCustomInstructionsChange = onCustomInstructionsChange
@@ -294,9 +308,10 @@ fun HomeScreen(
                             activeDocuments.isEmpty() -> "حدد كتاباً واحداً على الأقل"
                             !settings.hasValidKeyOrLocal -> "اضبط مفتاح API للبدء"
                             effectiveSelectedChunks.isEmpty() -> "حدد فصلاً أو شغّل OCR أولاً"
-                            activeDocuments.size >= 2 -> "ابدأ تلخيص ${activeDocuments.size} كتب معاً (${effectiveSelectedChunks.size} جزء)"
-                            effectiveSelectedChunks.size > 1 -> "ابدأ التلخيص المرحلي (${effectiveSelectedChunks.size} أجزاء)"
-                            else -> "ابدأ التلخيص الآن"
+                            activeDocuments.size >= 2 -> if (outputMode == OutputMode.EXPAND) "ابدأ توسيع ${activeDocuments.size} كتب معاً (${effectiveSelectedChunks.size} جزء)" else "ابدأ تلخيص ${activeDocuments.size} كتب معاً (${effectiveSelectedChunks.size} جزء)"
+                            effectiveSelectedChunks.size > 1 -> if (outputMode == OutputMode.EXPAND) "ابدأ التوسيع المرحلي (${effectiveSelectedChunks.size} أجزاء)" else "ابدأ التلخيص المرحلي (${effectiveSelectedChunks.size} أجزاء)"
+                            outputMode == OutputMode.EXPAND -> "ابدأ التوسيع والتفصيل الآن"
+                            else -> strings.startSummarizeLabel
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
@@ -320,8 +335,11 @@ fun HomeScreen(
 @Composable
 private fun HeroBannerCard(
     settings: ApiSettings,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onUpdateLanguage: (AppLanguage) -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    var showLangMenu by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -408,31 +426,87 @@ private fun HeroBannerCard(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "v${com.example.BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .clickable { showLangMenu = true }
+                                    .testTag("hero_language_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Language,
+                                        contentDescription = strings.languageSectionTitle,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = settings.appLanguage.code.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showLangMenu,
+                                onDismissRequest = { showLangMenu = false }
+                            ) {
+                                AppLanguage.entries.forEach { lang ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = lang.nativeName,
+                                                fontWeight = if (lang == settings.appLanguage) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (lang == settings.appLanguage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            showLangMenu = false
+                                            onUpdateLanguage(lang)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = "v${com.example.BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "مُلَخِّص الكتب الذكي",
+                        text = strings.heroTitle,
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "اقرأ خلاصة أي كتاب مهما طال حجمه عبر تقنية التلخيص المرحلي (Map-Reduce) ومفاتيحك المجانية.",
+                        text = strings.heroSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth(0.78f),
+                        modifier = Modifier.fillMaxWidth(0.84f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -451,6 +525,7 @@ private fun UploadActionsCard(
     onOpenPaste: () -> Unit,
     onLoadSample: (String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Primary File Upload Tile
         Surface(
@@ -487,7 +562,7 @@ private fun UploadActionsCard(
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (hasDocument) "إضافة كتاب أو عدة كتب أخرى" else "ارفع كتاباً أو عدة كتب",
+                        text = if (hasDocument) strings.uploadAnotherBookTitle else strings.uploadBookTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -522,7 +597,7 @@ private fun UploadActionsCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("صور متعددة (OCR)", maxLines = 1)
+                Text(strings.pickImagesLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             OutlinedButton(
@@ -542,7 +617,7 @@ private fun UploadActionsCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("لصق نص", maxLines = 1)
+                Text(strings.pasteTextLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -1281,15 +1356,18 @@ private fun ScopeSelectorCard(
 private fun StyleConfiguratorCard(
     selectedStyle: SummaryStyle,
     selectedLength: SummaryLength,
+    outputMode: OutputMode,
     targetSizeUnit: TargetSizeUnit,
     targetSizeValue: String,
     customInstructions: String,
     onStyleChange: (SummaryStyle) -> Unit,
     onLengthChange: (SummaryLength) -> Unit,
+    onOutputModeChange: (OutputMode) -> Unit,
     onTargetSizeUnitChange: (TargetSizeUnit) -> Unit,
     onTargetSizeValueChange: (String) -> Unit,
     onCustomInstructionsChange: (String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -1300,8 +1378,16 @@ private fun StyleConfiguratorCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            OutputModeSelector(
+                selectedMode = outputMode,
+                onModeChange = onOutputModeChange,
+                tagPrefix = "home_output_mode"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             Text(
-                text = "شكل وطريقة التلخيص",
+                text = strings.styleSectionTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )

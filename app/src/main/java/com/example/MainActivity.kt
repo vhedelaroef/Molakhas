@@ -31,10 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,14 +67,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ai.configureAppCheck
+import com.example.data.export.SummaryExporter
+import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.AppTab
 import com.example.ui.MulakhisViewModel
 import com.example.ui.components.SettingsContent
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.ResultScreen
+import com.example.ui.screens.VideosScreen
+import com.example.ui.screens.WebScreen
 import com.example.ui.theme.MulakhisTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -85,7 +96,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
-            MulakhisTheme {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            MulakhisTheme(language = state.settings.appLanguage) {
                 MulakhisApp(viewModel = viewModel)
             }
         }
@@ -98,11 +110,13 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedSummaries by viewModel.savedSummaries.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
     // Pending content to write for SAF export
     var pendingExportText by remember { mutableStateOf("") }
+    var pendingExportResult by remember { mutableStateOf<ActiveSummaryResult?>(null) }
 
     // Zero-permission SAF Multi-Document Picker (PDF, EPUB, DOCX, TXT, MD)
     val openDocumentLauncher = rememberLauncherForActivityResult(
@@ -134,7 +148,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
             }.isSuccess
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(
-                    if (ok) "تم حفظ ملف Markdown بنجاح" else "تعذر حفظ الملف"
+                    if (ok) strings.exportedMdOk else strings.exportFailed
                 )
             }
         }
@@ -152,7 +166,51 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
             }.isSuccess
             coroutineScope.launch {
                 snackbarHostState.showSnackbar(
-                    if (ok) "تم حفظ ملف TXT بنجاح" else "تعذر حفظ الملف"
+                    if (ok) strings.exportedTxtOk else strings.exportFailed
+                )
+            }
+        }
+    }
+
+    // Export PDF (.pdf)
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val res = pendingExportResult
+        if (uri != null && res != null) {
+            val isRtl = state.settings.appLanguage.isRtl
+            coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            SummaryExporter.exportPdf(out, res, isRtl)
+                        } ?: error("Cannot open output stream")
+                    }.isSuccess
+                }
+                snackbarHostState.showSnackbar(
+                    if (ok) strings.exportedPdfOk else strings.exportFailed
+                )
+            }
+        }
+    }
+
+    // Export PNG Image (.png)
+    val exportPngLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        val res = pendingExportResult
+        if (uri != null && res != null) {
+            val isRtl = state.settings.appLanguage.isRtl
+            coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            SummaryExporter.exportPng(out, res, isRtl)
+                        } ?: error("Cannot open output stream")
+                    }.isSuccess
+                }
+                snackbarHostState.showSnackbar(
+                    if (ok) strings.exportedPngOk else strings.exportFailed
                 )
             }
         }
@@ -200,10 +258,10 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                                 icon = {
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.labelAr
+                                        contentDescription = strings.tabLabel(tab)
                                     )
                                 },
-                                label = { Text(tab.labelAr) },
+                                label = { Text(strings.tabLabel(tab), maxLines = 1) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -237,10 +295,10 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                                 icon = {
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.labelAr
+                                        contentDescription = strings.tabLabel(tab)
                                     )
                                 },
-                                label = { Text(tab.labelAr) },
+                                label = { Text(strings.tabLabel(tab), maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -263,28 +321,38 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                         onBack = { viewModel.closeActiveResult() },
                         onCopy = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Mulakhis Summary", activeResult.markdownContent))
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Artificial Summarizer", activeResult.markdownContent))
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar("تم نسخ الملخص إلى الحافظة")
+                                snackbarHostState.showSnackbar(strings.copiedOk)
                             }
                         },
                         onExportMarkdown = {
-                            val sizeSuffix = if (activeResult.targetSizeLabel.isNotBlank()) " | الحجم: ${activeResult.targetSizeLabel}" else ""
-                            val header = "# ${activeResult.documentTitle}\n> النطاق: ${activeResult.scopeLabel} | الأسلوب: ${activeResult.style.titleAr}$sizeSuffix\n\n"
+                            val sizeSuffix = if (activeResult.targetSizeLabel.isNotBlank()) " | ${activeResult.targetSizeLabel}" else ""
+                            val header = "# ${activeResult.documentTitle}\n> ${activeResult.scopeLabel} | ${activeResult.style.titleAr}$sizeSuffix\n\n"
                             pendingExportText = header + activeResult.markdownContent
                             val safeName = activeResult.documentTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(40)
-                            exportMdLauncher.launch("${safeName}_ملخص.md")
+                            exportMdLauncher.launch("${safeName}_summary.md")
                         },
                         onExportPlainText = {
                             val plain = "${activeResult.documentTitle}\n${activeResult.scopeLabel}\n\n" +
                                 activeResult.markdownContent.replace(Regex("[#*`>]"), "")
                             pendingExportText = plain
                             val safeName = activeResult.documentTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(40)
-                            exportTxtLauncher.launch("${safeName}_ملخص.txt")
+                            exportTxtLauncher.launch("${safeName}_summary.txt")
+                        },
+                        onExportPdf = {
+                            pendingExportResult = activeResult
+                            val safeName = activeResult.documentTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(40)
+                            exportPdfLauncher.launch("${safeName}_summary.pdf")
+                        },
+                        onExportPng = {
+                            pendingExportResult = activeResult
+                            val safeName = activeResult.documentTitle.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(40)
+                            exportPngLauncher.launch("${safeName}_summary.png")
                         },
                         onAdjustFontSize = { viewModel.updateFontSize(it) },
-                        onResummarize = { style, len, extra, targetUnit, targetValue ->
-                            viewModel.resummarizeSameScope(style, len, extra, targetUnit, targetValue)
+                        onResummarize = { style, len, extra, targetUnit, targetValue, mode ->
+                            viewModel.resummarizeSameScope(style, len, extra, targetUnit, targetValue, mode)
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -300,6 +368,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             rangeEnd = state.rangeEnd,
                             selectedStyle = state.selectedStyle,
                             selectedLength = state.selectedLength,
+                            outputMode = state.outputMode,
                             targetSizeUnit = state.targetSizeUnit,
                             targetSizeValue = state.targetSizeValue,
                             customInstructions = state.customInstructions,
@@ -340,6 +409,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onRangeChange = { s, e -> viewModel.setRange(s, e) },
                             onStyleChange = { viewModel.setStyle(it) },
                             onLengthChange = { viewModel.setLength(it) },
+                            onOutputModeChange = { viewModel.setOutputMode(it) },
                             onTargetSizeUnitChange = { viewModel.setTargetSizeUnit(it) },
                             onTargetSizeValueChange = { viewModel.setTargetSizeValue(it) },
                             onCustomInstructionsChange = { viewModel.setCustomInstructions(it) },
@@ -347,6 +417,80 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onCancelPipeline = { viewModel.cancelActiveJob() },
                             onDismissError = { viewModel.dismissError() },
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
+                            onUpdateLanguage = { viewModel.updateLanguage(it) },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        AppTab.VIDEOS -> VideosScreen(
+                            settings = state.settings,
+                            selectedPlatform = state.videoPlatform,
+                            searchQuery = state.videoSearchQuery,
+                            searchResults = state.videoSearchResults,
+                            hasSearched = state.videoHasSearched,
+                            isSearching = state.isSearchingVideos,
+                            linksInput = state.videoLinksInput,
+                            videoQueue = state.videoQueue,
+                            videoError = state.videoError,
+                            isBusy = state.isBusy,
+                            pipelineProgress = state.pipelineProgress,
+                            outputMode = state.outputMode,
+                            selectedStyle = state.selectedStyle,
+                            targetSizeUnit = state.targetSizeUnit,
+                            targetSizeValue = state.targetSizeValue,
+                            useTimeRange = state.videoUseTimeRange,
+                            startMin = state.videoStartMin,
+                            endMin = state.videoEndMin,
+                            onSelectPlatform = { viewModel.selectVideoPlatform(it) },
+                            onSearchQueryChange = { viewModel.updateVideoSearchQuery(it) },
+                            onSearch = { viewModel.searchVideos() },
+                            onLinksInputChange = { viewModel.updateVideoLinksInput(it) },
+                            onAddLinks = { viewModel.addVideoLinks() },
+                            onToggleVideoInQueue = { viewModel.toggleVideoInQueue(it) },
+                            onRemoveFromQueue = { viewModel.removeVideoFromQueue(it) },
+                            onClearQueue = { viewModel.clearVideoQueue() },
+                            onDismissError = { viewModel.dismissVideoError() },
+                            onOpenSettingsSheet = { viewModel.openSettingsSheet() },
+                            onSummarizeVideos = { viewModel.summarizeSelectedVideos() },
+                            onCancelPipeline = { viewModel.cancelActiveJob() },
+                            onOutputModeChange = { viewModel.setOutputMode(it) },
+                            onTargetSizeUnitChange = { viewModel.setTargetSizeUnit(it) },
+                            onTargetSizeValueChange = { viewModel.setTargetSizeValue(it) },
+                            onUseTimeRangeChange = { viewModel.setVideoUseTimeRange(it) },
+                            onStartMinChange = { viewModel.setVideoStartMin(it) },
+                            onEndMinChange = { viewModel.setVideoEndMin(it) },
+                            onApplyTimePreset = { viewModel.applyVideoTimePreset(it) },
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        AppTab.WEB -> WebScreen(
+                            settings = state.settings,
+                            searchQuery = state.webSearchQuery,
+                            searchResults = state.webSearchResults,
+                            hasSearched = state.webHasSearched,
+                            isSearching = state.isSearchingWeb,
+                            linksInput = state.webLinksInput,
+                            webQueue = state.webQueue,
+                            webError = state.webError,
+                            isBusy = state.isBusy,
+                            pipelineProgress = state.pipelineProgress,
+                            outputMode = state.outputMode,
+                            selectedStyle = state.selectedStyle,
+                            targetSizeUnit = state.targetSizeUnit,
+                            targetSizeValue = state.targetSizeValue,
+                            onSearchQueryChange = { viewModel.updateWebSearchQuery(it) },
+                            onSearch = { viewModel.searchWeb() },
+                            onLinksInputChange = { viewModel.updateWebLinksInput(it) },
+                            onAddLinks = { viewModel.addWebLinks() },
+                            onToggleInQueue = { viewModel.toggleWebInQueue(it) },
+                            onRemoveFromQueue = { viewModel.removeWebFromQueue(it) },
+                            onClearQueue = { viewModel.clearWebQueue() },
+                            onDismissError = { viewModel.dismissWebError() },
+                            onOpenSettingsSheet = { viewModel.openSettingsSheet() },
+                            onSummarizeWeb = { viewModel.summarizeSelectedWebPages() },
+                            onCancelPipeline = { viewModel.cancelActiveJob() },
+                            onOutputModeChange = { viewModel.setOutputMode(it) },
+                            onTargetSizeUnitChange = { viewModel.setTargetSizeUnit(it) },
+                            onTargetSizeValueChange = { viewModel.setTargetSizeValue(it) },
                             modifier = Modifier.weight(1f)
                         )
 
@@ -375,6 +519,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                                     onUpdateMaxChunkWords = { viewModel.updateMaxChunkWords(it) },
                                     onUpdateDelaySeconds = { viewModel.updateDelaySeconds(it) },
                                     onUpdateFontSize = { viewModel.updateFontSize(it) },
+                                    onUpdateLanguage = { viewModel.updateLanguage(it) },
                                     onTestConnection = { viewModel.testConnection() },
                                     onClearAllKeys = { viewModel.clearAllApiKeys() },
                                     showHeader = true,
@@ -409,6 +554,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                 onUpdateMaxChunkWords = { viewModel.updateMaxChunkWords(it) },
                 onUpdateDelaySeconds = { viewModel.updateDelaySeconds(it) },
                 onUpdateFontSize = { viewModel.updateFontSize(it) },
+                onUpdateLanguage = { viewModel.updateLanguage(it) },
                 onTestConnection = { viewModel.testConnection() },
                 onClearAllKeys = { viewModel.clearAllApiKeys() },
                 showHeader = true,
@@ -424,6 +570,8 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
 
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.SUMMARIZE -> if (selected) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome
+    AppTab.VIDEOS -> if (selected) Icons.Rounded.VideoLibrary else Icons.Outlined.VideoLibrary
+    AppTab.WEB -> if (selected) Icons.Rounded.Public else Icons.Outlined.Public
     AppTab.LIBRARY -> if (selected) Icons.Rounded.Bookmarks else Icons.Outlined.Bookmarks
     AppTab.SETTINGS -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
 }

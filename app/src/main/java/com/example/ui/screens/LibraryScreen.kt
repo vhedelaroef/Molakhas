@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SummaryEntity
 import com.example.data.model.SummaryStyle
+import com.example.ui.i18n.LocalAppStrings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,6 +61,7 @@ fun LibraryScreen(
     onGoToSummarize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     var query by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<SummaryEntity?>(null) }
 
@@ -82,7 +84,7 @@ fun LibraryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "مكتبة الملخصات المحفوظة",
+                text = strings.libraryTitle,
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -127,7 +129,7 @@ fun LibraryScreen(
                             )
                         }
                         Text(
-                            text = if (summaries.isEmpty()) "مكتبتك فارغة حالياً" else "لا توجد نتائج مطابقة لبحثك",
+                            text = if (summaries.isEmpty()) strings.libraryEmpty else strings.noResultsFound,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )

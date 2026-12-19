@@ -239,6 +239,332 @@ class MultiProviderAiClient(
         }
     }
 
+    companion object {
+        const val SAFE_INLINE_AUDIO_BYTES = 14 * 1024 * 1024 // Stays safely under 20MB Base64 HTTP limit
+    }
+
+    private fun buildTimeRangeInstruction(startMinute: Int?, endMinute: Int?): String {
+        val s = startMinute?.coerceAtLeast(0)
+        val e = endMinute?.coerceAtLeast(0)
+        return when {
+            s != null && e != null && e > s ->
+                " IMPORTANT: Transcribe ONLY the segment from [${"%02d:00".format(s)}] to [${"%02d:00".format(e)}]. Skip everything outside this window."
+            e != null && e > 0 ->
+                " IMPORTANT: Transcribe ONLY from [00:00] up to [${"%02d:00".format(e)}]. Stop after minute $e."
+            s != null && s > 0 ->
+                " IMPORTANT: Start transcribing ONLY from [${"%02d:00".format(s)}] onward to the end."
+            else -> ""
+        }
+    }
+
+    suspend fun transcribeAudio(
+        settings: ApiSettings,
+        audioBytes: ByteArray,
+        mimeType: String,
+        languageName: String = "Arabic",
+        startMinute: Int? = null,
+        endMinute: Int? = null,
+        onStatus: (String) -> Unit = {}
+    ): String = withContext(Dispatchers.IO) {
+        ensureNetworkAvailable()
+        val rangeHint = buildTimeRangeInstruction(startMinute, endMinute)
+        val sys = "You are a precise verbatim speech-to-text transcriber. Transcribe all spoken words accurately with approximate timestamps [MM:SS] every ~30 seconds. Do not summarize or invent words.$rangeHint"
+        val usr = "Transcribe all spoken speech from this media track verbatim with periodic [MM:SS] timestamps in its original spoken language (user language: $languageName).$rangeHint"
+
+        val isLargePayload = audioBytes.size > SAFE_INLINE_AUDIO_BYTES
+        val gemKey = if (settings.activeProvider == AiProviderType.GEMINI) {
+            settings.effectiveApiKey
+        } else {
+            settings.configs[AiProviderType.GEMINI]?.apiKey?.trim().orEmpty()
+        }
+
+        // Large audio (>14MB up to 120MB): use Gemini Files API resumable upload (bypasses inline 20MB limit!)
+        if (isLargePayload) {
+            if (gemKey.isNotEmpty()) {
+                val fbSettings = settings.copy(activeProvider = AiProviderType.GEMINI)
+                onStatus("حجم الصوت كبير (${audioBytes.size / (1024 * 1024)} MB) — جارٍ الرفع عبر Gemini Files API...")
+                return@withContext transcribeViaGeminiFilesApi(
+                    settings = fbSettings,
+                    bytes = audioBytes,
+                    mimeType = mimeType,
+                    sys = sys,
+                    usr = usr,
+                    onStatus = onStatus
+                )
+            }
+            throw AiApiException(
+                "حجم الصوت (${audioBytes.size / (1024 * 1024)} MB) أكبر من حد الإرسال المباشر (14 MB).\n" +
+                    "لتفريغ الملفات الصوتية الكبيرة حتى 120 MB: أضف مفتاح «Gemini API» الشخصي في الإعدادات (يستخدم Gemini Files API تلقائياً). أما فيديوهات YouTube فستحاول الآن عبر الرابط المباشر بدون حد حجم.",
+                isContextLimit = true
+            )
+        }
+
+        if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            return@withContext try {
+                firebaseAi.transcribeAudio(audioBytes, mimeType, languageName, startMinute, endMinute)
+            } catch (e: AiApiException) {
+                if (gemKey.isNotEmpty() && shouldTryFallbackProvider(e)) {
+                    val fbSettings = settings.copy(activeProvider = AiProviderType.GEMINI)
+                    callGeminiMedia(fbSettings, sys, usr, audioBytes, mimeType, null, 16384)
+                } else {
+                    throw e
+                }
+            }
+        }
+
+        if (settings.activeProvider == AiProviderType.GEMINI && settings.effectiveApiKey.isNotEmpty()) {
+            return@withContext callGeminiMedia(settings, sys, usr, audioBytes, mimeType, null, 16384)
+        }
+
+        if (gemKey.isNotEmpty()) {
+            val fbSettings = settings.copy(activeProvider = AiProviderType.GEMINI)
+            return@withContext callGeminiMedia(fbSettings, sys, usr, audioBytes, mimeType, null, 16384)
+        }
+
+        throw AiApiException(
+            "تفريغ صوت الفيديو تلقائياً يتطلب «Gemini المدمج» أو مفتاح «Gemini API» محفوظاً في الإعدادات.",
+            isQuotaOrAuth = true
+        )
+    }
+
+    private suspend fun transcribeViaGeminiFilesApi(
+        settings: ApiSettings,
+        bytes: ByteArray,
+        mimeType: String,
+        sys: String,
+        usr: String,
+        onStatus: (String) -> Unit
+    ): String {
+        val uploadClient = OkHttpClient.Builder()
+            .connectionPool(sharedPool)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS)
+            .build()
+
+        val apiKey = settings.effectiveApiKey
+        val hostBase = settings.effectiveBaseUrl
+            .replace("/v1beta", "")
+            .replace("/v1", "")
+            .trimEnd('/')
+            .ifEmpty { "https://generativelanguage.googleapis.com" }
+
+        // Step 1: Start resumable upload session
+        val metaJson = JSONObject().put(
+            "file",
+            JSONObject().put("display_name", "audio_${System.currentTimeMillis()}")
+        )
+        val initReq = Request.Builder()
+            .url("$hostBase/upload/v1beta/files")
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("X-Goog-Upload-Protocol", "resumable")
+            .addHeader("X-Goog-Upload-Command", "start")
+            .addHeader("X-Goog-Upload-Header-Content-Length", bytes.size.toString())
+            .addHeader("X-Goog-Upload-Header-Content-Type", mimeType)
+            .addHeader("Content-Type", "application/json")
+            .post(metaJson.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        val uploadUrl = uploadClient.newCall(initReq).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw AiApiException("فشل بدء رفع الصوت عبر Gemini Files API (${resp.code}).", httpCode = resp.code)
+            }
+            resp.header("X-Goog-Upload-URL")
+                ?: throw AiApiException("لم يُرجع Gemini Files API رابط الرفع.")
+        }
+
+        // Step 2: Upload raw bytes
+        val putReq = Request.Builder()
+            .url(uploadUrl)
+            .addHeader("Content-Length", bytes.size.toString())
+            .addHeader("X-Goog-Upload-Offset", "0")
+            .addHeader("X-Goog-Upload-Command", "upload, finalize")
+            .post(bytes.toRequestBody(mimeType.toMediaType()))
+            .build()
+
+        val fileObj = uploadClient.newCall(putReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw AiApiException("فشل رفع ملف الصوت إلى Gemini Files API (${resp.code}): ${body.take(160)}", httpCode = resp.code)
+            }
+            JSONObject(body).optJSONObject("file")
+                ?: throw AiApiException("استجابة غير مكتملة من Gemini Files API.")
+        }
+
+        val fileUri = fileObj.optString("uri").trim()
+        val resourceName = fileObj.optString("name").trim()
+        var state = fileObj.optString("state").trim()
+
+        if (fileUri.isBlank()) {
+            throw AiApiException("لم يُرجع Gemini Files API معرف الملف.")
+        }
+
+        try {
+            // Step 3: Poll until ACTIVE (usually instant for audio, a few seconds for large mp4)
+            var polls = 0
+            while (state.equals("PROCESSING", ignoreCase = true) && polls < 24 && resourceName.isNotBlank()) {
+                onStatus("جارٍ معالجة الملف الصوتي على خادم Gemini (${polls * 2}ث)...")
+                kotlinx.coroutines.delay(2000L)
+                val pollReq = Request.Builder()
+                    .url("$hostBase/v1beta/$resourceName")
+                    .addHeader("x-goog-api-key", apiKey)
+                    .get()
+                    .build()
+                state = runCatching {
+                    uploadClient.newCall(pollReq).execute().use { r ->
+                        if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()).optString("state") else state
+                    }
+                }.getOrDefault(state)
+                polls++
+            }
+            if (state.equals("FAILED", ignoreCase = true)) {
+                throw AiApiException("فشلت معالجة ملف الصوت على خادم Gemini.")
+            }
+
+            onStatus("جارٍ تفريغ الصوت بالكامل عبر الذكاء الاصطناعي...")
+            return callGeminiMedia(settings, sys, usr, null, mimeType, fileUri, 16384)
+        } finally {
+            // Step 4: Clean up uploaded temporary file immediately
+            if (resourceName.isNotBlank()) {
+                runCatching {
+                    val delReq = Request.Builder()
+                        .url("$hostBase/v1beta/$resourceName")
+                        .addHeader("x-goog-api-key", apiKey)
+                        .delete()
+                        .build()
+                    uploadClient.newCall(delReq).execute().close()
+                }
+            }
+        }
+    }
+
+    suspend fun transcribeYouTubeUrl(
+        settings: ApiSettings,
+        youtubeUrl: String,
+        languageName: String = "Arabic",
+        startMinute: Int? = null,
+        endMinute: Int? = null
+    ): String = withContext(Dispatchers.IO) {
+        ensureNetworkAvailable()
+        val rangeHint = buildTimeRangeInstruction(startMinute, endMinute)
+        val sys = "You are a precise video transcript extractor. Produce a complete verbatim transcript of the spoken content in the video with approximate timestamps [MM:SS] every ~30 seconds. Do not summarize.$rangeHint"
+        val usr = "Extract a full verbatim transcript of everything spoken in this YouTube video in its original spoken language (user language: $languageName). Include [MM:SS] timestamps.$rangeHint"
+
+        if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            return@withContext try {
+                firebaseAi.transcribeVideoUrl(youtubeUrl, "video/mp4", languageName, startMinute, endMinute)
+            } catch (e: AiApiException) {
+                val gemKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.trim().orEmpty()
+                if (gemKey.isNotEmpty() && shouldTryFallbackProvider(e)) {
+                    val fbSettings = settings.copy(activeProvider = AiProviderType.GEMINI)
+                    callGeminiMedia(fbSettings, sys, usr, null, "video/mp4", youtubeUrl, 16384)
+                } else {
+                    throw e
+                }
+            }
+        }
+
+        if (settings.activeProvider == AiProviderType.GEMINI && settings.effectiveApiKey.isNotEmpty()) {
+            return@withContext callGeminiMedia(settings, sys, usr, null, "video/mp4", youtubeUrl, 16384)
+        }
+
+        val gemKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.trim().orEmpty()
+        if (gemKey.isNotEmpty()) {
+            val fbSettings = settings.copy(activeProvider = AiProviderType.GEMINI)
+            return@withContext callGeminiMedia(fbSettings, sys, usr, null, "video/mp4", youtubeUrl, 16384)
+        }
+
+        throw AiApiException(
+            "استخراج نص فيديو يوتيوب تلقائياً يتطلب «Gemini المدمج» أو مفتاح «Gemini API» محفوظاً في الإعدادات.",
+            isQuotaOrAuth = true
+        )
+    }
+
+    private fun callGeminiMedia(
+        settings: ApiSettings,
+        systemPrompt: String,
+        userPrompt: String,
+        inlineBytes: ByteArray?,
+        mimeType: String,
+        fileUri: String?,
+        maxOutputTokens: Int
+    ): String {
+        val model = settings.effectiveModel.removePrefix("models/")
+        val base = settings.effectiveBaseUrl.trimEnd('/')
+        val url = "$base/models/$model:generateContent"
+
+        val parts = JSONArray().apply {
+            if (inlineBytes != null) {
+                val b64 = Base64.encodeToString(inlineBytes, Base64.NO_WRAP)
+                put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", mimeType)
+                            .put("data", b64)
+                    )
+                )
+            } else if (!fileUri.isNullOrBlank()) {
+                put(
+                    JSONObject().put(
+                        "file_data",
+                        JSONObject()
+                            .put("mime_type", mimeType)
+                            .put("file_uri", fileUri)
+                    )
+                )
+            }
+            put(JSONObject().put("text", userPrompt))
+        }
+
+        val payload = JSONObject().apply {
+            if (systemPrompt.isNotBlank()) {
+                put(
+                    "system_instruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemPrompt))
+                    )
+                )
+            }
+            put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+            put(
+                "generationConfig",
+                JSONObject()
+                    .put("temperature", 0.2)
+                    .put("maxOutputTokens", maxOutputTokens)
+            )
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", settings.effectiveApiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        return executeRequest(request, settings.activeProvider) { bodyStr ->
+            val root = JSONObject(bodyStr)
+            val candidates = root.optJSONArray("candidates")
+            if (candidates == null || candidates.length() == 0) {
+                throw AiApiException("لم يُعد Gemini أي نص تفريغي لهذا الفيديو.")
+            }
+            val contentParts = candidates.getJSONObject(0)
+                .optJSONObject("content")
+                ?.optJSONArray("parts")
+            val sb = StringBuilder()
+            if (contentParts != null) {
+                for (i in 0 until contentParts.length()) {
+                    val part = contentParts.getJSONObject(i)
+                    if (part.optBoolean("thought", false)) continue
+                    sb.append(part.optString("text", ""))
+                }
+            }
+            sb.toString().trim()
+        }
+    }
+
     private fun callGemini(
         settings: ApiSettings,
         systemPrompt: String,

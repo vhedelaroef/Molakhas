@@ -17,6 +17,7 @@ import com.example.data.model.estimateTargetWords
 import com.example.data.model.formatTargetSizeLabel
 import com.example.data.model.isLongTargetSize
 import com.example.data.model.resolveTargetMaxOutputTokens
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -466,6 +467,8 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                         )
                     }
                 ).trim()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 break
             }

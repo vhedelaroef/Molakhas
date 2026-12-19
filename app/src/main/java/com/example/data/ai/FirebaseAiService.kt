@@ -21,6 +21,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
+import java.util.Locale
 
 private const val TAG = "FirebaseAiService"
 private const val FAST_PRIMARY_TIMEOUT_MS = 28_000L
@@ -318,11 +319,11 @@ class FirebaseAiService(
         val e = endMinute?.coerceAtLeast(0)
         return when {
             s != null && e != null && e > s ->
-                " IMPORTANT: Transcribe ONLY the segment from [${"%02d:00".format(s)}] to [${"%02d:00".format(e)}]. Skip everything outside this window."
+                " IMPORTANT: Transcribe ONLY the segment from [${"%02d:00".format(Locale.US, s)}] to [${"%02d:00".format(Locale.US, e)}]. Skip everything outside this window."
             e != null && e > 0 ->
-                " IMPORTANT: Transcribe ONLY from the start [00:00] up to [${"%02d:00".format(e)}]. Stop after minute $e."
+                " IMPORTANT: Transcribe ONLY from the start [00:00] up to [${"%02d:00".format(Locale.US, e)}]. Stop after minute $e."
             s != null && s > 0 ->
-                " IMPORTANT: Start transcribing ONLY from [${"%02d:00".format(s)}] onward to the end of the media."
+                " IMPORTANT: Start transcribing ONLY from [${"%02d:00".format(Locale.US, s)}] onward to the end of the media."
             else -> ""
         }
     }

@@ -101,6 +101,7 @@ import com.example.ui.components.OutputModeSelector
 import com.example.ui.components.PipelineProgressCard
 import com.example.ui.components.TargetSizeSelector
 import com.example.ui.i18n.LocalAppStrings
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -1626,7 +1627,7 @@ fun styleIcon(style: SummaryStyle): ImageVector = when (style) {
 }
 
 private fun formatCompactNumber(n: Int): String = when {
-    n >= 1_000_000 -> String.format("%.1fM", n / 1_000_000f)
-    n >= 10_000 -> String.format("%.1fK", n / 1_000f)
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000f)
+    n >= 10_000 -> String.format(Locale.US, "%.1fK", n / 1_000f)
     else -> n.toString()
 }

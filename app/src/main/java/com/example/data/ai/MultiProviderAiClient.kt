@@ -19,6 +19,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
 import java.net.SocketTimeoutException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
@@ -248,11 +249,11 @@ class MultiProviderAiClient(
         val e = endMinute?.coerceAtLeast(0)
         return when {
             s != null && e != null && e > s ->
-                " IMPORTANT: Transcribe ONLY the segment from [${"%02d:00".format(s)}] to [${"%02d:00".format(e)}]. Skip everything outside this window."
+                " IMPORTANT: Transcribe ONLY the segment from [${"%02d:00".format(Locale.US, s)}] to [${"%02d:00".format(Locale.US, e)}]. Skip everything outside this window."
             e != null && e > 0 ->
-                " IMPORTANT: Transcribe ONLY from [00:00] up to [${"%02d:00".format(e)}]. Stop after minute $e."
+                " IMPORTANT: Transcribe ONLY from [00:00] up to [${"%02d:00".format(Locale.US, e)}]. Stop after minute $e."
             s != null && s > 0 ->
-                " IMPORTANT: Start transcribing ONLY from [${"%02d:00".format(s)}] onward to the end."
+                " IMPORTANT: Start transcribing ONLY from [${"%02d:00".format(Locale.US, s)}] onward to the end."
             else -> ""
         }
     }
@@ -294,7 +295,7 @@ class MultiProviderAiClient(
             }
             throw AiApiException(
                 "حجم الصوت (${audioBytes.size / (1024 * 1024)} MB) أكبر من حد الإرسال المباشر (14 MB).\n" +
-                    "لتفريغ الملفات الصوتية الكبيرة حتى 120 MB: أضف مفتاح «Gemini API» الشخصي في الإعدادات (يستخدم Gemini Files API تلقائياً). أما فيديوهات YouTube فستحاول الآن عبر الرابط المباشر بدون حد حجم.",
+                    "لتفريغ الملفات الصوتية الكبيرة حتى 64 MB: أضف مفتاح «Gemini API» الشخصي في الإعدادات (يستخدم Gemini Files API تلقائياً). أما فيديوهات YouTube فستحاول الآن عبر الرابط المباشر بدون حد حجم.",
                 isContextLimit = true
             )
         }
@@ -548,6 +549,10 @@ class MultiProviderAiClient(
             val root = JSONObject(bodyStr)
             val candidates = root.optJSONArray("candidates")
             if (candidates == null || candidates.length() == 0) {
+                val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+                if (blockReason.isNotBlank()) {
+                    throw AiApiException("رفض Gemini تفريغ هذا الفيديو بسبب سياسات الأمان ($blockReason).")
+                }
                 throw AiApiException("لم يُعد Gemini أي نص تفريغي لهذا الفيديو.")
             }
             val contentParts = candidates.getJSONObject(0)

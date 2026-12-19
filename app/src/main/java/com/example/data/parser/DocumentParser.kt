@@ -26,6 +26,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
@@ -342,8 +343,8 @@ class DocumentParser(private val context: Context) {
         val spineIds = mutableListOf<String>()
         val tocTitles = mutableMapOf<String, String>() // normalized path -> title
 
-        if (opfPath != null && entries.containsKey(opfPath)) {
-            val opfBytes = entries[opfPath]!!
+        val opfBytes = opfPath?.let { entries[it] }
+        if (opfBytes != null) {
             parseOpf(opfBytes, manifest, spineIds) { detectedTitle ->
                 if (detectedTitle.isNotBlank()) bookTitle = detectedTitle
             }
@@ -815,7 +816,7 @@ class DocumentParser(private val context: Context) {
             val kb = bytes / 1024.0
             if (kb < 1024) return "${kb.toInt()} KB"
             val mb = kb / 1024.0
-            return String.format("%.1f MB", mb)
+            return String.format(Locale.US, "%.1f MB", mb)
         }
     }
 }

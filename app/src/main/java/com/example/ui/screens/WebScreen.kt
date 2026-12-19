@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -118,7 +119,7 @@ fun WebScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    var inputMode by remember { mutableStateOf(0) } // 0 = search, 1 = links
+    var inputMode by remember { mutableIntStateOf(0) } // 0 = search, 1 = links
 
     val queuedUrls = remember(webQueue) { webQueue.map { it.url }.toSet() }
 

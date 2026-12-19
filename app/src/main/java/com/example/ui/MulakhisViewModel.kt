@@ -308,7 +308,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     state.copy(
                         loadedDocuments = mergedDocs,
                         activeDocumentIds = mergedActive,
-                        scopeMode = if (mergedActive.size > 1) ScopeMode.FULL else ScopeMode.FULL,
+                        scopeMode = ScopeMode.FULL,
                         selectedChunkIndices = nextSelectedChunks,
                         rangeStart = if (singleDoc != null) "1" else state.rangeStart,
                         rangeEnd = defaultEnd,
@@ -958,85 +958,112 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         targetSizeValue: String,
         outputMode: OutputMode
     ) {
-        val settings = _uiState.value.settings
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
-            try {
-                _uiState.update {
-                    it.copy(
-                        isBusy = true,
-                        errorMessage = null,
-                        pipelineProgress = PipelineProgress(
-                            stage = PipelineStage.SUMMARIZING_CHUNKS,
-                            statusText = if (outputMode == OutputMode.EXPAND) {
-                                "جارٍ تجهيز ${chunks.size} جزء للتوسيع والتفصيل..."
-                            } else {
-                                "جارٍ تجهيز ${chunks.size} جزء للتلخيص..."
-                            },
-                            fraction = 0.12f
-                        )
-                    )
-                }
+            executeSummarization(
+                doc = doc,
+                chunks = chunks,
+                scopeLabel = scopeLabel,
+                style = style,
+                length = length,
+                customInstructions = customInstructions,
+                targetSizeUnit = targetSizeUnit,
+                targetSizeValue = targetSizeValue,
+                outputMode = outputMode,
+                onError = { msg -> _uiState.update { it.copy(errorMessage = msg) } }
+            )
+        }
+    }
 
-                val result = summarizer.summarize(
-                    document = doc,
-                    selectedChunks = chunks,
-                    scopeLabel = scopeLabel,
-                    style = style,
-                    length = length,
-                    customInstructions = customInstructions,
-                    settings = settings,
-                    targetSizeUnit = targetSizeUnit,
-                    targetSizeValue = targetSizeValue,
-                    outputMode = outputMode,
-                    onProgress = { prog ->
-                        _uiState.update { it.copy(pipelineProgress = prog) }
-                    }
-                )
-
-                val savedId = summaryDao.insert(
-                    SummaryEntity(
-                        documentTitle = result.documentTitle,
-                        formatLabel = result.formatLabel,
-                        scopeLabel = result.scopeLabel,
-                        styleName = result.style.name,
-                        lengthName = result.length.name,
-                        customInstructions = result.customInstructions,
-                        providerLabel = result.providerLabel,
-                        modelName = result.modelName,
-                        markdownContent = result.markdownContent,
-                        sourceWords = result.sourceWords,
-                        chunksProcessed = result.chunksProcessed,
-                        usedMapReduce = result.usedMapReduce,
-                        createdAtMillis = result.createdAtMillis
+    private suspend fun executeSummarization(
+        doc: ParsedDocument,
+        chunks: List<DocumentChunk>,
+        scopeLabel: String,
+        style: SummaryStyle,
+        length: SummaryLength,
+        customInstructions: String,
+        targetSizeUnit: TargetSizeUnit,
+        targetSizeValue: String,
+        outputMode: OutputMode,
+        onError: (String) -> Unit
+    ) {
+        val settings = _uiState.value.settings
+        try {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    errorMessage = null,
+                    pipelineProgress = PipelineProgress(
+                        stage = PipelineStage.SUMMARIZING_CHUNKS,
+                        statusText = if (outputMode == OutputMode.EXPAND) {
+                            "جارٍ تجهيز ${chunks.size} جزء للتوسيع والتفصيل..."
+                        } else {
+                            "جارٍ تجهيز ${chunks.size} جزء للتلخيص..."
+                        },
+                        fraction = 0.12f
                     )
                 )
-
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        pipelineProgress = PipelineProgress(),
-                        activeResult = result.copy(localId = savedId),
-                        snackbarMessage = "تم إنشاء الملخص وحفظه في المكتبة المحلية"
-                    )
-                }
-            } catch (_: CancellationException) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        pipelineProgress = PipelineProgress(),
-                        snackbarMessage = "تم إلغاء عملية التلخيص."
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        pipelineProgress = PipelineProgress(),
-                        errorMessage = e.message ?: "حدث خطأ غير متوقع أثناء التلخيص."
-                    )
-                }
             }
+
+            val result = summarizer.summarize(
+                document = doc,
+                selectedChunks = chunks,
+                scopeLabel = scopeLabel,
+                style = style,
+                length = length,
+                customInstructions = customInstructions,
+                settings = settings,
+                targetSizeUnit = targetSizeUnit,
+                targetSizeValue = targetSizeValue,
+                outputMode = outputMode,
+                onProgress = { prog ->
+                    _uiState.update { it.copy(pipelineProgress = prog) }
+                }
+            )
+
+            val savedId = summaryDao.insert(
+                SummaryEntity(
+                    documentTitle = result.documentTitle,
+                    formatLabel = result.formatLabel,
+                    scopeLabel = result.scopeLabel,
+                    styleName = result.style.name,
+                    lengthName = result.length.name,
+                    customInstructions = result.customInstructions,
+                    providerLabel = result.providerLabel,
+                    modelName = result.modelName,
+                    markdownContent = result.markdownContent,
+                    sourceWords = result.sourceWords,
+                    chunksProcessed = result.chunksProcessed,
+                    usedMapReduce = result.usedMapReduce,
+                    createdAtMillis = result.createdAtMillis
+                )
+            )
+
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    pipelineProgress = PipelineProgress(),
+                    activeResult = result.copy(localId = savedId),
+                    snackbarMessage = "تم إنشاء الملخص وحفظه في المكتبة المحلية"
+                )
+            }
+        } catch (ce: CancellationException) {
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    pipelineProgress = PipelineProgress(),
+                    snackbarMessage = "تم إلغاء عملية التلخيص."
+                )
+            }
+            throw ce
+        } catch (e: Exception) {
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    pipelineProgress = PipelineProgress()
+                )
+            }
+            onError(e.message ?: "حدث خطأ غير متوقع أثناء التلخيص.")
         }
     }
 
@@ -1215,11 +1242,23 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         val state = _uiState.value
         val queue = state.videoQueue
         if (queue.isEmpty()) return
+        if (state.videoUseTimeRange) {
+            val s = state.videoStartMin.toIntOrNull()
+            val e = state.videoEndMin.toIntOrNull()
+            if (s != null && e != null && e <= s) {
+                _uiState.update {
+                    it.copy(videoError = "نهاية النطاق الزمني يجب أن تكون أكبر من البداية (مثلاً من 0 إلى 10 دقيقة).")
+                }
+                return
+            }
+        }
         val settings = state.settings
         if (!settings.hasValidKeyOrLocal) {
             _uiState.update { it.copy(showSettingsSheet = true) }
             return
         }
+        val hasPersonalGeminiKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.trim().orEmpty().isNotEmpty()
+        val safeMaxAudioBytes = if (hasPersonalGeminiKey) 64 * 1024 * 1024 else MultiProviderAiClient.SAFE_INLINE_AUDIO_BYTES
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
@@ -1257,12 +1296,13 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
                     val startMinArg = if (state.videoUseTimeRange) state.videoStartMin.toIntOrNull() else null
                     val endMinArg = if (state.videoUseTimeRange) state.videoEndMin.toIntOrNull() else null
-                    val fetched = runCatching {
+                    val fetched = try {
                         VideoService.fetchVideoContent(
                             item = video,
                             preferredLangCode = settings.appLanguage.code,
                             startMinute = startMinArg,
                             endMinute = endMinArg,
+                            maxAudioBytes = safeMaxAudioBytes,
                             audioTranscriber = { bytes, mime ->
                                 aiClient.transcribeAudio(
                                     settings = settings,
@@ -1303,7 +1343,11 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                                 }
                             }
                         )
-                    }.getOrNull()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
 
                     if (fetched != null && fetched.extractedText.isNotBlank()) {
                         succeededVideos++
@@ -1378,7 +1422,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 lastSummarizedChunks = combinedChunks
                 lastSummarizedScopeLabel = scopeLabel
 
-                runSummarizerJob(
+                executeSummarization(
                     doc = videoDoc,
                     chunks = combinedChunks,
                     scopeLabel = scopeLabel,
@@ -1387,7 +1431,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     customInstructions = extraNote,
                     targetSizeUnit = state.targetSizeUnit,
                     targetSizeValue = state.targetSizeValue.trim(),
-                    outputMode = state.outputMode
+                    outputMode = state.outputMode,
+                    onError = { msg -> _uiState.update { it.copy(videoError = msg) } }
                 )
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(isBusy = false, pipelineProgress = PipelineProgress()) }
@@ -1518,7 +1563,13 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
 
-                    val fetched = runCatching { WebService.fetchWebPageContent(page) }.getOrNull()
+                    val fetched = try {
+                        WebService.fetchWebPageContent(page)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
                     if (fetched != null && fetched.extractedText.isNotBlank()) {
                         succeeded++
                         val (parts, _) = TextChunker.splitTextIntoChunks(fetched.extractedText, settings.maxChunkWords)
@@ -1571,7 +1622,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 lastSummarizedChunks = combinedChunks
                 lastSummarizedScopeLabel = scopeLabel
 
-                runSummarizerJob(
+                executeSummarization(
                     doc = webDoc,
                     chunks = combinedChunks,
                     scopeLabel = scopeLabel,
@@ -1580,7 +1631,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     customInstructions = state.customInstructions.trim(),
                     targetSizeUnit = state.targetSizeUnit,
                     targetSizeValue = state.targetSizeValue.trim(),
-                    outputMode = state.outputMode
+                    outputMode = state.outputMode,
+                    onError = { msg -> _uiState.update { it.copy(webError = msg) } }
                 )
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(isBusy = false, pipelineProgress = PipelineProgress()) }

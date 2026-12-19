@@ -3,6 +3,7 @@ package com.example.data.video
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
@@ -19,6 +20,7 @@ import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
@@ -32,7 +34,7 @@ object VideoService {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     private const val ANDROID_YT_UA =
         "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
-    private const val MAX_AUDIO_BYTES = 120 * 1024 * 1024 // Up to 120MB via Gemini Files API (4+ hours at 64kbps)
+    private const val MAX_AUDIO_BYTES = 64 * 1024 * 1024 // Safer in-memory cap for Gemini Files API (2+ hours at 64kbps)
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -142,18 +144,22 @@ object VideoService {
         preferredLangCode: String = "en",
         startMinute: Int? = null,
         endMinute: Int? = null,
+        maxAudioBytes: Int = MAX_AUDIO_BYTES,
         audioTranscriber: (suspend (audioBytes: ByteArray, mimeType: String) -> String)? = null,
         youtubeUrlTranscriber: (suspend (youtubeUrl: String) -> String)? = null,
         onStatus: (String) -> Unit = {}
     ): FetchedVideoContent = withContext(Dispatchers.IO) {
         val startSec = startMinute?.coerceAtLeast(0)?.toLong()?.times(60L)
-        val endSec = endMinute?.coerceAtLeast(0)?.toLong()?.times(60L)
+        val rawEndSec = endMinute?.coerceAtLeast(0)?.toLong()?.times(60L)
+        val endSec = if (rawEndSec != null && startSec != null && rawEndSec <= startSec) null else rawEndSec
+        val safeMaxAudioBytes = maxAudioBytes.coerceIn(1024 * 1024, MAX_AUDIO_BYTES)
         when (item.platform) {
             VideoPlatform.YOUTUBE -> fetchYouTubeContent(
                 item = item,
                 preferredLangCode = preferredLangCode,
                 startSec = startSec,
                 endSec = endSec,
+                maxAudioBytes = safeMaxAudioBytes,
                 audioTranscriber = audioTranscriber,
                 youtubeUrlTranscriber = youtubeUrlTranscriber,
                 onStatus = onStatus
@@ -162,11 +168,13 @@ object VideoService {
                 item = item,
                 startSec = startSec,
                 endSec = endSec,
+                maxAudioBytes = safeMaxAudioBytes,
                 audioTranscriber = audioTranscriber,
                 onStatus = onStatus
             )
             VideoPlatform.INSTAGRAM -> fetchInstagramContent(
                 item = item,
+                maxAudioBytes = safeMaxAudioBytes,
                 audioTranscriber = audioTranscriber,
                 onStatus = onStatus
             )
@@ -285,6 +293,7 @@ object VideoService {
         preferredLangCode: String,
         startSec: Long?,
         endSec: Long?,
+        maxAudioBytes: Int,
         audioTranscriber: (suspend (ByteArray, String) -> String)?,
         youtubeUrlTranscriber: (suspend (String) -> String)?,
         onStatus: (String) -> Unit
@@ -352,10 +361,10 @@ object VideoService {
             var androidPlayerJson: JSONObject? = null
             if (audioTranscriber != null) {
                 onStatus("لا توجد ترجمة جاهزة — جارٍ استخراج الصوت وتفريغه بالذكاء الاصطناعي...")
-                val audioStream = extractYouTubeAudioStream(webPlayerJson)
+                val audioStream = extractYouTubeAudioStream(webPlayerJson, maxAudioBytes)
                     ?: run {
                         androidPlayerJson = fetchYouTubeInnerTubePlayer(videoId)
-                        extractYouTubeAudioStream(androidPlayerJson)
+                        extractYouTubeAudioStream(androidPlayerJson, maxAudioBytes)
                     }
 
                 // Also check if InnerTube Android client exposed captions!
@@ -379,7 +388,7 @@ object VideoService {
                         downloadMediaBytes(
                             url = audioUrl,
                             headers = mapOf("User-Agent" to ANDROID_YT_UA),
-                            maxBytes = MAX_AUDIO_BYTES
+                            maxBytes = maxAudioBytes
                         )
                     }.getOrNull()
 
@@ -390,9 +399,14 @@ object VideoService {
                             "${audioBytes.size / 1024} KB"
                         }
                         onStatus("جارٍ تفريغ الصوت ($sizeLabel) إلى نص عبر الذكاء الاصطناعي...")
-                        val aiTranscript = runCatching { audioTranscriber(audioBytes, audioMime) }
-                            .onFailure { aiNote = it.localizedMessage.orEmpty() }
-                            .getOrNull()
+                        val aiTranscript = try {
+                            audioTranscriber(audioBytes, audioMime)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            aiNote = e.localizedMessage.orEmpty()
+                            null
+                        }
                         if (!aiTranscript.isNullOrBlank()) {
                             transcriptText = aiTranscript
                             transcriptSource = "AI Speech-to-Text"
@@ -404,9 +418,14 @@ object VideoService {
             // Step 3: Native Gemini YouTube URL transcription fallback if audio stream was unavailable or too large
             if (transcriptText.isBlank() && youtubeUrlTranscriber != null) {
                 onStatus("جارٍ استخراج التفريغ مباشرة من رابط YouTube عبر Gemini...")
-                val urlTranscript = runCatching { youtubeUrlTranscriber(watchUrl) }
-                    .onFailure { if (aiNote.isBlank()) aiNote = it.localizedMessage.orEmpty() }
-                    .getOrNull()
+                val urlTranscript = try {
+                    youtubeUrlTranscriber(watchUrl)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    if (aiNote.isBlank()) aiNote = e.localizedMessage.orEmpty()
+                    null
+                }
                 if (!urlTranscript.isNullOrBlank()) {
                     transcriptText = urlTranscript
                     transcriptSource = "AI Video Transcription"
@@ -487,7 +506,10 @@ object VideoService {
         }.getOrNull()
     }
 
-    private fun extractYouTubeAudioStream(playerJson: JSONObject?): Pair<String, String>? {
+    private fun extractYouTubeAudioStream(
+        playerJson: JSONObject?,
+        maxAudioBytes: Int
+    ): Pair<String, String>? {
         val formats = playerJson?.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: return null
         var bestUrl: String? = null
         var bestMime = "audio/mp4"
@@ -500,7 +522,7 @@ object VideoService {
             val url = f.optString("url").trim()
             if (!url.startsWith("http")) continue
             val contentLength = f.optString("contentLength").toLongOrNull() ?: (f.optLong("bitrate", 128000L) * 60L)
-            if (contentLength in 1L..MAX_AUDIO_BYTES.toLong() && contentLength < bestSize) {
+            if (contentLength in 1L..maxAudioBytes.toLong() && contentLength < bestSize) {
                 bestSize = contentLength
                 bestUrl = url
                 bestMime = rawMime.substringBefore(';').trim().let {
@@ -594,6 +616,7 @@ object VideoService {
         item: VideoItem,
         startSec: Long?,
         endSec: Long?,
+        maxAudioBytes: Int,
         audioTranscriber: (suspend (ByteArray, String) -> String)?,
         onStatus: (String) -> Unit
     ): FetchedVideoContent {
@@ -708,13 +731,18 @@ object VideoService {
 
                 for ((candUrl, candMime) in candidates) {
                     val bytes = runCatching {
-                        downloadMediaBytes(candUrl, headers, MAX_AUDIO_BYTES)
+                        downloadMediaBytes(candUrl, headers, maxAudioBytes)
                     }.getOrNull()
                     if (bytes != null && bytes.size > 2048) {
                         onStatus("جارٍ تفريغ كلام فيديو TikTok (${bytes.size / 1024} KB) عبر الذكاء الاصطناعي...")
-                        val aiText = runCatching { audioTranscriber(bytes, candMime) }
-                            .onFailure { aiNote = it.localizedMessage.orEmpty() }
-                            .getOrNull()
+                        val aiText = try {
+                            audioTranscriber(bytes, candMime)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            aiNote = e.localizedMessage.orEmpty()
+                            null
+                        }
                         if (!aiText.isNullOrBlank()) {
                             transcriptText = aiText
                             transcriptSource = "AI Speech-to-Text"
@@ -765,6 +793,7 @@ object VideoService {
 
     private suspend fun fetchInstagramContent(
         item: VideoItem,
+        maxAudioBytes: Int,
         audioTranscriber: (suspend (ByteArray, String) -> String)?,
         onStatus: (String) -> Unit
     ): FetchedVideoContent {
@@ -825,12 +854,17 @@ object VideoService {
         if (videoUrl.startsWith("http") && audioTranscriber != null) {
             onStatus("جارٍ تحميل فيديو Instagram وتفريغه بالذكاء الاصطناعي...")
             val bytes = runCatching {
-                downloadMediaBytes(videoUrl, mapOf("User-Agent" to DESKTOP_UA), MAX_AUDIO_BYTES)
+                downloadMediaBytes(videoUrl, mapOf("User-Agent" to DESKTOP_UA), maxAudioBytes)
             }.getOrNull()
             if (bytes != null && bytes.size > 2048) {
-                val aiText = runCatching { audioTranscriber(bytes, "video/mp4") }
-                    .onFailure { aiNote = it.localizedMessage.orEmpty() }
-                    .getOrNull()
+                val aiText = try {
+                    audioTranscriber(bytes, "video/mp4")
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    aiNote = e.localizedMessage.orEmpty()
+                    null
+                }
                 if (!aiText.isNullOrBlank()) {
                     transcriptText = aiText
                 }
@@ -1066,13 +1100,13 @@ object VideoService {
         val h = totalSec / 3600
         val m = (totalSec % 3600) / 60
         val s = totalSec % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+        return if (h > 0) "%d:%02d:%02d".format(Locale.US, h, m, s) else "%d:%02d".format(Locale.US, m, s)
     }
 
     private fun formatTimestamp(totalSec: Long): String {
         val m = totalSec / 60
         val s = totalSec % 60
-        return "%02d:%02d".format(m, s)
+        return "%02d:%02d".format(Locale.US, m, s)
     }
 
     private fun fetchJson(url: String): JSONObject? {

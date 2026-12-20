@@ -143,8 +143,10 @@ class FirebaseAiService(
         return parts.joinToString(" <- ")
     }
 
-    @Volatile
-    private var lastTokenWarmupOkAtMs: Long = 0L
+    companion object {
+        @Volatile
+        private var lastTokenWarmupOkAtMs: Long = 0L
+    }
 
     private fun isAppCheckFailure(e: Throwable): Boolean {
         val lower = buildCauseSummary(e).lowercase()
@@ -156,7 +158,7 @@ class FirebaseAiService(
         ensureFirebaseInitialized()
         val now = System.currentTimeMillis()
         if (lastTokenWarmupOkAtMs == 0L || now - lastTokenWarmupOkAtMs > 15 * 60_000L) {
-            val warm = probeAppCheckToken(forceRefresh = false, timeoutMs = 10_000L)
+            val warm = probeAppCheckToken(forceRefresh = false, timeoutMs = 8_000L)
             if (warm.isSuccess) {
                 lastTokenWarmupOkAtMs = System.currentTimeMillis()
             } else {
@@ -172,7 +174,7 @@ class FirebaseAiService(
         } catch (e: Exception) {
             if (!isAppCheckFailure(e)) throw e
             Log.w(TAG, "App Check error detected; forcing one token refresh and retrying once: ${buildCauseSummary(e)}")
-            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 12_000L)
+            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 10_000L)
             if (refresh.isFailure) {
                 val refreshErr = refresh.exceptionOrNull()
                 Log.e(TAG, "Forced App Check refresh failed: ${refreshErr?.message}", refreshErr)
@@ -186,15 +188,44 @@ class FirebaseAiService(
     suspend fun testConnection(): String {
         try {
             return withAppCheckRetry {
-                val model = createModel(
-                    modelName = PRIMARY_FAST_MODEL,
-                    level = ThinkingLevel.MINIMAL,
-                    systemInstructionText = "أجب بكلمة واحدة فقط.",
-                    maxOutputTokens = 1024
-                )
-                withTimeout(TEST_TIMEOUT_MS) {
-                    val response = model.generateContent("قل: متصل")
-                    response.text?.trim().orEmpty().ifEmpty { "متصل" }
+                try {
+                    val primary = createModel(
+                        modelName = PRIMARY_FAST_MODEL,
+                        level = ThinkingLevel.MINIMAL,
+                        systemInstructionText = "أجب بكلمة واحدة فقط.",
+                        maxOutputTokens = 1024
+                    )
+                    withTimeout(TEST_TIMEOUT_MS) {
+                        val response = primary.generateContent("قل: متصل")
+                        response.text?.trim().orEmpty().ifEmpty { "متصل" }
+                    }
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    currentCoroutineContext().ensureActive()
+                    Log.w(TAG, "Connection test timed out on $PRIMARY_FAST_MODEL; retrying $FALLBACK_QUALITY_MODEL")
+                    val fallback = createModel(
+                        modelName = FALLBACK_QUALITY_MODEL,
+                        level = ThinkingLevel.LOW,
+                        systemInstructionText = "أجب بكلمة واحدة فقط.",
+                        maxOutputTokens = 1024
+                    )
+                    withTimeout(TEST_TIMEOUT_MS) {
+                        val response = fallback.generateContent("قل: متصل")
+                        response.text?.trim().orEmpty().ifEmpty { "متصل" }
+                    }
+                } catch (e: Exception) {
+                    if (!isTransientAiFailure(e)) throw e
+                    Log.w(TAG, "Connection test transient failure on $PRIMARY_FAST_MODEL; retrying $FALLBACK_QUALITY_MODEL")
+                    val fallback = createModel(
+                        modelName = FALLBACK_QUALITY_MODEL,
+                        level = ThinkingLevel.LOW,
+                        systemInstructionText = "أجب بكلمة واحدة فقط.",
+                        maxOutputTokens = 1024
+                    )
+                    withTimeout(TEST_TIMEOUT_MS) {
+                        val response = fallback.generateContent("قل: متصل")
+                        response.text?.trim().orEmpty().ifEmpty { "متصل" }
+                    }
                 }
             }
         } catch (e: TimeoutCancellationException) {

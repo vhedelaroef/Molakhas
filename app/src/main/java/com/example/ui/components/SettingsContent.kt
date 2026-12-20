@@ -227,6 +227,9 @@ fun SettingsContent(
 
                 // Extra Night Dimmer
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    var draftDim by remember(settings.formatConfig.nightDimLevel) {
+                        mutableStateOf(settings.formatConfig.nightDimLevel)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -243,16 +246,17 @@ fun SettingsContent(
                             Text(strings.nightDimLabel, style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
-                            text = if (settings.formatConfig.nightDimLevel < 0.02f) strings.nightDimOff
-                            else "${(settings.formatConfig.nightDimLevel * 100).roundToInt()}%",
+                            text = if (draftDim < 0.02f) strings.nightDimOff
+                            else "${(draftDim * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     Slider(
-                        value = settings.formatConfig.nightDimLevel,
-                        onValueChange = { level ->
-                            onUpdateFormatConfig(settings.formatConfig.copy(nightDimLevel = level.coerceIn(0f, 0.45f)))
+                        value = draftDim,
+                        onValueChange = { draftDim = it.coerceIn(0f, 0.45f) },
+                        onValueChangeFinished = {
+                            onUpdateFormatConfig(settings.formatConfig.copy(nightDimLevel = draftDim))
                         },
                         valueRange = 0f..0.45f
                     )
@@ -795,20 +799,26 @@ fun SettingsContent(
                 ) {
                     // Max chunk words
                     Column {
+                        var draftChunkWords by remember(settings.maxChunkWords) {
+                            mutableStateOf(settings.maxChunkWords.toFloat().coerceIn(1000f, 25000f))
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(strings.maxChunkLabel, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "${settings.maxChunkWords} ${strings.wordsUnitShort}",
+                                "${(draftChunkWords / 500f).roundToInt() * 500} ${strings.wordsUnitShort}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Slider(
-                            value = settings.maxChunkWords.toFloat().coerceIn(1000f, 25000f),
-                            onValueChange = { onUpdateMaxChunkWords((it / 500f).roundToInt() * 500) },
+                            value = draftChunkWords,
+                            onValueChange = { draftChunkWords = it },
+                            onValueChangeFinished = {
+                                onUpdateMaxChunkWords((draftChunkWords / 500f).roundToInt() * 500)
+                            },
                             valueRange = 1000f..25000f,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
@@ -826,21 +836,27 @@ fun SettingsContent(
 
                     // Delay between requests
                     Column {
+                        var draftDelay by remember(settings.delayBetweenRequestsSec) {
+                            mutableStateOf(settings.delayBetweenRequestsSec.toFloat().coerceIn(0f, 10f))
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(strings.delayLabel, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                if (settings.delayBetweenRequestsSec == 0) strings.delayNone
-                                else strings.delaySeconds(settings.delayBetweenRequestsSec),
+                                if (draftDelay.roundToInt() == 0) strings.delayNone
+                                else strings.delaySeconds(draftDelay.roundToInt()),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
                         Slider(
-                            value = settings.delayBetweenRequestsSec.toFloat().coerceIn(0f, 10f),
-                            onValueChange = { onUpdateDelaySeconds(it.roundToInt()) },
+                            value = draftDelay,
+                            onValueChange = { draftDelay = it },
+                            onValueChangeFinished = {
+                                onUpdateDelaySeconds(draftDelay.roundToInt())
+                            },
                             valueRange = 0f..10f,
                             steps = 9,
                             colors = SliderDefaults.colors(
@@ -854,14 +870,6 @@ fun SettingsContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    // Reading font size
-                    SummaryFontSizeControl(
-                        fontSizeSp = settings.summaryFontSizeSp,
-                        onFontSizeChange = onUpdateFontSize
-                    )
                 }
             }
         }

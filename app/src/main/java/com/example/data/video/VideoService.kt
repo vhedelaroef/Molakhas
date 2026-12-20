@@ -67,6 +67,16 @@ object VideoService {
         .readTimeout(40, TimeUnit.SECONDS)
         .build()
 
+    private val searchClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 3, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .callTimeout(11, TimeUnit.SECONDS)
+        .build()
+
     private val thumbnailCache = object : LruCache<String, Bitmap>(24 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
@@ -1445,7 +1455,7 @@ object VideoService {
                 page = safePage,
                 acceptLang = acceptLang,
                 desiredCount = 15,
-                fetcher = { url, headers -> runCatching { fetchText(url, headers) }.getOrNull() }
+                fetcher = { url, headers -> runCatching { fetchSearchText(url, headers) }.getOrNull() }
             )
             if (raw.size >= 8) hadFullRawPage = true
             addItems(collected, seenIds, buildSearchItems(platform, raw, filter))
@@ -1728,6 +1738,16 @@ object VideoService {
             .header("User-Agent", DESKTOP_UA)
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
         return executeWithFallback(builder.build()) { resp ->
+            if (!resp.isSuccessful) null else resp.body?.string()
+        }
+    }
+
+    private fun fetchSearchText(url: String, extraHeaders: Map<String, String> = emptyMap()): String? {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        return searchClient.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) null else resp.body?.string()
         }
     }

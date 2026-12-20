@@ -382,11 +382,11 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                     targetState = isShowingResult,
                     transitionSpec = {
                         if (targetState) {
-                            (fadeIn(tween(240)) + slideInHorizontally(tween(260)) { it / 10 })
-                                .togetherWith(fadeOut(tween(180)))
+                            (fadeIn(tween(160)) + slideInHorizontally(tween(170)) { it / 14 })
+                                .togetherWith(fadeOut(tween(120)))
                         } else {
-                            fadeIn(tween(200))
-                                .togetherWith(fadeOut(tween(200)) + slideOutHorizontally(tween(220)) { it / 12 })
+                            fadeIn(tween(140))
+                                .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(150)) { it / 16 })
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -457,7 +457,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                     AnimatedContent(
                         targetState = state.activeTab,
                         transitionSpec = {
-                            fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+                            fadeIn(tween(130)).togetherWith(fadeOut(tween(100)))
                         },
                         modifier = Modifier.fillMaxSize(),
                         label = "tab_content_transition"

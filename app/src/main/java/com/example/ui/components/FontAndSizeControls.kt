@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +50,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.resolveDirectFontFamily
 import kotlin.math.abs
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 private enum class FontFilterTab { ALL, ARABIC, LATIN, COPTIC }
@@ -57,6 +60,7 @@ private val SUMMARY_SIZE_PRESETS = listOf(13f, 15.5f, 18f, 22f, 26f)
 
 /**
  * Interactive app-wide text scale slider (85% - 140%) with stepper buttons and presets.
+ * Keeps drag state local and commits on release to prevent full-app recomposition & disk writes mid-drag.
  */
 @Composable
 fun AppTextScaleControl(
@@ -65,8 +69,9 @@ fun AppTextScaleControl(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    val safeScale = appFontScale.coerceIn(0.85f, 1.40f)
-    val percent = (safeScale * 100f).roundToInt()
+    val committedScale = appFontScale.coerceIn(0.85f, 1.40f)
+    var draftScale by remember(committedScale) { mutableFloatStateOf(committedScale) }
+    val percent = (draftScale * 100f).roundToInt()
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -92,7 +97,11 @@ fun AppTextScaleControl(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = { onScaleChange((safeScale - 0.05f).coerceAtLeast(0.85f)) },
+                    onClick = {
+                        val next = (draftScale - 0.05f).coerceAtLeast(0.85f)
+                        draftScale = next
+                        onScaleChange(next)
+                    },
                     modifier = Modifier.testTag("app_scale_decrease")
                 ) {
                     Icon(
@@ -113,7 +122,11 @@ fun AppTextScaleControl(
                     )
                 }
                 IconButton(
-                    onClick = { onScaleChange((safeScale + 0.05f).coerceAtMost(1.40f)) },
+                    onClick = {
+                        val next = (draftScale + 0.05f).coerceAtMost(1.40f)
+                        draftScale = next
+                        onScaleChange(next)
+                    },
                     modifier = Modifier.testTag("app_scale_increase")
                 ) {
                     Icon(
@@ -126,10 +139,14 @@ fun AppTextScaleControl(
         }
 
         Slider(
-            value = safeScale,
+            value = draftScale,
             onValueChange = { raw ->
-                val snapped = (kotlin.math.round(raw * 20f) / 20f).coerceIn(0.85f, 1.40f)
-                onScaleChange(snapped)
+                draftScale = (round(raw * 20f) / 20f).coerceIn(0.85f, 1.40f)
+            },
+            onValueChangeFinished = {
+                if (abs(draftScale - committedScale) >= 0.01f) {
+                    onScaleChange(draftScale)
+                }
             },
             valueRange = 0.85f..1.40f,
             colors = SliderDefaults.colors(
@@ -146,7 +163,7 @@ fun AppTextScaleControl(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             APP_SCALE_PRESETS.forEach { preset ->
-                val selected = abs(safeScale - preset) < 0.03f
+                val selected = abs(draftScale - preset) < 0.03f
                 val label = when (preset) {
                     0.85f -> "${strings.sizeSmall} (85%)"
                     1.0f -> "${strings.sizeDefault} (100%)"
@@ -155,7 +172,10 @@ fun AppTextScaleControl(
                 }
                 FilterChip(
                     selected = selected,
-                    onClick = { onScaleChange(preset) },
+                    onClick = {
+                        draftScale = preset
+                        onScaleChange(preset)
+                    },
                     label = { Text(label, maxLines = 1) },
                     modifier = Modifier
                         .height(48.dp)
@@ -172,6 +192,7 @@ fun AppTextScaleControl(
 
 /**
  * Expanded summary reading font size slider (12sp - 30sp) with quick presets.
+ * Commits to ViewModel/disk on release for silky 60fps dragging.
  */
 @Composable
 fun SummaryFontSizeControl(
@@ -180,7 +201,8 @@ fun SummaryFontSizeControl(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    val safeSize = fontSizeSp.coerceIn(12f, 30f)
+    val committedSize = fontSizeSp.coerceIn(12f, 30f)
+    var draftSize by remember(committedSize) { mutableFloatStateOf(committedSize) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -194,7 +216,11 @@ fun SummaryFontSizeControl(
             Text(strings.readingFontSizeLabel, style = MaterialTheme.typography.titleSmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = { onFontSizeChange((safeSize - 1f).coerceAtLeast(12f)) },
+                    onClick = {
+                        val next = (draftSize - 1f).coerceAtLeast(12f)
+                        draftSize = next
+                        onFontSizeChange(next)
+                    },
                     modifier = Modifier.testTag("format_font_decrease")
                 ) {
                     Icon(
@@ -204,12 +230,16 @@ fun SummaryFontSizeControl(
                     )
                 }
                 Text(
-                    text = if (safeSize % 1f == 0f) "${safeSize.toInt()} sp" else "$safeSize sp",
+                    text = if (draftSize % 1f == 0f) "${draftSize.toInt()} sp" else "$draftSize sp",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
                 IconButton(
-                    onClick = { onFontSizeChange((safeSize + 1f).coerceAtMost(30f)) },
+                    onClick = {
+                        val next = (draftSize + 1f).coerceAtMost(30f)
+                        draftSize = next
+                        onFontSizeChange(next)
+                    },
                     modifier = Modifier.testTag("format_font_increase")
                 ) {
                     Icon(
@@ -222,10 +252,14 @@ fun SummaryFontSizeControl(
         }
 
         Slider(
-            value = safeSize,
+            value = draftSize,
             onValueChange = { raw ->
-                val snapped = (kotlin.math.round(raw * 2f) / 2f).coerceIn(12f, 30f)
-                onFontSizeChange(snapped)
+                draftSize = (round(raw * 2f) / 2f).coerceIn(12f, 30f)
+            },
+            onValueChangeFinished = {
+                if (abs(draftSize - committedSize) >= 0.1f) {
+                    onFontSizeChange(draftSize)
+                }
             },
             valueRange = 12f..30f,
             modifier = Modifier.testTag("summary_font_size_slider")
@@ -238,10 +272,13 @@ fun SummaryFontSizeControl(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             SUMMARY_SIZE_PRESETS.forEach { preset ->
-                val selected = abs(safeSize - preset) < 0.4f
+                val selected = abs(draftSize - preset) < 0.4f
                 FilterChip(
                     selected = selected,
-                    onClick = { onFontSizeChange(preset) },
+                    onClick = {
+                        draftSize = preset
+                        onFontSizeChange(preset)
+                    },
                     label = {
                         Text(
                             text = if (preset % 1f == 0f) "${preset.toInt()}" else "$preset",
@@ -262,7 +299,8 @@ fun SummaryFontSizeControl(
 }
 
 /**
- * Interactive 15-font picker gallery covering Arabic (8), Latin (6), and Coptic (1).
+ * Lazy 15-font picker gallery covering Arabic (8), Latin (6), and Coptic (1).
+ * Uses LazyRow so only visible font preview cards are composed and loaded.
  */
 @Composable
 fun FontGalleryPicker(
@@ -274,9 +312,8 @@ fun FontGalleryPicker(
     val language = LocalAppLanguage.current
     var filterTab by remember(language) {
         mutableStateOf(
-            when {
-                language == AppLanguage.COP -> FontFilterTab.COPTIC
-                language.isRtl -> FontFilterTab.ALL
+            when (language) {
+                AppLanguage.COP -> FontFilterTab.COPTIC
                 else -> FontFilterTab.ALL
             }
         )
@@ -348,14 +385,12 @@ fun FontGalleryPicker(
             }
         }
 
-        // Horizontal gallery of tactile Font Preview Cards
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        // Lazy horizontal gallery — only composes visible font cards for smooth performance
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            visibleFonts.forEach { option ->
+            items(visibleFonts, key = { it.name }) { option ->
                 val isSelected = selectedFont == option
                 val fontFamily = remember(option) { resolveDirectFontFamily(option) }
                 val groupLabel = when (option.scriptGroup) {

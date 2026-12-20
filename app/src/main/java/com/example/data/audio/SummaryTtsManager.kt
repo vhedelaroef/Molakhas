@@ -58,19 +58,24 @@ private const val MAX_CACHE_ENTRIES = 24
 
 class SummaryTtsManager(
     context: Context,
-    private val firebaseAi: FirebaseAiService = FirebaseAiService(context.applicationContext)
+    private val firebaseAiProvider: (() -> FirebaseAiService)? = null
 ) {
     private val appContext = context.applicationContext
+    private val firebaseAi: FirebaseAiService by lazy {
+        firebaseAiProvider?.invoke() ?: FirebaseAiService(appContext)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(TtsUiState())
     val state: StateFlow<TtsUiState> = _state.asStateFlow()
 
-    private val restClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val restClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

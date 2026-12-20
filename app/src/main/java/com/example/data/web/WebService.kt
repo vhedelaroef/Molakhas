@@ -57,6 +57,16 @@ object WebService {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    private val searchClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 3, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .callTimeout(11, TimeUnit.SECONDS)
+        .build()
+
     private val faviconCache = object : LruCache<String, Bitmap>(2 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
@@ -101,7 +111,7 @@ object WebService {
             page = safePage,
             desiredCount = 14,
             fetcher = { url, headers ->
-                runCatching { fetchText(url, headers) }.getOrNull()
+                runCatching { fetchSearchText(url, headers) }.getOrNull()
             }
         )
 
@@ -348,6 +358,18 @@ object WebService {
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
         return executeWithFallback(builder.build()) { resp ->
             if (!resp.isSuccessful) return@executeWithFallback null
+            val bytes = readLimited(resp, MAX_HTML_BYTES)
+            bytes.toString(Charsets.UTF_8)
+        }
+    }
+
+    private fun fetchSearchText(url: String, extraHeaders: Map<String, String> = emptyMap()): String? {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", DESKTOP_UA)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        return searchClient.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
             val bytes = readLimited(resp, MAX_HTML_BYTES)
             bytes.toString(Charsets.UTF_8)
         }

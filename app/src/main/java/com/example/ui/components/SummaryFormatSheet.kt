@@ -44,6 +44,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -160,6 +164,9 @@ fun SummaryFormatSheet(
 
             // Extra Night Dimmer Slider
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                var draftDim by remember(formatConfig.nightDimLevel) {
+                    mutableFloatStateOf(formatConfig.nightDimLevel)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -176,15 +183,18 @@ fun SummaryFormatSheet(
                         Text(strings.nightDimLabel, style = MaterialTheme.typography.bodyMedium)
                     }
                     Text(
-                        text = if (formatConfig.nightDimLevel < 0.02f) strings.nightDimOff
-                        else "${(formatConfig.nightDimLevel * 100).roundToInt()}%",
+                        text = if (draftDim < 0.02f) strings.nightDimOff
+                        else "${(draftDim * 100).roundToInt()}%",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 Slider(
-                    value = formatConfig.nightDimLevel,
-                    onValueChange = { onFormatConfigChange(formatConfig.copy(nightDimLevel = it.coerceIn(0f, 0.45f))) },
+                    value = draftDim,
+                    onValueChange = { draftDim = it.coerceIn(0f, 0.45f) },
+                    onValueChangeFinished = {
+                        onFormatConfigChange(formatConfig.copy(nightDimLevel = draftDim))
+                    },
                     valueRange = 0f..0.45f,
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
@@ -263,20 +273,26 @@ fun SummaryFormatSheet(
 
             // Paragraph Spacing Slider
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                var draftParagraphSpacing by remember(formatConfig.paragraphSpacingDp) {
+                    mutableFloatStateOf(formatConfig.paragraphSpacingDp.toFloat().coerceIn(6f, 20f))
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(strings.paragraphSpacingTitle, style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "${formatConfig.paragraphSpacingDp} dp",
+                        text = "${draftParagraphSpacing.roundToInt()} dp",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 Slider(
-                    value = formatConfig.paragraphSpacingDp.toFloat().coerceIn(6f, 20f),
-                    onValueChange = { onFormatConfigChange(formatConfig.copy(paragraphSpacingDp = it.roundToInt())) },
+                    value = draftParagraphSpacing,
+                    onValueChange = { draftParagraphSpacing = it },
+                    onValueChangeFinished = {
+                        onFormatConfigChange(formatConfig.copy(paragraphSpacingDp = draftParagraphSpacing.roundToInt()))
+                    },
                     valueRange = 6f..20f,
                     steps = 13
                 )

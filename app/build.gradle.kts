@@ -19,7 +19,7 @@ android {
     versionCode = 10
     versionName = "3.9"
 
-    val usePlayIntegrity = System.getenv("USE_PLAY_INTEGRITY_APP_CHECK")?.toBoolean() == true
+    val usePlayIntegrity = System.getenv("USE_PLAY_INTEGRITY_APP_CHECK")?.lowercase() != "false"
     buildConfigField("boolean", "USE_PLAY_INTEGRITY_APP_CHECK", usePlayIntegrity.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -131,7 +131,7 @@ dependencies {
   // implementation(libs.androidx.credentials)
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
+  releaseImplementation(libs.firebase.appcheck.recaptcha)
   releaseImplementation(libs.firebase.appcheck.playintegrity)
   debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

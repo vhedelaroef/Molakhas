@@ -1,9 +1,12 @@
 package com.example.data.web
 
-import android.util.Base64
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 data class RawSearchResult(
     val url: String,
@@ -12,9 +15,10 @@ data class RawSearchResult(
 )
 
 /**
- * Shared multi-engine search parser, relevance scorer, and redirect-URL unwrapper.
- * Combines DuckDuckGo HTML/Lite, Bing Web (with strict relevance/site filtering),
- * Google News RSS, Bing News RSS, and Wikipedia Search API with Google-style pagination.
+ * Concurrent multi-engine web search parser, strict relevance scorer, and redirect-URL unwrapper.
+ * Queries DuckDuckGo HTML, DuckDuckGo Lite, Bing Web, Yahoo Search, Mojeek, Wikipedia API,
+ * Google News RSS, and Bing News RSS in parallel and ranks results with Arabic/English
+ * word-boundary + stem coverage scoring.
  */
 object SearchEngineHelper {
 
@@ -31,55 +35,97 @@ object SearchEngineHelper {
 
     private val STOP_WORDS = setOf(
         // English
-        "the", "and", "for", "with", "from", "this", "that", "what", "how", "why", "who",
-        "are", "was", "were", "has", "have", "had", "not", "but", "can", "will", "into",
-        "about", "over", "under", "more", "most", "some", "any", "all", "new", "video",
-        "reel", "reels", "status", "post", "posts", "tiktok", "instagram", "facebook",
-        "twitter", "youtube", "com", "www",
+        "the", "and", "for", "with", "from", "this", "that", "what", "when", "where", "which",
+        "how", "why", "who", "whom", "whose", "are", "was", "were", "has", "have", "had", "not",
+        "but", "can", "could", "would", "should", "will", "into", "onto", "about", "over", "under",
+        "more", "most", "some", "any", "all", "such", "than", "then", "there", "their", "them",
+        "they", "you", "your", "our", "its", "out", "use", "using", "best", "top", "guide",
+        "com", "www", "http", "https", "org", "net",
         // Arabic
-        "في", "من", "على", "إلى", "الى", "عن", "مع", "هذا", "هذه", "ذلك", "تلك",
-        "التي", "الذي", "الذين", "اللذين", "هو", "هي", "هم", "هن", "كان", "كانت",
-        "أن", "ان", "إن", "لا", "ما", "لم", "لن", "قد", "كل", "بعض", "بين", "حول",
-        "فيديو", "ريلز", "بوست", "منشور", "او", "أو", "ثم", "حتى", "إذا", "اذا"
+        "في", "من", "على", "إلى", "الى", "عن", "مع", "هذا", "هذه", "ذلك", "تلك", "هؤلاء",
+        "التي", "الذي", "الذين", "اللذين", "اللواتي", "هو", "هي", "هم", "هن", "نحن", "انا", "أنت",
+        "كان", "كانت", "يكون", "تكون", "أن", "ان", "إن", "إنما", "لا", "ما", "لم", "لن", "قد",
+        "كل", "بعض", "بين", "حول", "عند", "منذ", "حتى", "إذا", "اذا", "او", "أو", "ثم", "كما",
+        "لكن", "بل", "اي", "أي", "كيف", "لماذا", "أين", "اين", "متى", "ماذا", "هل", "غير", "فقط"
     )
 
-    // DuckDuckGo HTML/Lite regexes
-    private val DDG_HTML_BLOCK_REGEX = Regex(
-        """<div[^>]*class=["'][^"']*result__body[^"']*["'][^>]*>(.*?)</div>\s*</div>""",
+    private val NEWS_INTENT_WORDS = setOf(
+        "news", "latest", "today", "breaking", "update", "updates", "report", "2025", "2026",
+        "اخبار", "أخبار", "خبر", "عاجل", "اليوم", "احدث", "أحدث", "الان", "الآن", "تطورات", "مباراه", "سعر"
+    )
+
+    private val BLOCKED_BOT_TITLES = listOf(
+        "just a moment",
+        "attention required",
+        "access denied",
+        "403 forbidden",
+        "404 not found",
+        "enable javascript",
+        "verify you are human",
+        "are you a robot",
+        "robot check",
+        "please verify",
+        "cf-browser-verification",
+        "ddos-guard"
+    )
+
+    // DuckDuckGo HTML/Lite regexes (attributes in any order)
+    private val DDG_HTML_A_REGEX = Regex(
+        """<a\b(?=(?:[^>]*\bclass=["'][^"']*\bresult__a\b[^"']*["']))(?=(?:[^>]*\bhref=["']([^"']+)["']))[^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
-    private val DDG_RESULT_LINK_REGEX = Regex(
-        """<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val DDG_RESULT_LINK_REV_REGEX = Regex(
-        """<a[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*result__a[^"']*["'][^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val DDG_LITE_LINK_REGEX = Regex(
-        """<a[^>]*class=["'][^"']*result-link[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val DDG_LITE_LINK_REV_REGEX = Regex(
-        """<a[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*result-link[^"']*["'][^>]*>(.*?)</a>""",
+    private val DDG_LITE_A_REGEX = Regex(
+        """<a\b(?=(?:[^>]*\bclass=["'][^"']*\bresult-link\b[^"']*["']))(?=(?:[^>]*\bhref=["']([^"']+)["']))[^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val DDG_SNIPPET_REGEX = Regex(
-        """<(?:a|td|div)[^>]*class=["'][^"']*result[-_]snippet[^"']*["'][^>]*>(.*?)</(?:a|td|div)>""",
+        """<(?:a|td|div|span)\b[^>]*\bclass=["'][^"']*result[-_]{1,2}snippet[^"']*["'][^>]*>(.*?)</(?:a|td|div|span)>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
-    // Bing HTML regexes
-    private val BING_ALGO_REGEX = Regex(
-        """<li[^>]*class=["'][^"']*b_algo[^"']*["'][^>]*>(.*?)</li>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    // Bing HTML regexes (split at li.b_algo boundaries so nested <li> sitelinks don't break parsing)
+    private val BING_ALGO_SPLIT_REGEX = Regex(
+        """(?=<li\b[^>]*\bclass=["'][^"']*\bb_algo\b[^"']*["'])""",
+        RegexOption.IGNORE_CASE
     )
     private val BING_H2_LINK_REGEX = Regex(
-        """<h2[^>]*>.*?<a[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
+        """<h2[^>]*>.*?<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
-    private val BING_SNIPPET_REGEX = Regex(
-        """<p[^>]*>(.*?)</p>""",
+    private val BING_CAPTION_P_REGEX = Regex(
+        """<div[^>]*\bclass=["'][^"']*\bb_caption\b[^"']*["'][^>]*>.*?<p\b[^>]*>(.*?)</p>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val BING_SNIPPET_P_REGEX = Regex(
+        """<p\b[^>]*\bclass=["'][^"']*\bb_lineclamp\b[^"']*["'][^>]*>(.*?)</p>|<p[^>]*>(.*?)</p>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    // Yahoo Search HTML regexes
+    private val YAHOO_ALGO_SPLIT_REGEX = Regex(
+        """(?=<div\b[^>]*\bclass=["'][^"']*\b(?:algo|dd algo)\b[^"']*["'])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val YAHOO_TITLE_LINK_REGEX = Regex(
+        """<(?:h3|a)\b[^>]*\bclass=["'][^"']*\b(?:title|ac-algo)\b[^"']*["'][^>]*>.*?<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>(.*?)</a>|<a\b(?=(?:[^>]*\bclass=["'][^"']*\bac-algo\b[^"']*["']))(?=(?:[^>]*\bhref=["']([^"']+)["']))[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val YAHOO_SNIPPET_REGEX = Regex(
+        """<div\b[^>]*\bclass=["'][^"']*\bcompText\b[^"']*["'][^>]*>.*?<p\b[^>]*>(.*?)</p>|<p\b[^>]*\bclass=["'][^"']*\bfz-ms\b[^"']*["'][^>]*>(.*?)</p>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    // Mojeek HTML regexes
+    private val MOJEEK_RESULT_REGEX = Regex(
+        """<li[^>]*>(?=.*?<a\b[^>]*\bclass=["'][^"']*\btitle\b[^"']*["'][^>]*>)(.*?)</li>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val MOJEEK_LINK_REGEX = Regex(
+        """<a\b(?=(?:[^>]*\bclass=["'][^"']*\btitle\b[^"']*["']))(?=(?:[^>]*\bhref=["']([^"']+)["']))[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val MOJEEK_SNIPPET_REGEX = Regex(
+        """<p\b[^>]*\bclass=["'][^"']*\bs\b[^"']*["'][^>]*>(.*?)</p>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
@@ -109,11 +155,23 @@ object SearchEngineHelper {
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
-    // Wikipedia API JSON regex-free light parser via org.json
+    private enum class EngineKind(val weightBonus: Int, val isNewsRss: Boolean) {
+        DDG_HTML(35, false),
+        BING_WEB(32, false),
+        YAHOO_WEB(26, false),
+        MOJEEK_WEB(24, false),
+        DDG_LITE(22, false),
+        WIKIPEDIA(18, false),
+        BING_NEWS(6, true),
+        GOOGLE_NEWS(2, true)
+    }
+
     private data class QueryProfile(
         val requiredHost: String?,
+        val normalizedPhrase: String,
         val keywords: List<String>,
-        val isArabic: Boolean
+        val isArabic: Boolean,
+        val isNewsIntent: Boolean
     )
 
     fun detectDirectUrl(raw: String): String? {
@@ -139,6 +197,36 @@ object SearchEngineHelper {
             !host.startsWith("192.168.") &&
             !host.startsWith("169.254.")
     }.getOrDefault(false)
+
+    /**
+     * Pure Kotlin Base64 decoder (works identically on Android API 24+ and JVM unit tests).
+     */
+    private fun decodeBase64Utf8(input: String): String? = runCatching {
+        val clean = input.replace('-', '+').replace('_', '/').filter { !it.isWhitespace() }
+        val table = IntArray(256) { -1 }.apply {
+            for (i in 0..25) this['A'.code + i] = i
+            for (i in 0..25) this['a'.code + i] = 26 + i
+            for (i in 0..9) this['0'.code + i] = 52 + i
+            this['+'.code] = 62
+            this['/'.code] = 63
+        }
+        val out = java.io.ByteArrayOutputStream()
+        var buffer = 0
+        var bits = 0
+        for (ch in clean) {
+            if (ch == '=') break
+            val code = ch.code
+            val val6 = if (code in 0..255) table[code] else -1
+            if (val6 < 0) continue
+            buffer = (buffer shl 6) or val6
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buffer shr bits) and 0xFF)
+            }
+        }
+        out.toString(Charsets.UTF_8.name())
+    }.getOrNull()
 
     /**
      * Unwraps redirect wrappers from Bing (ck/a?u=a1<base64url>), Bing News (url=),
@@ -170,14 +258,7 @@ object SearchEngineHelper {
         if (href.contains("bing.com/ck/a", ignoreCase = true)) {
             Regex("""[?&]u=([^&]+)""").find(href)?.groupValues?.get(1)?.let { uParam ->
                 val rawToken = if (uParam.startsWith("a1")) uParam.substring(2) else uParam
-                val padded = buildString {
-                    append(rawToken.replace('-', '+').replace('_', '/'))
-                    val rem = length % 4
-                    if (rem != 0) repeat(4 - rem) { append('=') }
-                }
-                val decoded = runCatching {
-                    String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
-                }.getOrNull()
+                val decoded = decodeBase64Utf8(rawToken)
                 if (!decoded.isNullOrBlank() && decoded.startsWith("http", ignoreCase = true)) {
                     return decoded
                 }
@@ -202,8 +283,8 @@ object SearchEngineHelper {
     }
 
     /**
-     * Queries multiple resilient engines for the given 1-based page and keeps ONLY
-     * results that actually match the user's query (and `site:` host when requested).
+     * Queries multiple engines concurrently for the given 1-based page and applies
+     * strict word-boundary + stem relevance scoring, anti-spam filtering, and domain diversity.
      */
     fun searchPage(
         query: String,
@@ -216,68 +297,138 @@ object SearchEngineHelper {
         val profile = analyzeQuery(query)
         val commonHeaders = mapOf(
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language" to if (profile.isArabic) "ar,en-US;q=0.8,en;q=0.6" else acceptLang
+            "Accept-Language" to if (profile.isArabic) "ar,en-US;q=0.85,en;q=0.7" else acceptLang
         )
 
-        val scored = linkedMapOf<String, Pair<RawSearchResult, Int>>()
-        var rankIndex = 0
+        val tasks = mutableListOf<Pair<EngineKind, () -> List<RawSearchResult>>>()
+        val ddgHeaders = commonHeaders + ("Referer" to "https://duckduckgo.com/")
+        tasks.add(EngineKind.DDG_HTML to { searchDuckDuckGoHtml(query, safePage, ddgHeaders, fetcher) })
+        tasks.add(EngineKind.BING_WEB to { searchBing(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+        tasks.add(EngineKind.YAHOO_WEB to { searchYahoo(query, safePage, commonHeaders, fetcher) })
+        tasks.add(EngineKind.DDG_LITE to { searchDuckDuckGoLite(query, safePage, ddgHeaders, fetcher) })
+        tasks.add(EngineKind.MOJEEK_WEB to { searchMojeek(query, safePage, commonHeaders, fetcher) })
 
-        fun appendRelevant(items: List<RawSearchResult>, allowNonMatchingSiteHost: Boolean = false) {
-            for (item in items) {
-                val normUrl = item.url.substringBefore('#').trim()
-                if (!isSafePublicUrl(normUrl)) continue
-                if (isSearchEngineHost(normUrl)) continue
-                if (!allowNonMatchingSiteHost && profile.requiredHost != null && !matchesRequiredHost(normUrl, profile.requiredHost)) {
-                    continue
+        if (profile.requiredHost == null) {
+            val wikiLang = if (profile.isArabic) "ar" else "en"
+            val wikiQuery = profile.keywords.joinToString(" ").ifBlank { query }
+            tasks.add(EngineKind.WIKIPEDIA to {
+                searchWikipediaApi(wikiQuery, safePage, wikiLang, fetcher).take(2)
+            })
+            tasks.add(EngineKind.BING_NEWS to { searchBingNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+        }
+        tasks.add(EngineKind.GOOGLE_NEWS to { searchGoogleNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+
+        val executor = Executors.newFixedThreadPool(minOf(6, tasks.size.coerceAtLeast(1)))
+        val engineResults: List<Pair<EngineKind, List<RawSearchResult>>> = try {
+            val futures: List<Pair<EngineKind, Future<List<RawSearchResult>>>> = tasks.map { (kind, task) ->
+                kind to executor.submit(Callable { runCatching { task() }.getOrDefault(emptyList()) })
+            }
+            val collected = mutableListOf<Pair<EngineKind, List<RawSearchResult>>>()
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(11)
+            for ((kind, future) in futures) {
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).coerceIn(100L, 10_500L)
+                val items = runCatching {
+                    future.get(remainingMs, TimeUnit.MILLISECONDS)
+                }.getOrElse {
+                    future.cancel(true)
+                    emptyList()
                 }
-                val relevance = scoreRelevance(profile, item.copy(url = normUrl))
-                // Drop completely off-topic spam (e.g., poisoned Bing bank/comic/TikTok Shop results)
-                if (profile.keywords.isNotEmpty() && relevance <= 0) continue
+                collected.add(kind to items)
+            }
+            collected
+        } finally {
+            executor.shutdownNow()
+        }
 
-                val key = normUrl.lowercase()
+        val scored = linkedMapOf<String, ScoredEntry>()
+
+        for ((kind, items) in engineResults) {
+            items.forEachIndexed { idx, item ->
+                val normUrl = cleanResultUrl(item.url)
+                if (!isSafePublicUrl(normUrl) || isSearchEngineHost(normUrl) || isSpamOrAdUrl(normUrl)) return@forEachIndexed
+                if (profile.requiredHost != null && !matchesRequiredHost(normUrl, profile.requiredHost)) {
+                    return@forEachIndexed
+                }
+                if (isBlockedBotOrErrorPage(item.title, item.snippet)) return@forEachIndexed
+
+                val cleanedItem = item.copy(
+                    url = normUrl,
+                    title = stripTags(item.title),
+                    snippet = stripTags(item.snippet)
+                )
+                if (cleanedItem.title.isBlank()) return@forEachIndexed
+
+                val relevance = scoreRelevance(profile, cleanedItem)
+                if (profile.keywords.isNotEmpty() && relevance <= 0) return@forEachIndexed
+
+                // Organic direct-URL boost over RSS redirect wrappers unless news intent
+                val isWrapperRss = kind == EngineKind.GOOGLE_NEWS && normUrl.contains("news.google.com/rss/articles", true)
+                val engineAdj = when {
+                    isWrapperRss && !profile.isNewsIntent -> -25
+                    kind.isNewsRss && profile.isNewsIntent -> 22
+                    else -> kind.weightBonus
+                }
+                val positionAdj = -(idx.coerceAtMost(12) * 3)
+                val totalScore = relevance * 100 + engineAdj + positionAdj
+
+                val key = canonicalUrlKey(normUrl)
                 val existing = scored[key]
-                // Slight tie-breaker bonus for earlier engine hits
-                val totalScore = relevance * 100 - (rankIndex++).coerceAtMost(80)
-                if (existing == null || totalScore > existing.second) {
-                    scored[key] = item.copy(url = normUrl) to totalScore
+                if (existing == null) {
+                    scored[key] = ScoredEntry(cleanedItem, totalScore, enginesMatched = 1)
+                } else {
+                    // Cross-engine consensus bonus when 2+ independent engines surface the same page
+                    val mergedSnippet = if (cleanedItem.snippet.length > existing.item.snippet.length) {
+                        cleanedItem.snippet
+                    } else {
+                        existing.item.snippet
+                    }
+                    val mergedTitle = if (existing.item.title.length >= cleanedItem.title.length) {
+                        existing.item.title
+                    } else {
+                        cleanedItem.title
+                    }
+                    val boosted = maxOf(existing.score, totalScore) + 38
+                    scored[key] = ScoredEntry(
+                        item = existing.item.copy(title = mergedTitle, snippet = mergedSnippet),
+                        score = boosted,
+                        enginesMatched = existing.enginesMatched + 1
+                    )
                 }
             }
         }
 
-        // 1) DuckDuckGo HTML — cleanest organic web + social `site:` results globally
-        val ddgHeaders = commonHeaders + ("Referer" to "https://duckduckgo.com/")
-        appendRelevant(searchDuckDuckGoHtml(query, safePage, ddgHeaders, fetcher))
-
-        // 2) Bing Web HTML — accurate outside regional poisoning; strictly filtered here
-        if (scored.size < desiredCount) {
-            appendRelevant(searchBing(query, safePage, profile.isArabic, commonHeaders, fetcher))
+        val sorted = scored.values.sortedByDescending { it.score }
+        if (profile.requiredHost != null) {
+            return sorted.take(maxOf(desiredCount, RESULTS_PER_PAGE)).map { it.item }
         }
 
-        // 3) Google News RSS — fast, reliable, zero-captcha Arabic & English results (and FB/X indexing)
-        if (scored.size < desiredCount) {
-            appendRelevant(searchGoogleNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher), allowNonMatchingSiteHost = false)
+        // Enforce domain diversity (max 2 per host) first, then backfill if fewer than desiredCount
+        val diversified = mutableListOf<RawSearchResult>()
+        val overflow = mutableListOf<RawSearchResult>()
+        val domainCounts = mutableMapOf<String, Int>()
+        for (entry in sorted) {
+            val host = extractNormalizedHost(entry.item.url)
+            val count = domainCounts[host] ?: 0
+            if (count < 2) {
+                diversified.add(entry.item)
+                domainCounts[host] = count + 1
+            } else {
+                overflow.add(entry.item)
+            }
         }
-
-        // 4) Wikipedia Search API — clean encyclopedic results for non-site: web queries
-        if (profile.requiredHost == null && scored.size < desiredCount) {
-            val wikiLang = if (profile.isArabic) "ar" else "en"
-            appendRelevant(searchWikipediaApi(profile.keywords.joinToString(" ").ifBlank { query }, safePage, wikiLang, fetcher))
+        val targetTotal = maxOf(desiredCount, RESULTS_PER_PAGE)
+        for (extra in overflow) {
+            if (diversified.size >= targetTotal) break
+            diversified.add(extra)
         }
-
-        // 5) Bing News RSS — fresh relevant articles in Arabic & English
-        if (profile.requiredHost == null && scored.size < desiredCount) {
-            appendRelevant(searchBingNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher))
-        }
-
-        // 6) DuckDuckGo Lite fallback if still sparse
-        if (scored.size < 4) {
-            appendRelevant(searchDuckDuckGoLite(query, safePage, commonHeaders, fetcher))
-        }
-
-        return scored.values
-            .sortedByDescending { it.second }
-            .map { it.first }
+        return diversified.take(targetTotal)
     }
+
+    private data class ScoredEntry(
+        val item: RawSearchResult,
+        val score: Int,
+        val enginesMatched: Int
+    )
 
     private fun analyzeQuery(rawQuery: String): QueryProfile {
         val siteMatch = SITE_OP_REGEX.find(rawQuery)
@@ -288,46 +439,123 @@ object SearchEngineHelper {
             ?.takeIf { it.contains('.') }
 
         val withoutOps = SITE_OP_REGEX.replace(rawQuery, " ")
+            .replace("\"", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
         val isArabic = ARABIC_CHAR_REGEX.containsMatchIn(withoutOps)
 
-        val rawTokens = TOKEN_SPLIT_REGEX.split(withoutOps)
+        val normalizedTokens = TOKEN_SPLIT_REGEX.split(withoutOps)
             .map { normalizeToken(it) }
             .filter { it.length >= 2 && it !in STOP_WORDS }
             .distinct()
 
-        // If every token was a stop word, fall back to any non-empty token >= 2 chars
-        val keywords = if (rawTokens.isNotEmpty()) {
-            rawTokens
+        val keywords = if (normalizedTokens.isNotEmpty()) {
+            normalizedTokens
         } else {
             TOKEN_SPLIT_REGEX.split(withoutOps)
                 .map { normalizeToken(it) }
                 .filter { it.length >= 2 }
                 .distinct()
         }
-        return QueryProfile(requiredHost = requiredHost, keywords = keywords, isArabic = isArabic)
+
+        val normPhrase = if (keywords.size >= 2) {
+            normalizeTextForMatch(withoutOps).replace(Regex("\\s+"), " ").trim()
+        } else ""
+
+        val newsIntent = TOKEN_SPLIT_REGEX.split(withoutOps)
+            .any { normalizeTextForMatch(it) in NEWS_INTENT_WORDS }
+
+        return QueryProfile(
+            requiredHost = requiredHost,
+            normalizedPhrase = normPhrase,
+            keywords = keywords,
+            isArabic = isArabic,
+            isNewsIntent = newsIntent
+        )
     }
 
     private fun normalizeToken(raw: String): String {
-        val clean = raw.lowercase()
-            .replace(ARABIC_DIACRITICS_REGEX, "")
-            .replace('أ', 'ا')
-            .replace('إ', 'ا')
-            .replace('آ', 'ا')
-            .replace('ة', 'ه')
-            .replace('ى', 'ي')
-            .trim()
-        // Strip Arabic definite article "ال" when matching roots
-        return if (clean.length > 4 && clean.startsWith("ال")) clean.substring(2) else clean
+        var clean = normalizeTextForMatch(raw).trim()
+        if (clean.isEmpty()) return ""
+        // Strip Arabic proclitic + definite article prefixes progressively
+        if (clean.length >= 5 && clean.startsWith("وال") || clean.startsWith("فال") ||
+            clean.startsWith("بال") || clean.startsWith("كال") || clean.startsWith("لل")
+        ) {
+            val stripped = if (clean.startsWith("لل")) "ل" + clean.substring(2) else clean.substring(3)
+            if (stripped.length >= 2) {
+                clean = if (clean.startsWith("لل") && stripped.length >= 3) clean.substring(2) else clean.substring(3)
+            }
+        } else if (clean.length >= 4 && clean.startsWith("ال")) {
+            clean = clean.substring(2)
+        } else if (clean.length >= 4 && (clean[0] == 'و' || clean[0] == 'ف' || clean[0] == 'ب' || clean[0] == 'ل' || clean[0] == 'ك') &&
+            ARABIC_CHAR_REGEX.containsMatchIn(clean)
+        ) {
+            // Keep both possibilities via tokenVariants when matching text; here only strip if length >= 5
+            if (clean.length >= 5) {
+                clean = clean.substring(1)
+            }
+        }
+        return clean
     }
 
-    private fun normalizeTextForMatch(raw: String): String {
-        return raw.lowercase()
-            .replace(ARABIC_DIACRITICS_REGEX, "")
-            .replace('أ', 'ا')
-            .replace('إ', 'ا')
-            .replace('آ', 'ا')
-            .replace('ة', 'ه')
-            .replace('ى', 'ي')
+    private fun normalizeTextForMatch(raw: String): String = raw.lowercase()
+        .replace(ARABIC_DIACRITICS_REGEX, "")
+        .replace('أ', 'ا')
+        .replace('إ', 'ا')
+        .replace('آ', 'ا')
+        .replace('ة', 'ه')
+        .replace('ى', 'ي')
+        .replace('ؤ', 'و')
+        .replace('ئ', 'ي')
+
+    /**
+     * Generates normalized surface + Arabic stem variants of a word token from a title/snippet
+     * so morphological prefixes (ال، وال، لل، بال، كال، فال، و، ب، ل) match cleanly without false substrings.
+     */
+    private fun extractWordTokens(normalizedText: String): List<String> {
+        if (normalizedText.isBlank()) return emptyList()
+        val variants = mutableListOf<String>()
+        TOKEN_SPLIT_REGEX.split(normalizedText).forEach { raw ->
+            if (raw.length < 2) return@forEach
+            variants.add(raw)
+            if (ARABIC_CHAR_REGEX.containsMatchIn(raw)) {
+                if (raw.length >= 4 && raw.startsWith("ال")) {
+                    variants.add(raw.substring(2))
+                }
+                if (raw.length >= 5 && (raw.startsWith("وال") || raw.startsWith("فال") || raw.startsWith("بال") || raw.startsWith("كال"))) {
+                    variants.add(raw.substring(3))
+                }
+                if (raw.length >= 4 && raw.startsWith("لل")) {
+                    variants.add(raw.substring(2))
+                }
+                if (raw.length >= 4 && (raw[0] == 'و' || raw[0] == 'ف' || raw[0] == 'ب' || raw[0] == 'ل' || raw[0] == 'ك')) {
+                    variants.add(raw.substring(1))
+                }
+            } else {
+                // Lightweight English plural / -ing / -ed stem alignment when len >= 5
+                if (raw.length >= 5 && raw.endsWith("s") && !raw.endsWith("ss")) {
+                    variants.add(raw.dropLast(1))
+                }
+                if (raw.length >= 6 && raw.endsWith("es")) {
+                    variants.add(raw.dropLast(2))
+                }
+                if (raw.length >= 6 && raw.endsWith("ing")) {
+                    variants.add(raw.dropLast(3))
+                }
+            }
+        }
+        return variants
+    }
+
+    private fun tokenListContainsKeyword(tokens: List<String>, kw: String): Boolean {
+        if (tokens.isEmpty() || kw.isEmpty()) return false
+        for (tok in tokens) {
+            if (tok == kw) return true
+            if (kw.length >= 4 && tok.length >= 4) {
+                if (tok.startsWith(kw) || kw.startsWith(tok)) return true
+            }
+        }
+        return false
     }
 
     private fun scoreRelevance(profile: QueryProfile, item: RawSearchResult): Int {
@@ -336,40 +564,123 @@ object SearchEngineHelper {
         val snippetNorm = normalizeTextForMatch(item.snippet)
         val urlNorm = normalizeTextForMatch(item.url)
 
+        val titleTokens = extractWordTokens(titleNorm)
+        val snippetTokens = extractWordTokens(snippetNorm)
+        val urlTokens = extractWordTokens(urlNorm)
+
         var score = 0
-        var matchedCount = 0
+        var matchedKeywords = 0
+        var titleKeywordHits = 0
+        var contentKeywordHits = 0
+
         for (kw in profile.keywords) {
-            var hit = false
-            if (titleNorm.contains(kw)) {
-                score += 4
-                hit = true
+            val inTitle = tokenListContainsKeyword(titleTokens, kw)
+            val inSnippet = tokenListContainsKeyword(snippetTokens, kw)
+            val inUrl = tokenListContainsKeyword(urlTokens, kw)
+
+            if (inTitle) {
+                score += 6
+                titleKeywordHits++
             }
-            if (snippetNorm.contains(kw)) {
-                score += 2
-                hit = true
+            if (inSnippet) {
+                score += 3
             }
-            if (urlNorm.contains(kw)) {
+            if (inUrl) {
                 score += 1
-                hit = true
             }
-            if (hit) matchedCount++
+            if (inTitle || inSnippet) {
+                contentKeywordHits++
+            }
+            if (inTitle || inSnippet || inUrl) {
+                matchedKeywords++
+            }
         }
-        // Bonus when ALL query keywords match
-        if (matchedCount == profile.keywords.size && profile.keywords.size > 1) {
-            score += 6
+
+        val hasTitlePhrase = profile.normalizedPhrase.length >= 5 && titleNorm.contains(profile.normalizedPhrase)
+        val hasSnippetPhrase = profile.normalizedPhrase.length >= 5 && snippetNorm.contains(profile.normalizedPhrase)
+        if (hasTitlePhrase) score += 18
+        if (hasSnippetPhrase) score += 9
+
+        // For standard web search, reject matches that only match in URL or miss too many query terms
+        if (profile.requiredHost == null) {
+            if (contentKeywordHits == 0 && !hasTitlePhrase && !hasSnippetPhrase) return 0
+            val kwCount = profile.keywords.size
+            if (kwCount == 2 && !hasTitlePhrase && !hasSnippetPhrase) {
+                if (matchedKeywords < 2 && titleKeywordHits == 0) return 0
+            } else if (kwCount >= 3 && !hasTitlePhrase && !hasSnippetPhrase) {
+                val minRequired = maxOf(2, (kwCount + 1) / 2)
+                if (matchedKeywords < minRequired) return 0
+            }
+        } else {
+            // Social site: search still requires at least 1 meaningful keyword hit
+            if (matchedKeywords == 0) return 0
         }
-        // Slight penalty for bare spam domains unless explicitly searched
-        if (score > 0 && item.url.contains("tiktok.com/shop", ignoreCase = true) && !profile.keywords.any { it.contains("shop") || it.contains("tiktok") }) {
-            return 0
+
+        // Strong coverage bonus when all query keywords appear
+        if (matchedKeywords == profile.keywords.size && profile.keywords.size > 1) {
+            score += 8
+        }
+        // Slight quality bonus for results that have an informative snippet
+        if (item.snippet.length >= 40) {
+            score += 2
         }
         return score
     }
 
+    private fun isBlockedBotOrErrorPage(title: String, snippet: String): Boolean {
+        val t = title.lowercase()
+        val s = snippet.lowercase()
+        if (BLOCKED_BOT_TITLES.any { t.contains(it) }) return true
+        if (s.contains("please enable cookies") || s.contains("enable javascript and cookies to continue")) return true
+        return false
+    }
+
+    private fun isSpamOrAdUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("bing.com/aclick") ||
+            lower.contains("duckduckgo.com/y.js") ||
+            lower.contains("tiktok.com/shop") ||
+            lower.contains("doubleclick.net") ||
+            lower.contains("googleadservices.com")
+    }
+
+    private fun cleanResultUrl(rawUrl: String): String {
+        val noHash = rawUrl.substringBefore('#').trim()
+        // Strip common tracking params while keeping content query params intact
+        return runCatching {
+            val uri = URI(noHash)
+            val query = uri.rawQuery ?: return noHash
+            val kept = query.split('&').filterNot { param ->
+                val key = param.substringBefore('=').lowercase()
+                key.startsWith("utm_") || key == "fbclid" || key == "gclid" || key == "msclkid" || key == "mc_cid" || key == "mc_eid"
+            }
+            if (kept.size == query.split('&').size) {
+                noHash
+            } else {
+                val newQuery = kept.joinToString("&").takeIf { it.isNotBlank() }
+                URI(uri.scheme, uri.authority, uri.path, newQuery, null).toString()
+            }
+        }.getOrDefault(noHash)
+    }
+
+    private fun canonicalUrlKey(url: String): String {
+        val host = extractNormalizedHost(url)
+        val afterHost = runCatching {
+            val u = URI(url)
+            val p = (u.rawPath ?: "").trimEnd('/')
+            val q = u.rawQuery?.let { "?$it" }.orEmpty()
+            "$p$q"
+        }.getOrDefault(url)
+        return "$host$afterHost".lowercase()
+    }
+
+    private fun extractNormalizedHost(url: String): String =
+        runCatching { URI(url).host?.lowercase().orEmpty().removePrefix("www.") }.getOrDefault("")
+
     private fun matchesRequiredHost(url: String, requiredHost: String): Boolean {
-        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("").removePrefix("www.")
+        val host = extractNormalizedHost(url)
         if (host.isBlank()) return false
         if (host == requiredHost || host.endsWith(".$requiredHost")) return true
-        // Treat x.com and twitter.com as interchangeable, and fb.watch as facebook.com
         if ((requiredHost == "x.com" || requiredHost == "twitter.com") &&
             (host == "x.com" || host.endsWith(".x.com") || host == "twitter.com" || host.endsWith(".twitter.com"))
         ) {
@@ -381,6 +692,121 @@ object SearchEngineHelper {
         return false
     }
 
+    // --- Engine Parsers (public/internal friendly for unit tests) ---
+
+    internal fun parseDuckDuckGoHtml(html: String): List<RawSearchResult> {
+        if (html.isBlank()) return emptyList()
+        if (html.contains("anomaly-modal", true) || html.contains("Unfortunately, bots use DuckDuckGo", true)) {
+            return emptyList()
+        }
+        val matches = DDG_HTML_A_REGEX.findAll(html).toList()
+        if (matches.isEmpty()) return emptyList()
+
+        val out = mutableListOf<RawSearchResult>()
+        matches.forEachIndexed { idx, m ->
+            val rawHref = m.groupValues[1]
+            val rawTitle = m.groupValues[2]
+            val targetUrl = unwrapRedirectUrl(rawHref)
+            val title = stripTags(rawTitle)
+            if (!targetUrl.startsWith("http", true) || title.isBlank()) return@forEachIndexed
+
+            val windowStart = m.range.last + 1
+            val nextStart = matches.getOrNull(idx + 1)?.range?.first ?: html.length
+            val windowEnd = minOf(nextStart, windowStart + 2200)
+            val window = if (windowStart < windowEnd) html.substring(windowStart, windowEnd) else ""
+            val snippet = DDG_SNIPPET_REGEX.find(window)?.groupValues?.get(1)?.let { stripTags(it) }.orEmpty()
+            out.add(RawSearchResult(targetUrl, title, snippet))
+        }
+        return out
+    }
+
+    internal fun parseDuckDuckGoLite(html: String): List<RawSearchResult> {
+        if (html.isBlank()) return emptyList()
+        if (html.contains("anomaly-modal", true) || html.contains("Unfortunately, bots use DuckDuckGo", true)) {
+            return emptyList()
+        }
+        val matches = DDG_LITE_A_REGEX.findAll(html).toList()
+        if (matches.isEmpty()) return emptyList()
+
+        val out = mutableListOf<RawSearchResult>()
+        matches.forEachIndexed { idx, m ->
+            val targetUrl = unwrapRedirectUrl(m.groupValues[1])
+            val title = stripTags(m.groupValues[2])
+            if (!targetUrl.startsWith("http", true) || title.isBlank()) return@forEachIndexed
+
+            val windowStart = m.range.last + 1
+            val nextStart = matches.getOrNull(idx + 1)?.range?.first ?: html.length
+            val windowEnd = minOf(nextStart, windowStart + 1800)
+            val window = if (windowStart < windowEnd) html.substring(windowStart, windowEnd) else ""
+            val snippet = DDG_SNIPPET_REGEX.find(window)?.groupValues?.get(1)?.let { stripTags(it) }.orEmpty()
+            out.add(RawSearchResult(targetUrl, title, snippet))
+        }
+        return out
+    }
+
+    internal fun parseBingHtml(html: String): List<RawSearchResult> {
+        if (html.isBlank()) return emptyList()
+        val blocks = BING_ALGO_SPLIT_REGEX.split(html)
+        val out = mutableListOf<RawSearchResult>()
+        for (block in blocks) {
+            if (!block.contains("b_algo", ignoreCase = true)) continue
+            val chunk = block.take(9000)
+            val linkMatch = BING_H2_LINK_REGEX.find(chunk) ?: continue
+            val rawHref = linkMatch.groupValues[1]
+            if (rawHref.contains("bing.com/aclick", ignoreCase = true)) continue
+            val targetUrl = unwrapRedirectUrl(rawHref)
+            val title = stripTags(linkMatch.groupValues[2])
+            val snippetMatch = BING_CAPTION_P_REGEX.find(chunk) ?: BING_SNIPPET_P_REGEX.find(chunk)
+            val snippet = snippetMatch?.let { m ->
+                stripTags(m.groupValues.drop(1).firstOrNull { it.isNotBlank() }.orEmpty())
+            }.orEmpty()
+            if (targetUrl.startsWith("http", true) && title.isNotBlank()) {
+                out.add(RawSearchResult(targetUrl, title, snippet))
+            }
+        }
+        return out
+    }
+
+    internal fun parseYahooHtml(html: String): List<RawSearchResult> {
+        if (html.isBlank()) return emptyList()
+        val blocks = YAHOO_ALGO_SPLIT_REGEX.split(html)
+        val out = mutableListOf<RawSearchResult>()
+        for (block in blocks) {
+            if (!block.contains("algo", ignoreCase = true)) continue
+            val chunk = block.take(8000)
+            val linkMatch = YAHOO_TITLE_LINK_REGEX.find(chunk) ?: continue
+            val rawHref = linkMatch.groupValues[1].ifBlank { linkMatch.groupValues[3] }
+            val rawTitle = linkMatch.groupValues[2].ifBlank { linkMatch.groupValues[4] }
+            val targetUrl = unwrapRedirectUrl(rawHref)
+            val title = stripTags(rawTitle)
+            val snippet = YAHOO_SNIPPET_REGEX.find(chunk)?.let { m ->
+                stripTags(m.groupValues[1].ifBlank { m.groupValues[2] })
+            }.orEmpty()
+            if (targetUrl.startsWith("http", true) && title.isNotBlank()) {
+                out.add(RawSearchResult(targetUrl, title, snippet))
+            }
+        }
+        return out
+    }
+
+    internal fun parseMojeekHtml(html: String): List<RawSearchResult> {
+        if (html.isBlank()) return emptyList()
+        val out = mutableListOf<RawSearchResult>()
+        MOJEEK_RESULT_REGEX.findAll(html).forEach { m ->
+            val block = m.groupValues[1]
+            val linkMatch = MOJEEK_LINK_REGEX.find(block) ?: return@forEach
+            val targetUrl = unwrapRedirectUrl(linkMatch.groupValues[1])
+            val title = stripTags(linkMatch.groupValues[2])
+            val snippet = MOJEEK_SNIPPET_REGEX.find(block)?.groupValues?.get(1)?.let { stripTags(it) }.orEmpty()
+            if (targetUrl.startsWith("http", true) && title.isNotBlank()) {
+                out.add(RawSearchResult(targetUrl, title, snippet))
+            }
+        }
+        return out
+    }
+
+    // --- Engine Fetchers ---
+
     private fun searchBing(
         query: String,
         page: Int,
@@ -389,21 +815,10 @@ object SearchEngineHelper {
         fetcher: (String, Map<String, String>) -> String?
     ): List<RawSearchResult> {
         val first = (page - 1) * RESULTS_PER_PAGE + 1
-        val langParams = if (isArabic) "&mkt=ar-XA&setlang=ar" else ""
+        val langParams = if (isArabic) "&mkt=ar-XA&setlang=ar" else "&mkt=en-US&setlang=en"
         val url = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&first=$first&count=15$langParams"
         val html = runCatching { fetcher(url, headers) }.getOrNull() ?: return emptyList()
-        val out = mutableListOf<RawSearchResult>()
-        BING_ALGO_REGEX.findAll(html).forEach { block ->
-            val inner = block.groupValues[1]
-            val linkMatch = BING_H2_LINK_REGEX.find(inner) ?: return@forEach
-            val targetUrl = unwrapRedirectUrl(linkMatch.groupValues[1])
-            val title = stripTags(linkMatch.groupValues[2])
-            val snippet = BING_SNIPPET_REGEX.find(inner)?.groupValues?.get(1)?.let { stripTags(it) }.orEmpty()
-            if (targetUrl.startsWith("http", true) && title.isNotBlank()) {
-                out.add(RawSearchResult(targetUrl, title, snippet))
-            }
-        }
-        return out
+        return parseBingHtml(html)
     }
 
     private fun searchDuckDuckGoHtml(
@@ -416,30 +831,7 @@ object SearchEngineHelper {
         val offsetParams = if (page > 1) "&s=$offset&dc=${offset + 1}" else ""
         val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}$offsetParams"
         val html = runCatching { fetcher(url, headers) }.getOrNull() ?: return emptyList()
-
-        val blockResults = mutableListOf<RawSearchResult>()
-        DDG_HTML_BLOCK_REGEX.findAll(html).forEach { m ->
-            val body = m.groupValues[1]
-            val link = DDG_RESULT_LINK_REGEX.find(body) ?: DDG_RESULT_LINK_REV_REGEX.find(body) ?: return@forEach
-            val targetUrl = unwrapRedirectUrl(link.groupValues[1])
-            val title = stripTags(link.groupValues[2])
-            val snippet = DDG_SNIPPET_REGEX.find(body)?.groupValues?.get(1)?.let { stripTags(it) }.orEmpty()
-            if (targetUrl.startsWith("http", true) && title.isNotBlank()) {
-                blockResults.add(RawSearchResult(targetUrl, title, snippet))
-            }
-        }
-        if (blockResults.isNotEmpty()) return blockResults
-
-        val links = DDG_RESULT_LINK_REGEX.findAll(html).toList().ifEmpty {
-            DDG_RESULT_LINK_REV_REGEX.findAll(html).toList()
-        }
-        val snippets = DDG_SNIPPET_REGEX.findAll(html).map { stripTags(it.groupValues[1]) }.toList()
-        return links.mapIndexedNotNull { idx, m ->
-            val targetUrl = unwrapRedirectUrl(m.groupValues[1])
-            val title = stripTags(m.groupValues[2])
-            if (!targetUrl.startsWith("http", true) || title.isBlank()) null
-            else RawSearchResult(targetUrl, title, snippets.getOrNull(idx).orEmpty())
-        }
+        return parseDuckDuckGoHtml(html)
     }
 
     private fun searchDuckDuckGoLite(
@@ -452,16 +844,32 @@ object SearchEngineHelper {
         val offsetParams = if (page > 1) "&s=$offset" else ""
         val url = "https://lite.duckduckgo.com/lite/?q=${URLEncoder.encode(query, "UTF-8")}$offsetParams"
         val html = runCatching { fetcher(url, headers) }.getOrNull() ?: return emptyList()
-        val links = DDG_LITE_LINK_REGEX.findAll(html).toList().ifEmpty {
-            DDG_LITE_LINK_REV_REGEX.findAll(html).toList()
-        }
-        val snippets = DDG_SNIPPET_REGEX.findAll(html).map { stripTags(it.groupValues[1]) }.toList()
-        return links.mapIndexedNotNull { idx, m ->
-            val targetUrl = unwrapRedirectUrl(m.groupValues[1])
-            val title = stripTags(m.groupValues[2])
-            if (!targetUrl.startsWith("http", true) || title.isBlank()) null
-            else RawSearchResult(targetUrl, title, snippets.getOrNull(idx).orEmpty())
-        }
+        return parseDuckDuckGoLite(html)
+    }
+
+    private fun searchYahoo(
+        query: String,
+        page: Int,
+        headers: Map<String, String>,
+        fetcher: (String, Map<String, String>) -> String?
+    ): List<RawSearchResult> {
+        val b = (page - 1) * RESULTS_PER_PAGE + 1
+        val url = "https://search.yahoo.com/search?p=${URLEncoder.encode(query, "UTF-8")}&b=$b&pz=10&ei=UTF-8"
+        val html = runCatching { fetcher(url, headers) }.getOrNull() ?: return emptyList()
+        return parseYahooHtml(html)
+    }
+
+    private fun searchMojeek(
+        query: String,
+        page: Int,
+        headers: Map<String, String>,
+        fetcher: (String, Map<String, String>) -> String?
+    ): List<RawSearchResult> {
+        val s = (page - 1) * RESULTS_PER_PAGE + 1
+        val sParam = if (page > 1) "&s=$s" else ""
+        val url = "https://www.mojeek.com/search?q=${URLEncoder.encode(query, "UTF-8")}$sParam"
+        val html = runCatching { fetcher(url, headers) }.getOrNull() ?: return emptyList()
+        return parseMojeekHtml(html)
     }
 
     private fun searchGoogleNewsRss(
@@ -493,7 +901,7 @@ object SearchEngineHelper {
         return parseRssItems(xml)
     }
 
-    private fun parseRssItems(xml: String): List<RawSearchResult> {
+    internal fun parseRssItems(xml: String): List<RawSearchResult> {
         val out = mutableListOf<RawSearchResult>()
         RSS_ITEM_REGEX.findAll(xml).forEach { m ->
             val block = m.groupValues[1]
@@ -539,33 +947,35 @@ object SearchEngineHelper {
         if (cleanQ.isBlank()) return emptyList()
         val offset = (page - 1) * RESULTS_PER_PAGE
         val url = "https://$lang.wikipedia.org/w/api.php?action=query&list=search" +
-            "&srsearch=${URLEncoder.encode(cleanQ, "UTF-8")}&sroffset=$offset&srlimit=10&format=json&utf8=1"
+            "&srsearch=${URLEncoder.encode(cleanQ, "UTF-8")}&sroffset=$offset&srlimit=6&format=json&utf8=1"
         val jsonStr = runCatching { fetcher(url, mapOf("User-Agent" to WIKI_UA, "Accept" to "application/json")) }
             .getOrNull() ?: return emptyList()
-        return runCatching {
-            val arr = org.json.JSONObject(jsonStr)
-                .optJSONObject("query")
-                ?.optJSONArray("search") ?: return emptyList()
-            val out = mutableListOf<RawSearchResult>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val title = obj.optString("title").trim()
-                if (title.isBlank()) continue
-                val wikiUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
-                val snippet = stripTags(obj.optString("snippet"))
-                out.add(RawSearchResult(wikiUrl, "$title — Wikipedia", snippet))
-            }
-            out
-        }.getOrDefault(emptyList())
+        return parseWikipediaJson(jsonStr, lang)
     }
 
+    internal fun parseWikipediaJson(jsonStr: String, lang: String): List<RawSearchResult> = runCatching {
+        val arr = org.json.JSONObject(jsonStr)
+            .optJSONObject("query")
+            ?.optJSONArray("search") ?: return emptyList()
+        val out = mutableListOf<RawSearchResult>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val title = obj.optString("title").trim()
+            if (title.isBlank()) continue
+            val wikiUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
+            val snippet = stripTags(obj.optString("snippet"))
+            out.add(RawSearchResult(wikiUrl, "$title — Wikipedia", snippet))
+        }
+        out
+    }.getOrDefault(emptyList())
+
     private fun isSearchEngineHost(url: String): Boolean {
-        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        val host = extractNormalizedHost(url)
         if (host.isBlank()) return true
         return host == "duckduckgo.com" || host.endsWith(".duckduckgo.com") ||
             host == "bing.com" || host.endsWith(".bing.com") ||
             host == "r.search.yahoo.com" || host == "search.yahoo.com" ||
-            host == "search.brave.com" ||
+            host == "search.brave.com" || host == "mojeek.com" ||
             host == "go.microsoft.com"
     }
 
@@ -587,6 +997,9 @@ object SearchEngineHelper {
         .replace("&hellip;", "…")
         .replace("&raquo;", "»")
         .replace("&laquo;", "«")
+        .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+        }
         .replace(Regex("&#(\\d+);")) { m ->
             m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
         }

@@ -26,12 +26,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -422,19 +426,78 @@ private fun parseMarkdown(md: String): List<MdBlock> {
     return out
 }
 
+private val BARE_URL_AT_PREFIX = Regex("""^https?://[^\s)\]>،;]+""", RegexOption.IGNORE_CASE)
+private val CITATION_TAG_PREFIX = Regex("""^\[(\d{1,2})]""")
+
 private fun parseInline(
     text: String,
     accent: androidx.compose.ui.graphics.Color,
     baseColor: androidx.compose.ui.graphics.Color
 ): AnnotatedString = buildAnnotatedString {
     var i = 0
+    val linkStyle = TextLinkStyles(
+        style = SpanStyle(
+            color = accent,
+            fontWeight = FontWeight.Medium,
+            textDecoration = TextDecoration.Underline
+        )
+    )
     while (i < text.length) {
         when {
+            // Markdown link: [title](https://...)
+            text[i] == '[' -> {
+                val closeBracket = text.indexOf(']', i + 1)
+                if (closeBracket > i + 1 && closeBracket + 1 < text.length && text[closeBracket + 1] == '(') {
+                    val closeParen = text.indexOf(')', closeBracket + 2)
+                    if (closeParen > closeBracket + 2) {
+                        val label = text.substring(i + 1, closeBracket)
+                        val url = text.substring(closeBracket + 2, closeParen).trim()
+                        if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                            withLink(LinkAnnotation.Url(url = url, styles = linkStyle)) {
+                                append(label)
+                            }
+                            i = closeParen + 1
+                            continue
+                        }
+                    }
+                }
+                // Inline citation badge: [1], [12]
+                val citMatch = CITATION_TAG_PREFIX.find(text.substring(i))
+                if (citMatch != null) {
+                    withStyle(
+                        SpanStyle(
+                            color = accent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(citMatch.value)
+                    }
+                    i += citMatch.value.length
+                } else {
+                    append('[')
+                    i++
+                }
+            }
+            // Bare http(s):// URL
+            (text.startsWith("https://", i, ignoreCase = true) || text.startsWith("http://", i, ignoreCase = true)) -> {
+                val urlMatch = BARE_URL_AT_PREFIX.find(text.substring(i))
+                if (urlMatch != null) {
+                    val cleanUrl = urlMatch.value.trimEnd('.', ',')
+                    withLink(LinkAnnotation.Url(url = cleanUrl, styles = linkStyle)) {
+                        append(cleanUrl)
+                    }
+                    i += cleanUrl.length
+                } else {
+                    append(text[i])
+                    i++
+                }
+            }
             text.startsWith("**", i) -> {
                 val end = text.indexOf("**", i + 2)
                 if (end > i + 2) {
+                    val inner = text.substring(i + 2, end)
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = baseColor)) {
-                        append(text.substring(i + 2, end))
+                        append(parseInline(inner, accent, baseColor))
                     }
                     i = end + 2
                 } else {

@@ -426,5 +426,30 @@ internal val stringsAr = UiStrings(
         noAudioError = "تعذر تشغيل الصوت حالياً",
         voiceFemale = "نسائي",
         voiceMale = "رجالي"
+    ),
+    research = ResearchStrings(
+        modeLabel = "بحث معمّق",
+        cardTitle = "محرك البحث المعمّق (Deep Research)",
+        cardSubtitle = "يفكّك الموضوع لاستعلامات ذكية، يبحث عبر الويب، يقرأ المصادر الموثوقة ويؤلّف تقريراً موثقاً بالمراجع [1]",
+        topicLabel = "موضوع البحث أو السؤال",
+        topicPlaceholder = "مثال: تأثير الذكاء الاصطناعي على الاقتصاد العالمي، أو قارن بين Flutter وCompose...",
+        depthLabel = "عمق البحث وعدد المصادر",
+        depthQuick = "سريع (4 مصادر)",
+        depthStandard = "متوازن (6 مصادر)",
+        depthDeep = "شامل (8 مصادر)",
+        focusHint = "ما ينتج عن البحث المعمّق هو تقرير متكامل بروابط قابلة للنقر ومحفوظ تلقائياً في المكتبة.",
+        startCta = "بدء البحث المعمّق",
+        phasePlanningTitle = "التخطيط وتفكيك استعلامات البحث...",
+        phaseSearchingTitle = "البحث المتوازي في مصادر الويب...",
+        phaseReadingTitle = "قراءة وتحليل المصادر المختارة...",
+        phaseSynthesizingTitle = "صياغة التقرير البحثي الموثّق بالمراجع...",
+        completedStatus = "اكتمل البحث المعمّق",
+        readingProgressDetail = { done, total -> "تمت قراءة $done من $total مصادر" },
+        synthesizingDetail = { count -> "دمج الأدلة من $count مصادر في تقرير واحد" },
+        scopeSourcesLabel = { count -> "$count مصادر موثّقة" },
+        resultFormatBadge = "بحث معمّق",
+        referencesHeading = "المصادر والمراجع",
+        emptyTopicError = "اكتب موضوع البحث أو السؤال أولاً لبدء البحث المعمّق.",
+        noSourcesFoundError = "تعذّر العثور على مصادر كافية لهذا الموضوع. جرّب صياغة كلمات البحث بشكل أوضح."
     )
 )

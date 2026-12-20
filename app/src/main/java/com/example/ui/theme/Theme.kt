@@ -72,6 +72,7 @@ private val MulakhisAmoledScheme = darkColorScheme(
     onSurface = AmoledInkPrimary,
     surfaceVariant = AmoledCard,
     onSurfaceVariant = AmoledInkSecondary,
+    surfaceTint = Color.Transparent,
     surfaceContainerLowest = AmoledCanvas,
     surfaceContainerLow = AmoledSurface,
     surfaceContainer = AmoledCard,

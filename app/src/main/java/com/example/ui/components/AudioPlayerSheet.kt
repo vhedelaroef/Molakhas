@@ -121,7 +121,7 @@ fun MiniAudioPlayerBar(
                 .testTag("mini_audio_player"),
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 8.dp,
             border = BorderStroke(1.2.dp, borderColor)
         ) {
@@ -272,7 +272,8 @@ fun AudioPlayerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier

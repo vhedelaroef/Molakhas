@@ -406,6 +406,31 @@ internal val stringsFr = UiStrings(
         noAudioError = "Impossible de lire l'audio",
         voiceFemale = "Féminine",
         voiceMale = "Masculine"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Recherche approfondie",
+        cardTitle = "Recherche approfondie multi-sources",
+        cardSubtitle = "Décompose votre sujet, interroge plusieurs moteurs, lit les pages en parallèle et rédige un rapport sourcé",
+        topicLabel = "Sujet ou question de recherche",
+        topicPlaceholder = "Ex : Impact des batteries solides ou comparer Rust et Go...",
+        depthLabel = "Profondeur de recherche",
+        depthQuick = "Rapide (4 sources)",
+        depthStandard = "Standard (6 sources)",
+        depthDeep = "Approfondie (8 sources)",
+        focusHint = "Génère un rapport structuré avec citations cliquables [1] et bibliographie.",
+        startCta = "Lancer la recherche approfondie",
+        phasePlanningTitle = "Planification des requêtes de recherche...",
+        phaseSearchingTitle = "Recherche web multi-moteurs...",
+        phaseReadingTitle = "Lecture parallèle des sources...",
+        phaseSynthesizingTitle = "Synthèse du rapport sourcé...",
+        completedStatus = "Recherche approfondie terminée",
+        readingProgressDetail = { done, total -> "$done sur $total sources lues" },
+        synthesizingDetail = { count -> "Synthèse des preuves de $count sources" },
+        scopeSourcesLabel = { count -> "$count sources citées" },
+        resultFormatBadge = "Recherche approfondie",
+        referencesHeading = "Références",
+        emptyTopicError = "Veuillez saisir un sujet ou une question.",
+        noSourcesFoundError = "Aucune source web suffisante trouvée. Essayez d'affiner les mots-clés."
     )
 )
 
@@ -812,5 +837,30 @@ internal val stringsDe = UiStrings(
         noAudioError = "Audio konnte nicht abgespielt werden",
         voiceFemale = "Weiblich",
         voiceMale = "Männlich"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Tiefenrecherche",
+        cardTitle = "Multi-Quellen Tiefenrecherche",
+        cardSubtitle = "Zerlegt das Thema in gezielte Suchanfragen, liest Webseiten parallel aus und erstellt einen belegten Bericht",
+        topicLabel = "Forschungsthema oder Frage",
+        topicPlaceholder = "z. B. Auswirkungen von Festkörperbatterien oder Rust vs. Go...",
+        depthLabel = "Recherchetiefe",
+        depthQuick = "Schnell (4 Quellen)",
+        depthStandard = "Standard (6 Quellen)",
+        depthDeep = "Tief (8 Quellen)",
+        focusHint = "Erstellt einen fundierten Bericht mit anklickbaren Quellenangaben [1].",
+        startCta = "Tiefenrecherche starten",
+        phasePlanningTitle = "Suchanfragen werden geplant...",
+        phaseSearchingTitle = "Parallele Websuche über Suchmaschinen...",
+        phaseReadingTitle = "Quellseiten werden parallel gelesen...",
+        phaseSynthesizingTitle = "Bericht mit Quellenangaben wird erstellt...",
+        completedStatus = "Tiefenrecherche abgeschlossen",
+        readingProgressDetail = { done, total -> "$done von $total Quellen gelesen" },
+        synthesizingDetail = { count -> "Führt Belege aus $count Quellen zusammen" },
+        scopeSourcesLabel = { count -> "$count belegte Quellen" },
+        resultFormatBadge = "Tiefenrecherche",
+        referencesHeading = "Quellenverzeichnis",
+        emptyTopicError = "Bitte gib zuerst ein Forschungsthema ein.",
+        noSourcesFoundError = "Nicht genügend Webquellen gefunden. Formuliere die Suchbegriffe präziser."
     )
 )

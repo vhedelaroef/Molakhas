@@ -6,6 +6,16 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: "APK build target"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - release
+          - debug
 
 permissions:
   contents: read
@@ -35,7 +45,8 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure debug.keystore exists
+      - name: Ensure debug.keystore exists (Debug build only)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'release' }}
         run: |
           if [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
@@ -63,23 +74,66 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
             echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
           else
-            echo "::warning::app/google-services.json is missing! Built-in Firebase Gemini will NOT be initialized in this APK. Commit app/google-services.json or set the GOOGLE_SERVICES_JSON secret in GitHub."
+            echo "::warning::app/google-services.json is missing! Built-in Firebase Gemini will NOT be initialized in this APK."
           fi
-
-      - name: Print signing certificate fingerprints (public)
-        run: |
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E 'SHA1:|SHA256:' || true
 
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+      - name: Build Signed Release APK (Play Integrity App Check)
+        id: release_build
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'debug' }}
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          USE_PLAY_INTEGRITY_APP_CHECK: "true"
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            msg="Missing Release signing secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD). Skipping signed Release APK build."
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.build_target }}" = "release" ]; then
+              echo "::error::$msg"
+              exit 1
+            else
+              echo "::warning::$msg"
+              exit 0
+            fi
+          fi
 
-      - name: Upload APK artifact
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          echo "=== Release Signing Certificate Public Fingerprints (for Firebase & Play Console) ==="
+          keytool -list -v -keystore "$KEYSTORE_PATH" -alias upload -storepass:env STORE_PASSWORD | grep -E 'SHA1:|SHA256:' || {
+            echo "::error::Release keystore does not contain required key alias 'upload'."
+            exit 1
+          }
+
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up decoded Release keystore
+        if: always()
+        run: rm -f "${{ github.workspace }}/my-upload-key.jks"
+
+      - name: Upload Signed Release APK artifact
+        if: ${{ steps.release_build.outputs.built == 'true' }}
         uses: actions/upload-artifact@v4
         with:
-          name: mulakhis-android-apk
+          name: mulakhis-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build Debug APK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'release' }}
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Debug APK artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'release' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mulakhis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

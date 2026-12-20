@@ -562,3 +562,9 @@ data class ActiveSummaryResult(
     val sourceContext: String = "",
     val isFavorite: Boolean = false
 )
+
+enum class ResearchDepth(val sourceLimit: Int, val queryCount: Int) {
+    QUICK(sourceLimit = 4, queryCount = 2),
+    STANDARD(sourceLimit = 6, queryCount = 3),
+    DEEP(sourceLimit = 8, queryCount = 4)
+}

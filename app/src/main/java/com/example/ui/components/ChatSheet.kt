@@ -89,6 +89,7 @@ fun ChatBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
         dragHandle = null
     ) {
         Column(

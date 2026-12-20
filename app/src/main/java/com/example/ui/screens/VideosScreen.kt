@@ -765,7 +765,7 @@ private fun VideoResultCard(
                 // Platform badge top-start
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xCC0D1117),
+                    color = Color(0xCC000000),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp)
@@ -781,7 +781,7 @@ private fun VideoResultCard(
                 // Selection checkmark top-end
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (selected) MaterialTheme.colorScheme.primary else Color(0x990D1117),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color(0xAA000000),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)

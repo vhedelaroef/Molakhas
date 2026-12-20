@@ -415,6 +415,32 @@ data class TtsStrings(
     val voiceMale: String
 )
 
+data class ResearchStrings(
+    val modeLabel: String,
+    val cardTitle: String,
+    val cardSubtitle: String,
+    val topicLabel: String,
+    val topicPlaceholder: String,
+    val depthLabel: String,
+    val depthQuick: String,
+    val depthStandard: String,
+    val depthDeep: String,
+    val focusHint: String,
+    val startCta: String,
+    val phasePlanningTitle: String,
+    val phaseSearchingTitle: String,
+    val phaseReadingTitle: String,
+    val phaseSynthesizingTitle: String,
+    val completedStatus: String,
+    val readingProgressDetail: (Int, Int) -> String,
+    val synthesizingDetail: (Int) -> String,
+    val scopeSourcesLabel: (Int) -> String,
+    val resultFormatBadge: String,
+    val referencesHeading: String,
+    val emptyTopicError: String,
+    val noSourcesFoundError: String
+)
+
 data class UiStrings(
     val common: CommonStrings,
     val home: HomeStrings,
@@ -424,6 +450,7 @@ data class UiStrings(
     val settings: SettingsStrings,
     val reading: ReadingStrings,
     val tts: TtsStrings,
+    val research: ResearchStrings,
     val providers: Map<AiProviderType, ProviderStrings>,
     val styles: Map<SummaryStyle, StyleStrings>,
     val formatImage: String,

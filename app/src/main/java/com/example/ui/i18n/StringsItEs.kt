@@ -406,6 +406,31 @@ internal val stringsIt = UiStrings(
         noAudioError = "Impossibile riprodurre l'audio",
         voiceFemale = "Femminile",
         voiceMale = "Maschile"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Ricerca approfondita",
+        cardTitle = "Ricerca approfondita multi-fonte",
+        cardSubtitle = "Scompone l'argomento in query mirate, legge le pagine web in parallelo e sintetizza un report con fonti",
+        topicLabel = "Argomento o domanda di ricerca",
+        topicPlaceholder = "Es: Impatto delle batterie allo stato solido o confronto Rust vs Go...",
+        depthLabel = "Profondità della ricerca",
+        depthQuick = "Rapida (4 fonti)",
+        depthStandard = "Standard (6 fonti)",
+        depthDeep = "Completa (8 fonti)",
+        focusHint = "Genera un report basato su prove con citazioni cliccabili [1] e riferimenti.",
+        startCta = "Avvia ricerca approfondita",
+        phasePlanningTitle = "Pianificazione delle query di ricerca...",
+        phaseSearchingTitle = "Ricerca web parallela sui motori...",
+        phaseReadingTitle = "Lettura parallela delle fonti...",
+        phaseSynthesizingTitle = "Sintesi del report con citazioni...",
+        completedStatus = "Ricerca approfondita completata",
+        readingProgressDetail = { done, total -> "Lette $done di $total fonti" },
+        synthesizingDetail = { count -> "Sintesi delle prove da $count fonti" },
+        scopeSourcesLabel = { count -> "$count fonti citate" },
+        resultFormatBadge = "Ricerca approfondita",
+        referencesHeading = "Riferimenti",
+        emptyTopicError = "Inserisci prima un argomento o una domanda di ricerca.",
+        noSourcesFoundError = "Fonti web insufficienti per questo argomento. Prova parole chiave più chiare."
     )
 )
 
@@ -812,5 +837,30 @@ internal val stringsEs = UiStrings(
         noAudioError = "No se pudo reproducir el audio",
         voiceFemale = "Femenina",
         voiceMale = "Masculina"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Investigación profunda",
+        cardTitle = "Investigación profunda multifuente",
+        cardSubtitle = "Descompone el tema en búsquedas clave, lee páginas en paralelo y redacta un informe con citas [1]",
+        topicLabel = "Tema o pregunta de investigación",
+        topicPlaceholder = "Ej: Impacto de baterías de estado sólido o comparar Rust y Go...",
+        depthLabel = "Profundidad",
+        depthQuick = "Rápida (4 fuentes)",
+        depthStandard = "Estándar (6 fuentes)",
+        depthDeep = "Profunda (8 fuentes)",
+        focusHint = "Genera un informe estructurado con enlaces clicables y sección de referencias.",
+        startCta = "Iniciar investigación profunda",
+        phasePlanningTitle = "Planificando consultas complementarias...",
+        phaseSearchingTitle = "Buscando fuentes en paralelo...",
+        phaseReadingTitle = "Leyendo páginas fuente...",
+        phaseSynthesizingTitle = "Sintetizando informe con referencias...",
+        completedStatus = "Investigación profunda completada",
+        readingProgressDetail = { done, total -> "Leídas $done de $total fuentes" },
+        synthesizingDetail = { count -> "Integrando evidencia de $count fuentes" },
+        scopeSourcesLabel = { count -> "$count fuentes citadas" },
+        resultFormatBadge = "Investigación profunda",
+        referencesHeading = "Referencias",
+        emptyTopicError = "Introduce primero un tema o pregunta de investigación.",
+        noSourcesFoundError = "No se encontraron suficientes fuentes web. Prueba con palabras clave más claras."
     )
 )

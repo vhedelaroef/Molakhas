@@ -117,18 +117,23 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val isLightTheme = state.settings.formatConfig.readingTheme.isLight
-            LaunchedEffect(isLightTheme) {
+            val readingTheme = state.settings.formatConfig.readingTheme
+            val isLightTheme = readingTheme.isLight
+            val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
+            LaunchedEffect(isLightTheme, isAmoled) {
                 val barStyle = if (isLightTheme) {
                     SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 } else {
                     SystemBarStyle.dark(Color.TRANSPARENT)
                 }
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = isLightTheme && !isAmoled
+                }
             }
             MulakhisTheme(
                 language = state.settings.appLanguage,
-                readingTheme = state.settings.formatConfig.readingTheme,
+                readingTheme = readingTheme,
                 fontOption = state.settings.formatConfig.fontOption,
                 appFontScale = state.settings.formatConfig.appFontScale
             ) {
@@ -136,12 +141,15 @@ class MainActivity : ComponentActivity() {
                     MulakhisApp(viewModel = viewModel)
                     val dimLevel = state.settings.formatConfig.nightDimLevel
                     if (dimLevel > 0.01f) {
+                        val dimBase = if (isAmoled) {
+                            androidx.compose.ui.graphics.Color.Black
+                        } else {
+                            androidx.compose.ui.graphics.Color(0xFF140D04)
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(
-                                    androidx.compose.ui.graphics.Color(0xFF140D04).copy(alpha = dimLevel)
-                                )
+                                .background(dimBase.copy(alpha = dimLevel))
                         )
                     }
                 }
@@ -596,6 +604,8 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             webWordCounts = state.webWordCounts,
                             webSourceNotes = state.webSourceNotes,
                             isCheckingWordCounts = state.isCheckingWebWords,
+                            researchTopic = state.researchTopic,
+                            researchDepth = state.researchDepth,
                             onSearchQueryChange = { viewModel.updateWebSearchQuery(it) },
                             onSearch = { viewModel.searchWeb(page = 1) },
                             onSelectPage = { viewModel.goToWebSearchPage(it) },
@@ -608,6 +618,9 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onDismissError = { viewModel.dismissWebError() },
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
                             onSummarizeWeb = { viewModel.summarizeSelectedWebPages() },
+                            onResearchTopicChange = { viewModel.updateResearchTopic(it) },
+                            onResearchDepthChange = { viewModel.setResearchDepth(it) },
+                            onStartDeepResearch = { viewModel.startDeepResearch() },
                             onCancelPipeline = { viewModel.cancelActiveJob() },
                             onOutputModeChange = { viewModel.setOutputMode(it) },
                             onTargetSizeUnitChange = { viewModel.setTargetSizeUnit(it) },
@@ -690,7 +703,8 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
         ModalBottomSheet(
             onDismissRequest = { viewModel.closeSettingsSheet() },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp
         ) {
             SettingsContent(
                 settings = state.settings,

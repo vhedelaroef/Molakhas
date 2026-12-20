@@ -1746,9 +1746,24 @@ object VideoService {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
+            .header("Upgrade-Insecure-Requests", "1")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
-        return searchClient.newCall(builder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) null else resp.body?.string()
+        val req = builder.build()
+        return try {
+            searchClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
+            }
+        } catch (e: Exception) {
+            if (e is SSLException || e is ProtocolException || e is SocketTimeoutException || e is java.io.EOFException) {
+                http1FallbackClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) null else resp.body?.string()
+                }
+            } else {
+                null
+            }
         }
     }
 

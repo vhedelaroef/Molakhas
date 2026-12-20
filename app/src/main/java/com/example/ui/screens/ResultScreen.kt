@@ -143,7 +143,7 @@ fun ResultScreen(
         // Sticky Top Header
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 2.dp
+            tonalElevation = 0.dp
         ) {
             Row(
                 modifier = Modifier
@@ -515,7 +515,8 @@ fun ResultScreen(
         ModalBottomSheet(
             onDismissRequest = { showResummarizeSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier

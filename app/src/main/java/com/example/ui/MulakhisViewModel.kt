@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ai.AiChapterDetector
+import com.example.data.ai.DeepResearchEngine
 import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.NetworkHelper
@@ -28,6 +29,7 @@ import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
 import com.example.data.model.ProviderConfig
 import com.example.data.model.ReadingTheme
+import com.example.data.model.ResearchDepth
 import com.example.data.model.ScopeMode
 import com.example.data.model.SummaryFormatConfig
 import com.example.data.model.SummaryLength
@@ -118,6 +120,9 @@ data class MainUiState(
     val webWordCounts: Map<String, Int> = emptyMap(),
     val webSourceNotes: Map<String, String> = emptyMap(),
     val isCheckingWebWords: Boolean = false,
+    // Deep Research state
+    val researchTopic: String = "",
+    val researchDepth: ResearchDepth = ResearchDepth.STANDARD,
     // Grounded Chat with Summary & Sources
     val showChatSheet: Boolean = false,
     val chatMessages: List<ChatMessage> = emptyList(),
@@ -142,6 +147,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     )
     private val chapterDetector = AiChapterDetector(aiClient)
     private val summarizer = MapReduceSummarizer(aiClient)
+    private val deepResearchEngine = DeepResearchEngine(aiClient)
     private val summaryDao = MulakhisDatabase.getInstance(application).summaryDao()
     private val ttsManager = SummaryTtsManager(application)
 
@@ -2202,6 +2208,107 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         pipelineProgress = PipelineProgress(),
                         webError = e.localizedMessage ?: "حدث خطأ أثناء تلخيص المواقع."
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Multi-Source Deep Research ---
+
+    fun updateResearchTopic(topic: String) {
+        _uiState.update { it.copy(researchTopic = topic, webError = null) }
+    }
+
+    fun setResearchDepth(depth: ResearchDepth) {
+        _uiState.update { it.copy(researchDepth = depth) }
+    }
+
+    fun startDeepResearch() {
+        val state = _uiState.value
+        val s = stringsFor(state.settings.appLanguage)
+        val topic = state.researchTopic.trim()
+        if (topic.length < 2) {
+            _uiState.update { it.copy(webError = s.research.emptyTopicError) }
+            return
+        }
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update { it.copy(showSettingsSheet = true) }
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isBusy = true,
+                        webError = null,
+                        pipelineProgress = PipelineProgress(
+                            stage = PipelineStage.EXTRACTING,
+                            statusText = s.research.phasePlanningTitle,
+                            detailText = topic.take(70),
+                            fraction = 0.08f
+                        )
+                    )
+                }
+
+                val result = deepResearchEngine.conductResearch(
+                    topic = topic,
+                    depth = state.researchDepth,
+                    style = state.selectedStyle,
+                    length = state.selectedLength,
+                    customInstructions = state.customInstructions.trim(),
+                    settings = settings,
+                    targetSizeUnit = state.targetSizeUnit,
+                    targetSizeValue = state.targetSizeValue.trim(),
+                    outputMode = if (state.outputMode == OutputMode.SUMMARIZE) OutputMode.BALANCED else state.outputMode,
+                    onProgress = { prog ->
+                        _uiState.update { st -> st.copy(pipelineProgress = prog) }
+                    }
+                )
+
+                val savedId = summaryDao.insert(
+                    SummaryEntity(
+                        documentTitle = result.documentTitle,
+                        formatLabel = result.formatLabel,
+                        scopeLabel = result.scopeLabel,
+                        styleName = result.style.name,
+                        lengthName = result.length.name,
+                        customInstructions = result.customInstructions,
+                        providerLabel = result.providerLabel,
+                        modelName = result.modelName,
+                        markdownContent = result.markdownContent,
+                        sourceWords = result.sourceWords,
+                        chunksProcessed = result.chunksProcessed,
+                        usedMapReduce = result.usedMapReduce,
+                        createdAtMillis = result.createdAtMillis,
+                        sourceContext = result.sourceContext
+                    )
+                )
+
+                chatJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pipelineProgress = PipelineProgress(),
+                        activeResult = result.copy(localId = savedId),
+                        chatMessages = emptyList(),
+                        chatInput = "",
+                        chatError = null,
+                        showChatSheet = false,
+                        snackbarMessage = stringsFor(it.settings.appLanguage).summarySavedSnack
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isBusy = false, pipelineProgress = PipelineProgress()) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        pipelineProgress = PipelineProgress(),
+                        webError = e.localizedMessage ?: s.research.noSourcesFoundError
                     )
                 }
             }

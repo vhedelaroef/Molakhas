@@ -14,8 +14,9 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 /**
  * Release-only App Check installer (zero references to DebugAppCheckProviderFactory).
  *
- * - Set env var USE_PLAY_INTEGRITY_APP_CHECK=true when building for Google Play distribution to use Play Integrity.
- * - Defaults to reCAPTCHA Enterprise for direct/sideloaded signed release APKs when `recaptcha_site_key` is present.
+ * - Uses PlayIntegrityAppCheckProviderFactory by default in Release builds (recommended for direct
+ *   APK distribution via Telegram/WhatsApp/GitHub using Device Integrity + SHA-256 verification).
+ * - Can still fall back to reCAPTCHA Enterprise only if explicitly built with USE_PLAY_INTEGRITY_APP_CHECK=false.
  */
 internal fun installPlatformAppCheckProvider(context: Context, intent: Intent?): String {
     val appCtx = context.applicationContext

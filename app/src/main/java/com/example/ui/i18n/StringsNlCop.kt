@@ -406,6 +406,31 @@ internal val stringsNl = UiStrings(
         noAudioError = "Kon audio niet afspelen",
         voiceFemale = "Vrouwelijk",
         voiceMale = "Mannelijk"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Diep onderzoek",
+        cardTitle = "Diep onderzoek uit meerdere bronnen",
+        cardSubtitle = "Splitst het onderwerp in gerichte zoekopdrachten, leest pagina's parallel en schrijft een onderbouwd rapport",
+        topicLabel = "Onderwerp of onderzoeksvraag",
+        topicPlaceholder = "Bijv. Impact van solid-state batterijen of Rust vs. Go...",
+        depthLabel = "Onderzoeksdiepte",
+        depthQuick = "Snel (4 bronnen)",
+        depthStandard = "Standaard (6 bronnen)",
+        depthDeep = "Diep (8 bronnen)",
+        focusHint = "Levert een gestructureerd rapport met klikbare bronvermeldingen [1].",
+        startCta = "Start diep onderzoek",
+        phasePlanningTitle = "Zoekopdrachten plannen...",
+        phaseSearchingTitle = "Meerdere zoekmachines doorzoeken...",
+        phaseReadingTitle = "Bronpagina's parallel lezen...",
+        phaseSynthesizingTitle = "Rapport met bronnen samenstellen...",
+        completedStatus = "Diep onderzoek voltooid",
+        readingProgressDetail = { done, total -> "$done van $total bronnen gelezen" },
+        synthesizingDetail = { count -> "Bewijs uit $count bronnen bundelen" },
+        scopeSourcesLabel = { count -> "$count bronnen" },
+        resultFormatBadge = "Diep onderzoek",
+        referencesHeading = "Bronnen",
+        emptyTopicError = "Vul eerst een onderwerp of onderzoeksvraag in.",
+        noSourcesFoundError = "Onvoldoende webbronnen gevonden voor dit onderwerp. Probeer duidelijkere zoekwoorden."
     )
 )
 
@@ -813,5 +838,30 @@ internal val stringsCop = UiStrings(
         noAudioError = "Ⲙ̀ⲡⲉϥϣ̀ϫⲉⲙϫⲟⲙ ⲛ̀ⲱϣ",
         voiceFemale = "Ⲥ̀ϩⲓⲙⲓ",
         voiceMale = "Ⲣⲱⲙⲓ"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Ⲕⲱϯ ⲉⲧϣⲏⲕ",
+        cardTitle = "Ⲕⲱϯ ⲉⲧϣⲏⲕ (Deep Research)",
+        cardSubtitle = "Ϥⲫⲱϣ ⲙ̀ⲡⲓϩⲱⲃ, ϥⲕⲱϯ ϧⲉⲛ ⲡⲓⲅⲉⲛⲟⲥ ⲛ̀ⲛⲓⲙⲁ, ϥⲱϣ ⲟⲩⲟϩ ϥⲥϧⲁⲓ ⲛ̀ⲟⲩⲥ̀ⲙⲟⲧ ⲉϥⲧⲁϫⲣⲏⲟⲩⲧ [1]",
+        topicLabel = "Ⲡⲓϩⲱⲃ ⲛ̀ⲕⲱϯ",
+        topicPlaceholder = "Ⲥϧⲁⲓ ⲙ̀ⲡⲓϩⲱⲃ ⲓⲉ ⲡⲓϣⲓⲛⲓ...",
+        depthLabel = "Ⲡⲓϣⲓ ⲙ̀ⲡⲓⲕⲱϯ",
+        depthQuick = "Ⲛ̀ⲭⲱⲗⲉⲙ (4)",
+        depthStandard = "Ⲥⲱⲟⲩⲧⲱⲛ (6)",
+        depthDeep = "Ⲉϥϣⲏⲕ (8)",
+        focusHint = "Ϥⲑⲁⲙⲓⲟ ⲛ̀ⲟⲩϫⲱⲙ ⲛ̀ⲕⲟⲩϫⲓ ⲛⲉⲙ ⲛⲓⲙⲁ ⲛ̀ⲥⲁϫⲓ [1].",
+        startCta = "Ⲁⲣⲓϩⲏⲧⲥ ⲙ̀ⲡⲓⲕⲱϯ ⲉⲧϣⲏⲕ",
+        phasePlanningTitle = "Ⲥⲟⲃϯ ⲛ̀ⲛⲓϣⲓⲛⲓ ⲛ̀ⲕⲱϯ...",
+        phaseSearchingTitle = "Ⲕⲱϯ ϧⲉⲛ ⲛⲓⲙⲁ ⲛ̀ⲱⲃϣ...",
+        phaseReadingTitle = "Ⲱϣ ⲛ̀ⲛⲓⲥⲉⲗⲓⲥ...",
+        phaseSynthesizingTitle = "Ⲥϧⲁⲓ ⲙ̀ⲡⲓⲥ̀ⲙⲟⲧ ⲉⲧⲧⲁϫⲣⲏⲟⲩⲧ...",
+        completedStatus = "Ⲁϥϫⲱⲕ ⲉ̀ⲃⲟⲗ",
+        readingProgressDetail = { done, total -> "Ⲁⲩⲱϣ $done ⲉ̀ⲃⲟⲗ ϧⲉⲛ $total" },
+        synthesizingDetail = { count -> "Ⲥⲟⲃϯ ⲉ̀ⲃⲟⲗ ϧⲉⲛ $count ⲙⲁ" },
+        scopeSourcesLabel = { count -> "$count ⲙⲁ" },
+        resultFormatBadge = "Ⲕⲱϯ ⲉⲧϣⲏⲕ",
+        referencesHeading = "Ⲛⲓⲙⲁ ⲛ̀ⲥⲁϫⲓ",
+        emptyTopicError = "Ⲥϧⲁⲓ ⲙ̀ⲡⲓϩⲱⲃ ⲛ̀ϣⲟⲣⲡ.",
+        noSourcesFoundError = "Ⲙ̀ⲡⲉϥϫⲓⲙⲓ ⲛ̀ϩⲁⲛⲙⲁ ⲉⲩⲣⲱϣⲓ."
     )
 )

@@ -367,11 +367,26 @@ object WebService {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
+            .header("Upgrade-Insecure-Requests", "1")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Site", "none")
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
-        return searchClient.newCall(builder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val bytes = readLimited(resp, MAX_HTML_BYTES)
-            bytes.toString(Charsets.UTF_8)
+        val req = builder.build()
+        return try {
+            searchClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                readLimited(resp, MAX_HTML_BYTES).toString(Charsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            if (e is SSLException || e is ProtocolException || e is SocketTimeoutException || e is EOFException) {
+                http1FallbackClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    readLimited(resp, MAX_HTML_BYTES).toString(Charsets.UTF_8)
+                }
+            } else {
+                null
+            }
         }
     }
 

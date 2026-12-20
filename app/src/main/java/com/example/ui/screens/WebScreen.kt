@@ -40,9 +40,12 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -79,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.ApiSettings
 import com.example.data.model.OutputMode
 import com.example.data.model.PipelineProgress
+import com.example.data.model.ResearchDepth
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.web.WebPageItem
@@ -110,6 +114,8 @@ fun WebScreen(
     webWordCounts: Map<String, Int>,
     webSourceNotes: Map<String, String>,
     isCheckingWordCounts: Boolean,
+    researchTopic: String = "",
+    researchDepth: ResearchDepth = ResearchDepth.STANDARD,
     onSearchQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onSelectPage: (Int) -> Unit = {},
@@ -122,6 +128,9 @@ fun WebScreen(
     onDismissError: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onSummarizeWeb: () -> Unit,
+    onResearchTopicChange: (String) -> Unit = {},
+    onResearchDepthChange: (ResearchDepth) -> Unit = {},
+    onStartDeepResearch: () -> Unit = {},
     onCancelPipeline: () -> Unit,
     onOutputModeChange: (OutputMode) -> Unit,
     onTargetSizeUnitChange: (TargetSizeUnit) -> Unit,
@@ -130,7 +139,7 @@ fun WebScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    var inputMode by remember { mutableIntStateOf(0) } // 0 = search, 1 = links
+    var inputMode by remember { mutableIntStateOf(0) } // 0 = search, 1 = links, 2 = deep research
 
     val queuedUrls = remember(webQueue) { webQueue.map { it.url }.toSet() }
 
@@ -174,13 +183,13 @@ fun WebScreen(
                 }
             }
 
-            // Search vs Paste URLs toggle
+            // Search vs Paste URLs vs Deep Research toggle
             item {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = inputMode == 0,
                         onClick = { inputMode = 0 },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        shape = SegmentedButtonDefaults.itemShape(0, 3),
                         icon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         modifier = Modifier.testTag("web_mode_search")
                     ) {
@@ -189,11 +198,25 @@ fun WebScreen(
                     SegmentedButton(
                         selected = inputMode == 1,
                         onClick = { inputMode = 1 },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        shape = SegmentedButtonDefaults.itemShape(1, 3),
                         icon = { Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         modifier = Modifier.testTag("web_mode_links")
                     ) {
                         Text(strings.modeLinks, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = inputMode == 2,
+                        onClick = {
+                            if (researchTopic.isBlank() && searchQuery.isNotBlank()) {
+                                onResearchTopicChange(searchQuery)
+                            }
+                            inputMode = 2
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(2, 3),
+                        icon = { Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        modifier = Modifier.testTag("web_mode_deep_research")
+                    ) {
+                        Text(strings.research.modeLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -536,7 +559,7 @@ fun WebScreen(
                         )
                     }
                 }
-            } else {
+            } else if (inputMode == 1) {
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -571,6 +594,150 @@ fun WebScreen(
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.addLinksButton)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Deep Research mode
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TravelExplore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(22.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.research.cardTitle,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = strings.research.cardSubtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = researchTopic,
+                                onValueChange = onResearchTopicChange,
+                                label = { Text(strings.research.topicLabel) },
+                                placeholder = { Text(strings.research.topicPlaceholder) },
+                                trailingIcon = {
+                                    if (researchTopic.isNotEmpty()) {
+                                        IconButton(onClick = { onResearchTopicChange("") }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = strings.clear, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                },
+                                minLines = 2,
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    if (!isBusy && researchTopic.isNotBlank()) {
+                                        if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
+                                        else onStartDeepResearch()
+                                    }
+                                }),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("research_topic_input")
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.research.depthLabel,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ResearchDepth.entries.forEach { depth ->
+                                        val label = when (depth) {
+                                            ResearchDepth.QUICK -> strings.research.depthQuick
+                                            ResearchDepth.STANDARD -> strings.research.depthStandard
+                                            ResearchDepth.DEEP -> strings.research.depthDeep
+                                        }
+                                        val selected = researchDepth == depth
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { onResearchDepthChange(depth) },
+                                            label = { Text(label, maxLines = 1) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("research_depth_${depth.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = strings.research.focusHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Button(
+                                onClick = {
+                                    if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
+                                    else onStartDeepResearch()
+                                },
+                                enabled = researchTopic.isNotBlank() && !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("start_deep_research_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.research.startCta,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

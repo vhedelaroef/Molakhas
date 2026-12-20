@@ -426,5 +426,30 @@ internal val stringsEn = UiStrings(
         noAudioError = "Could not play audio right now",
         voiceFemale = "Female",
         voiceMale = "Male"
+    ),
+    research = ResearchStrings(
+        modeLabel = "Deep Research",
+        cardTitle = "Multi-Source Deep Research",
+        cardSubtitle = "Decomposes your topic into targeted queries, searches the web, reads full pages in parallel, and synthesizes a cited report",
+        topicLabel = "Research Topic or Question",
+        topicPlaceholder = "e.g. Impact of solid-state batteries on EVs, or compare Rust vs Go...",
+        depthLabel = "Research Depth",
+        depthQuick = "Quick (4 sources)",
+        depthStandard = "Standard (6 sources)",
+        depthDeep = "Deep (8 sources)",
+        focusHint = "Generates an evidence-backed report with clickable inline citations and a full References section.",
+        startCta = "Start Deep Research",
+        phasePlanningTitle = "Planning complementary search queries...",
+        phaseSearchingTitle = "Searching web sources across engines...",
+        phaseReadingTitle = "Reading full source pages concurrently...",
+        phaseSynthesizingTitle = "Synthesizing cited research report...",
+        completedStatus = "Deep Research completed",
+        readingProgressDetail = { done, total -> "Read $done of $total sources" },
+        synthesizingDetail = { count -> "Synthesizing evidence across $count sources" },
+        scopeSourcesLabel = { count -> "$count cited sources" },
+        resultFormatBadge = "Deep Research",
+        referencesHeading = "References",
+        emptyTopicError = "Enter a research topic or question first.",
+        noSourcesFoundError = "Could not find enough relevant web sources for this topic. Try refining your keywords."
     )
 )

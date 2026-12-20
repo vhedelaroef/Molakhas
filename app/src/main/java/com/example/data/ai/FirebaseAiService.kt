@@ -150,6 +150,11 @@ class FirebaseAiService(
         @Volatile
         private var lastAttestationFailAtMs: Long = 0L
         private const val ATTESTATION_FAIL_COOLDOWN_MS = 3 * 60_000L
+
+        fun isInAttestationCooldown(): Boolean {
+            val failAt = lastAttestationFailAtMs
+            return failAt > 0L && (System.currentTimeMillis() - failAt) < ATTESTATION_FAIL_COOLDOWN_MS
+        }
     }
 
     private fun isAppCheckFailure(e: Throwable): Boolean {
@@ -456,17 +461,10 @@ class FirebaseAiService(
                 runStreamWithUnaryFallback(
                     primary = primary,
                     fallback = fallback,
-                    primaryTimeoutMs = FAST_PRIMARY_TIMEOUT_MS,
-                    fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                    primaryTimeoutMs = 15_000L,
+                    fallbackTimeoutMs = 28_000L,
                     streamCall = { model ->
-                        val accumulated = StringBuilder()
-                        model.generateContentStream(prompt).collect { chunk ->
-                            val delta = chunk.text
-                            if (!delta.isNullOrEmpty()) {
-                                accumulated.append(delta)
-                            }
-                        }
-                        accumulated.toString().trim()
+                        model.generateContent(prompt).text?.trim().orEmpty()
                     },
                     unaryFallbackCall = { model ->
                         model.generateContent(prompt).text?.trim().orEmpty()

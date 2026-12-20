@@ -24,6 +24,7 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -157,8 +158,12 @@ class DocumentParser(private val context: Context) {
         ensurePdfBox()
         val tempFile = copyUriToCache(uri, "mulakhis_tmp_${UUID.randomUUID()}.pdf")
         try {
-            // Use mixed RAM + temp-file buffering to avoid GC thrashing/OOM on large books.
-            val memSetting = MemoryUsageSetting.setupMixed(24L * 1024L * 1024L)
+            // Keep normal PDFs (<= 45 MB) purely in RAM to avoid slow flash-storage scratch seeks.
+            val memSetting = if (fileSize in 1..(45L * 1024L * 1024L)) {
+                MemoryUsageSetting.setupMainMemoryOnly()
+            } else {
+                MemoryUsageSetting.setupTempFileOnly()
+            }
             PDDocument.load(tempFile, memSetting).use { doc ->
                 if (doc.isEncrypted) {
                     warnings.add("ملف PDF محمي بكلمة مرور ولا يمكن استخراج نصه مباشرة. أزل الحماية ثم أعد رفعه.")
@@ -180,14 +185,31 @@ class DocumentParser(private val context: Context) {
                 var currentPageNumber = 0
                 val pageBuffer = StringWriter(4096)
 
-                // Single-pass stripper extracts every page without re-initializing font tables per page (5x-15x faster).
+                fun checkScanned(text: String, zeroBasedIdx: Int) {
+                    var nonSpace = 0
+                    for (i in text.indices) {
+                        if (!text[i].isWhitespace()) {
+                            nonSpace++
+                            if (nonSpace >= 25) return
+                        }
+                    }
+                    scannedIndices.add(zeroBasedIdx)
+                }
+
+                // Disable O(N^2) overlapping-glyph deduplication & extra formatting (3x-10x faster on Arabic PDFs).
                 val singlePassStripper = object : PDFTextStripper() {
+                    init {
+                        suppressDuplicateOverlappingText = false
+                        addMoreFormatting = false
+                        setShouldSeparateByBeads(false)
+                    }
+
                     override fun startPage(page: PDPage?) {
                         super.startPage(page)
                         currentPageNumber++
                         pageBuffer.buffer.setLength(0)
                         output = pageBuffer
-                        if (currentPageNumber == 1 || currentPageNumber % 15 == 0 || currentPageNumber == totalPages) {
+                        if (currentPageNumber == 1 || currentPageNumber % 20 == 0 || currentPageNumber == totalPages) {
                             onProgress("استخراج نص الصفحة $currentPageNumber من $totalPages...")
                         }
                     }
@@ -196,29 +218,24 @@ class DocumentParser(private val context: Context) {
                         super.endPage(page)
                         val text = TextChunker.normalizeText(pageBuffer.toString())
                         pageTexts.add(text)
-                        var nonSpace = 0
-                        for (i in text.indices) {
-                            if (!text[i].isWhitespace()) {
-                                nonSpace++
-                                if (nonSpace >= 25) break
-                            }
-                        }
-                        if (nonSpace < 25) {
-                            scannedIndices.add((currentPageNumber - 1).coerceAtLeast(0))
-                        }
+                        checkScanned(text, (currentPageNumber - 1).coerceAtLeast(0))
                     }
                 }
                 singlePassStripper.startPage = 1
                 singlePassStripper.endPage = totalPages
                 runCatching {
                     singlePassStripper.writeText(doc, pageBuffer)
-                }.onFailure {
-                    // Safe fallback per page if a malformed page breaks the single pass
-                    pageTexts.clear()
-                    scannedIndices.clear()
-                    val fallbackStripper = PDFTextStripper()
-                    for (pageIdx in 1..totalPages) {
-                        if (pageIdx == 1 || pageIdx % 15 == 0 || pageIdx == totalPages) {
+                }.onFailure { err ->
+                    android.util.Log.w("DocumentParser", "Single-pass PDF extract stopped at page ${pageTexts.size + 1}/$totalPages: ${err.message}")
+                    // Preserve pages already extracted and only resume from the failing page.
+                    val resumeFrom = (pageTexts.size + 1).coerceAtLeast(1)
+                    val fallbackStripper = PDFTextStripper().apply {
+                        suppressDuplicateOverlappingText = false
+                        addMoreFormatting = false
+                        setShouldSeparateByBeads(false)
+                    }
+                    for (pageIdx in resumeFrom..totalPages) {
+                        if (pageIdx == resumeFrom || pageIdx % 20 == 0 || pageIdx == totalPages) {
                             onProgress("استخراج نص الصفحة $pageIdx من $totalPages...")
                         }
                         fallbackStripper.startPage = pageIdx
@@ -227,14 +244,7 @@ class DocumentParser(private val context: Context) {
                             TextChunker.normalizeText(fallbackStripper.getText(doc))
                         }.getOrDefault("")
                         pageTexts.add(text)
-                        var nonSpace = 0
-                        for (i in text.indices) {
-                            if (!text[i].isWhitespace()) {
-                                nonSpace++
-                                if (nonSpace >= 25) break
-                            }
-                        }
-                        if (nonSpace < 25) scannedIndices.add(pageIdx - 1)
+                        checkScanned(text, pageIdx - 1)
                     }
                 }
 
@@ -347,7 +357,7 @@ class DocumentParser(private val context: Context) {
         val entries = linkedMapOf<String, ByteArray>()
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                ZipInputStream(stream).use { zis ->
+                ZipInputStream(BufferedInputStream(stream, 64 * 1024)).use { zis ->
                     var entry = zis.nextEntry
                     var totalRead = 0L
                     while (entry != null) {
@@ -493,7 +503,7 @@ class DocumentParser(private val context: Context) {
         var documentXml: ByteArray? = null
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                ZipInputStream(stream).use { zis ->
+                ZipInputStream(BufferedInputStream(stream, 64 * 1024)).use { zis ->
                     var entry = zis.nextEntry
                     while (entry != null) {
                         if (entry.name.equals("word/document.xml", ignoreCase = true)) {
@@ -556,7 +566,7 @@ class DocumentParser(private val context: Context) {
     ): ParsedDocument {
         val raw = try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val (text, truncated) = readStreamSafely(stream, MAX_TEXT_READ_BYTES)
+                val (text, truncated) = readStreamSafely(BufferedInputStream(stream, 64 * 1024), MAX_TEXT_READ_BYTES)
                 if (truncated) {
                     warnings.add("حجم الملف النصي تجاوز ${formatBytes(MAX_TEXT_READ_BYTES.toLong())} وتمت قراءة الجزء الأول منه حفاظاً على ذاكرة الهاتف.")
                 }
@@ -590,7 +600,7 @@ class DocumentParser(private val context: Context) {
     /**
      * Renders a single PDF page (0-based) to JPEG bytes for Vision OCR using Android's PdfRenderer.
      */
-    suspend fun renderPdfPageToJpeg(uri: Uri, pageIndex: Int, maxDimPx: Int = 1400): ByteArray? =
+    suspend fun renderPdfPageToJpeg(uri: Uri, pageIndex: Int, maxDimPx: Int = 1150): ByteArray? =
         withContext(Dispatchers.IO) {
             var pfd: ParcelFileDescriptor? = null
             var renderer: PdfRenderer? = null
@@ -602,15 +612,15 @@ class DocumentParser(private val context: Context) {
                     val scale = minOf(
                         maxDimPx.toFloat() / page.width.coerceAtLeast(1),
                         maxDimPx.toFloat() / page.height.coerceAtLeast(1),
-                        2.0f
+                        1.8f
                     ).coerceAtLeast(0.5f)
                     val w = (page.width * scale).toInt().coerceAtLeast(100)
                     val h = (page.height * scale).toInt().coerceAtLeast(100)
                     val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     Canvas(bitmap).drawColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    val out = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    val out = ByteArrayOutputStream(96 * 1024)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 74, out)
                     bitmap.recycle()
                     out.toByteArray()
                 }
@@ -622,7 +632,7 @@ class DocumentParser(private val context: Context) {
             }
         }
 
-    suspend fun loadImageAsJpeg(uri: Uri, maxDimPx: Int = 1600): ByteArray? =
+    suspend fun loadImageAsJpeg(uri: Uri, maxDimPx: Int = 1200): ByteArray? =
         withContext(Dispatchers.IO) {
             try {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -637,8 +647,8 @@ class DocumentParser(private val context: Context) {
                 val bmp = context.contentResolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(it, null, opts)
                 } ?: return@withContext null
-                val out = ByteArrayOutputStream()
-                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                val out = ByteArrayOutputStream(96 * 1024)
+                bmp.compress(Bitmap.CompressFormat.JPEG, 76, out)
                 bmp.recycle()
                 out.toByteArray()
             } catch (_: Exception) {

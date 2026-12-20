@@ -154,6 +154,18 @@ class MultiProviderAiClient(
     ): String = withContext(Dispatchers.IO) {
         ensureNetworkAvailable()
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            val instantFallback = if (FirebaseAiService.isInAttestationCooldown()) {
+                findSavedFallbackProvider(settings, requireVision = false)
+            } else null
+            if (instantFallback != null) {
+                val fbSettings = settings.copy(activeProvider = instantFallback)
+                val reply = when (instantFallback) {
+                    AiProviderType.GEMINI -> callGemini(fbSettings, systemPrompt, userPrompt, null, maxOutputTokens)
+                    else -> callOpenAiCompatible(fbSettings, systemPrompt, userPrompt, null, maxOutputTokens)
+                }
+                onStreamDelta(reply)
+                return@withContext reply
+            }
             return@withContext try {
                 firebaseAi.generateText(
                     systemPrompt = systemPrompt,
@@ -208,6 +220,18 @@ class MultiProviderAiClient(
     ): String = withContext(Dispatchers.IO) {
         ensureNetworkAvailable()
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            val instantFallback = if (FirebaseAiService.isInAttestationCooldown()) {
+                findSavedFallbackProvider(settings, requireVision = false)
+            } else null
+            if (instantFallback != null) {
+                val fbSettings = settings.copy(activeProvider = instantFallback)
+                val reply = when (instantFallback) {
+                    AiProviderType.GEMINI -> callGeminiChat(fbSettings, systemPrompt, history, userMessage, maxOutputTokens)
+                    else -> callOpenAiCompatibleChat(fbSettings, systemPrompt, history, userMessage, maxOutputTokens)
+                }
+                onStreamDelta(reply)
+                return@withContext reply
+            }
             return@withContext try {
                 firebaseAi.chatWithContext(
                     systemPrompt = systemPrompt,
@@ -266,6 +290,17 @@ class MultiProviderAiClient(
         val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
         val usr = "استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً."
         if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            val instantFallback = if (FirebaseAiService.isInAttestationCooldown()) {
+                findSavedFallbackProvider(settings, requireVision = true)
+            } else null
+            if (instantFallback != null) {
+                val fbSettings = settings.copy(activeProvider = instantFallback)
+                return@withContext if (instantFallback == AiProviderType.GEMINI) {
+                    callGemini(fbSettings, sys, usr, jpegBytes, 8192)
+                } else {
+                    callOpenAiCompatible(fbSettings, sys, usr, jpegBytes, 8192)
+                }
+            }
             return@withContext try {
                 firebaseAi.extractTextFromImage(jpegBytes)
             } catch (e: AiApiException) {

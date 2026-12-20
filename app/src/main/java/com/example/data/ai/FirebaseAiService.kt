@@ -146,6 +146,10 @@ class FirebaseAiService(
     companion object {
         @Volatile
         private var lastTokenWarmupOkAtMs: Long = 0L
+
+        @Volatile
+        private var lastAttestationFailAtMs: Long = 0L
+        private const val ATTESTATION_FAIL_COOLDOWN_MS = 3 * 60_000L
     }
 
     private fun isAppCheckFailure(e: Throwable): Boolean {
@@ -157,30 +161,45 @@ class FirebaseAiService(
     private suspend fun <T> withAppCheckRetry(block: suspend () -> T): T {
         ensureFirebaseInitialized()
         val now = System.currentTimeMillis()
-        if (lastTokenWarmupOkAtMs == 0L || now - lastTokenWarmupOkAtMs > 15 * 60_000L) {
-            val warm = probeAppCheckToken(forceRefresh = false, timeoutMs = 8_000L)
+        // If attestation just failed with 403 (e.g., sideloaded APK), skip stalling 8s probing again on every page.
+        val inAttestationCooldown = lastAttestationFailAtMs > 0L &&
+            (now - lastAttestationFailAtMs) < ATTESTATION_FAIL_COOLDOWN_MS
+        if (!inAttestationCooldown && (lastTokenWarmupOkAtMs == 0L || now - lastTokenWarmupOkAtMs > 15 * 60_000L)) {
+            val warm = probeAppCheckToken(forceRefresh = false, timeoutMs = 6_000L)
             if (warm.isSuccess) {
                 lastTokenWarmupOkAtMs = System.currentTimeMillis()
+                lastAttestationFailAtMs = 0L
             } else {
+                val msg = warm.exceptionOrNull()?.message.orEmpty().lowercase()
+                if ("403" in msg || "attestation" in msg) {
+                    lastAttestationFailAtMs = System.currentTimeMillis()
+                }
                 Log.w(TAG, "Initial App Check warm-up failed: ${warm.exceptionOrNull()?.message}")
             }
         }
         return try {
             val value = block()
             lastTokenWarmupOkAtMs = System.currentTimeMillis()
+            lastAttestationFailAtMs = 0L
             value
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isAppCheckFailure(e)) throw e
+            if (inAttestationCooldown) {
+                lastAttestationFailAtMs = System.currentTimeMillis()
+                throw e
+            }
             Log.w(TAG, "App Check error detected; forcing one token refresh and retrying once: ${buildCauseSummary(e)}")
-            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 10_000L)
+            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 7_000L)
             if (refresh.isFailure) {
+                lastAttestationFailAtMs = System.currentTimeMillis()
                 val refreshErr = refresh.exceptionOrNull()
                 Log.e(TAG, "Forced App Check refresh failed: ${refreshErr?.message}", refreshErr)
                 throw e
             }
             lastTokenWarmupOkAtMs = System.currentTimeMillis()
+            lastAttestationFailAtMs = 0L
             block()
         }
     }

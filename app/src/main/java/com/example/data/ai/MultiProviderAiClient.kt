@@ -167,10 +167,12 @@ class MultiProviderAiClient(
                 } else null
                 if (fallbackProvider != null) {
                     val fbSettings = settings.copy(activeProvider = fallbackProvider)
-                    when (fallbackProvider) {
+                    val reply = when (fallbackProvider) {
                         AiProviderType.GEMINI -> callGemini(fbSettings, systemPrompt, userPrompt, null, maxOutputTokens)
                         else -> callOpenAiCompatible(fbSettings, systemPrompt, userPrompt, null, maxOutputTokens)
                     }
+                    onStreamDelta(reply)
+                    reply
                 } else {
                     throw e
                 }

@@ -368,6 +368,20 @@ fun SettingsContent(
                             Text(strings.appCheckProbeBtn)
                         }
                     }
+                    val hasPersonalGeminiKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.isNotBlank() == true
+                    val probeFailed403 = appCheckProbeMsg?.let { it.contains("403") || it.contains("attestation", ignoreCase = true) } == true
+                    if (hasPersonalGeminiKey && (probeFailed403 || !appCheckDiag.hasPersistedHarnessToken)) {
+                        Button(
+                            onClick = { onSelectProvider(AiProviderType.GEMINI) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("switch_to_personal_gemini_button")
+                        ) {
+                            Text(strings.providerName(AiProviderType.GEMINI))
+                        }
+                    }
                 }
             }
         }

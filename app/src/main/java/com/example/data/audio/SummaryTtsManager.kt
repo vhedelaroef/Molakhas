@@ -385,6 +385,7 @@ class SummaryTtsManager(
             AppLanguage.COP -> null
         }
 
+        val savedGeminiKey = currentSettings.configs[AiProviderType.GEMINI]?.apiKey.orEmpty()
         val useDirectKey = currentSettings.activeProvider == AiProviderType.GEMINI &&
             currentSettings.effectiveApiKey.isNotBlank()
 
@@ -397,7 +398,28 @@ class SummaryTtsManager(
                     languageCode = bcp47
                 )
             } else if (isFirebaseInitialized(appContext)) {
-                firebaseAi.synthesizeSpeech(
+                try {
+                    firebaseAi.synthesizeSpeech(
+                        text = text,
+                        voiceName = voice.voiceName,
+                        languageCode = bcp47
+                    )
+                } catch (e: AiApiException) {
+                    val isAppCheck = e.isQuotaOrAuth || e.message.contains("App Check", ignoreCase = true) || e.message.contains("403")
+                    if (isAppCheck && savedGeminiKey.isNotBlank()) {
+                        synthesizeViaGeminiRest(
+                            apiKey = savedGeminiKey,
+                            text = text,
+                            voiceName = voice.voiceName,
+                            languageCode = bcp47
+                        )
+                    } else {
+                        throw e
+                    }
+                }
+            } else if (savedGeminiKey.isNotBlank()) {
+                synthesizeViaGeminiRest(
+                    apiKey = savedGeminiKey,
                     text = text,
                     voiceName = voice.voiceName,
                     languageCode = bcp47

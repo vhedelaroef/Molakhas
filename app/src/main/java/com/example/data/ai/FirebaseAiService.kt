@@ -484,6 +484,67 @@ class FirebaseAiService(
         }
     }
 
+    /**
+     * Extracts text from 2-4 scanned page images in a single multimodal Gemini request using
+     * strict `===PAGE_<1-based>===` markers so requests and App Check overhead are cut significantly.
+     * Falls back cleanly if the caller receives missing markers for any page.
+     */
+    suspend fun extractTextFromImagesBatch(pages: List<Pair<Int, ByteArray>>): Map<Int, String> {
+        if (pages.isEmpty()) return emptyMap()
+        if (pages.size == 1) {
+            val (idx, bytes) = pages.first()
+            val text = extractTextFromImage(bytes)
+            return if (text.isBlank()) emptyMap() else mapOf(idx to text)
+        }
+        val decoded = mutableListOf<Pair<Int, android.graphics.Bitmap>>()
+        try {
+            for ((idx, bytes) in pages) {
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                decoded.add(idx to bmp)
+            }
+            if (decoded.isEmpty()) {
+                throw AiApiException("تعذر قراءة بيانات صور الدفعة لاستخراج النص.")
+            }
+            val markerGuide = decoded.joinToString("\n") { (idx, _) -> "===PAGE_${idx + 1}===" }
+            val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص من كل صورة حرفياً وبنفس الترتيب دون شرح أو حذف. افصل كل صفحة باستخدام العلامة المحددة بالضبط."
+            val prompt: Content = content {
+                text(
+                    "أرفقت لك ${decoded.size} صفحات من مستند بالترتيب. استخرج كل النص داخل كل صفحة وضع قبل نص كل صفحة العلامة المطابقة لها في سطر مستقل:\n$markerGuide\nلا تكتب أي مقدمة أو شرح."
+                )
+                decoded.forEach { (idx, bmp) ->
+                    text("الصورة التالية هي الصفحة ===PAGE_${idx + 1}===:")
+                    image(bmp)
+                }
+            }
+            val raw = withAppCheckRetry {
+                val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 8192)
+                val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 8192)
+                runStreamWithUnaryFallback(
+                    primary = primary,
+                    fallback = fallback,
+                    primaryTimeoutMs = 26_000L,
+                    fallbackTimeoutMs = 42_000L,
+                    streamCall = { model -> model.generateContent(prompt).text?.trim().orEmpty() },
+                    unaryFallbackCall = { model -> model.generateContent(prompt).text?.trim().orEmpty() }
+                )
+            }
+            return com.example.data.parser.ParallelPageProcessor.parseBatchedPageOutput(
+                raw = raw,
+                requestedZeroBasedIndices = decoded.map { it.first }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val causeSummary = buildCauseSummary(e)
+            Log.e(TAG, "Firebase AI batch OCR failed: $causeSummary", e)
+            throw mapToAiApiException(e, causeSummary)
+        } finally {
+            decoded.forEach { (_, bmp) -> runCatching { bmp.recycle() } }
+        }
+    }
+
     private fun buildTimeRangeInstruction(startMinute: Int?, endMinute: Int?): String {
         val s = startMinute?.coerceAtLeast(0)
         val e = endMinute?.coerceAtLeast(0)

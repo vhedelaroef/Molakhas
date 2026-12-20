@@ -22,12 +22,15 @@ import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDoc
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -598,38 +601,67 @@ class DocumentParser(private val context: Context) {
     }
 
     /**
+     * Thread-safe reusable PdfRenderer session that keeps the PDF open once across many pages
+     * and serializes only the native render call (Android PdfRenderer is not thread-safe).
+     * Each page Bitmap is immediately compressed to JPEG and recycled so at most 1 Bitmap lives in RAM.
+     */
+    class PdfRenderSession internal constructor(
+        private val pfd: ParcelFileDescriptor,
+        private val renderer: PdfRenderer
+    ) : Closeable {
+        private val renderMutex = Mutex()
+        val pageCount: Int get() = renderer.pageCount
+
+        suspend fun renderPageToJpeg(pageIndex: Int, maxDimPx: Int = 1150, jpegQuality: Int = 74): ByteArray? =
+            withContext(Dispatchers.IO) {
+                renderMutex.withLock {
+                    if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withLock null
+                    runCatching {
+                        renderer.openPage(pageIndex).use { page ->
+                            val scale = minOf(
+                                maxDimPx.toFloat() / page.width.coerceAtLeast(1),
+                                maxDimPx.toFloat() / page.height.coerceAtLeast(1),
+                                1.8f
+                            ).coerceAtLeast(0.5f)
+                            val w = (page.width * scale).toInt().coerceAtLeast(100)
+                            val h = (page.height * scale).toInt().coerceAtLeast(100)
+                            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            try {
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val out = ByteArrayOutputStream(96 * 1024)
+                                bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+                                out.toByteArray()
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        }
+                    }.getOrNull()
+                }
+            }
+
+        override fun close() {
+            runCatching { renderer.close() }
+            runCatching { pfd.close() }
+        }
+    }
+
+    suspend fun openPdfRenderSession(uri: Uri): PdfRenderSession? = withContext(Dispatchers.IO) {
+        try {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@withContext null
+            val renderer = PdfRenderer(pfd)
+            PdfRenderSession(pfd, renderer)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Renders a single PDF page (0-based) to JPEG bytes for Vision OCR using Android's PdfRenderer.
      */
     suspend fun renderPdfPageToJpeg(uri: Uri, pageIndex: Int, maxDimPx: Int = 1150): ByteArray? =
-        withContext(Dispatchers.IO) {
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
-            try {
-                pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@withContext null
-                renderer = PdfRenderer(pfd)
-                if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withContext null
-                renderer.openPage(pageIndex).use { page ->
-                    val scale = minOf(
-                        maxDimPx.toFloat() / page.width.coerceAtLeast(1),
-                        maxDimPx.toFloat() / page.height.coerceAtLeast(1),
-                        1.8f
-                    ).coerceAtLeast(0.5f)
-                    val w = (page.width * scale).toInt().coerceAtLeast(100)
-                    val h = (page.height * scale).toInt().coerceAtLeast(100)
-                    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                    Canvas(bitmap).drawColor(Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    val out = ByteArrayOutputStream(96 * 1024)
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 74, out)
-                    bitmap.recycle()
-                    out.toByteArray()
-                }
-            } catch (_: Exception) {
-                null
-            } finally {
-                runCatching { renderer?.close() }
-                runCatching { pfd?.close() }
-            }
+        openPdfRenderSession(uri)?.use { session ->
+            session.renderPageToJpeg(pageIndex, maxDimPx = maxDimPx, jpegQuality = 74)
         }
 
     suspend fun loadImageAsJpeg(uri: Uri, maxDimPx: Int = 1200): ByteArray? =

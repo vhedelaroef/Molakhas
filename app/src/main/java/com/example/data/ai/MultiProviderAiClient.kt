@@ -337,6 +337,65 @@ class MultiProviderAiClient(
         }
     }
 
+    /**
+     * Multi-page OCR batch call (2-4 pages per request) using strict `===PAGE_<1-based>===` markers.
+     * Supports BUILT_IN_GEMINI (Firebase AI Logic) and GEMINI (direct key).
+     */
+    suspend fun extractTextFromImagesBatch(
+        settings: ApiSettings,
+        pages: List<Pair<Int, ByteArray>>
+    ): Map<Int, String> = withContext(Dispatchers.IO) {
+        if (pages.isEmpty()) return@withContext emptyMap()
+        if (pages.size == 1) {
+            val (idx, bytes) = pages.first()
+            val text = extractTextFromImage(settings, bytes)
+            return@withContext if (text.isBlank()) emptyMap() else mapOf(idx to text)
+        }
+        ensureNetworkAvailable()
+        val markerGuide = pages.joinToString("\n") { (idx, _) -> "===PAGE_${idx + 1}===" }
+        val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص من كل صورة حرفياً وبنفس الترتيب دون شرح أو حذف. افصل كل صفحة بالعلامة المحددة."
+        val usr = "أرفقت لك ${pages.size} صفحات بالترتيب. ضع قبل نص كل صفحة العلامة المطابقة في سطر مستقل:\n$markerGuide"
+
+        if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            val instantFallback = if (FirebaseAiService.isInAttestationCooldown()) {
+                findSavedFallbackProvider(settings, requireVision = true)
+            } else null
+            if (instantFallback == AiProviderType.GEMINI) {
+                return@withContext callGeminiMultiImage(
+                    settings.copy(activeProvider = AiProviderType.GEMINI),
+                    sys,
+                    usr,
+                    pages,
+                    8192
+                )
+            }
+            return@withContext try {
+                firebaseAi.extractTextFromImagesBatch(pages)
+            } catch (e: AiApiException) {
+                val fallbackProvider = if (shouldTryFallbackProvider(e)) {
+                    findSavedFallbackProvider(settings, requireVision = true)
+                } else null
+                if (fallbackProvider == AiProviderType.GEMINI) {
+                    callGeminiMultiImage(
+                        settings.copy(activeProvider = AiProviderType.GEMINI),
+                        sys,
+                        usr,
+                        pages,
+                        8192
+                    )
+                } else {
+                    throw e
+                }
+            }
+        }
+
+        if (settings.activeProvider == AiProviderType.GEMINI && settings.hasValidKeyOrLocal) {
+            return@withContext callGeminiMultiImage(settings, sys, usr, pages, 8192)
+        }
+
+        throw AiApiException("المزود الحالي لا يدعم دمج عدة صور في طلب واحد.")
+    }
+
     companion object {
         const val SAFE_INLINE_AUDIO_BYTES = 14 * 1024 * 1024 // Stays safely under 20MB Base64 HTTP limit
     }
@@ -665,6 +724,81 @@ class MultiProviderAiClient(
             }
             sb.toString().trim()
         }
+    }
+
+    private fun callGeminiMultiImage(
+        settings: ApiSettings,
+        systemPrompt: String,
+        userPrompt: String,
+        pages: List<Pair<Int, ByteArray>>,
+        maxOutputTokens: Int
+    ): Map<Int, String> {
+        val model = settings.effectiveModel.removePrefix("models/")
+        val base = settings.effectiveBaseUrl.trimEnd('/')
+        val url = "$base/models/$model:generateContent"
+
+        val parts = JSONArray().apply {
+            put(JSONObject().put("text", userPrompt))
+            pages.forEach { (idx, bytes) ->
+                put(JSONObject().put("text", "الصورة التالية هي الصفحة ===PAGE_${idx + 1}===:"))
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", "image/jpeg")
+                            .put("data", b64)
+                    )
+                )
+            }
+        }
+
+        val payload = JSONObject().apply {
+            if (systemPrompt.isNotBlank()) {
+                put(
+                    "system_instruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemPrompt))
+                    )
+                )
+            }
+            put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+            put(
+                "generationConfig",
+                JSONObject()
+                    .put("temperature", 0.1)
+                    .put("maxOutputTokens", maxOutputTokens)
+            )
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", settings.effectiveApiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        val raw = executeRequest(request, settings.activeProvider) { bodyStr ->
+            val root = JSONObject(bodyStr)
+            val candidates = root.optJSONArray("candidates")
+            val contentParts = candidates?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+            val sb = StringBuilder()
+            if (contentParts != null) {
+                for (i in 0 until contentParts.length()) {
+                    val part = contentParts.getJSONObject(i)
+                    if (part.optBoolean("thought", false)) continue
+                    sb.append(part.optString("text", ""))
+                }
+            }
+            sb.toString().trim()
+        }
+        return com.example.data.parser.ParallelPageProcessor.parseBatchedPageOutput(
+            raw = raw,
+            requestedZeroBasedIndices = pages.map { it.first }
+        )
     }
 
     private fun callGemini(

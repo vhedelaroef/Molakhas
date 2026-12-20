@@ -105,10 +105,11 @@ fun SettingsContent(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val firebaseReady = remember(context) { isFirebaseInitialized(context) }
-    val appCheckDiag = remember(context, active) { getAppCheckDiagnostics(context) }
+    var appCheckDiag by remember(context, active) { mutableStateOf(getAppCheckDiagnostics(context)) }
     val diagScope = rememberCoroutineScope()
     var appCheckProbeMsg by remember { mutableStateOf<String?>(null) }
     var isProbingAppCheck by remember { mutableStateOf(false) }
+    var debugTokenCopied by remember { mutableStateOf(false) }
     var showKey by remember(active) { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -339,8 +340,10 @@ fun SettingsContent(
                         onClick = {
                             isProbingAppCheck = true
                             appCheckProbeMsg = null
+                            debugTokenCopied = false
                             diagScope.launch {
                                 val res = probeAppCheckToken(forceRefresh = true)
+                                appCheckDiag = getAppCheckDiagnostics(context)
                                 appCheckProbeMsg = if (res.isSuccess) {
                                     strings.appCheckProbeOk
                                 } else {
@@ -366,6 +369,45 @@ fun SettingsContent(
                             Text(strings.appCheckProbingBtn)
                         } else {
                             Text(strings.appCheckProbeBtn)
+                        }
+                    }
+                    val localDebugSecret = appCheckDiag.debugSecret
+                    if (!localDebugSecret.isNullOrBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "App Check Debug Token (Debug APK فقط)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = localDebugSecret,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("App Check Debug Token", localDebugSecret))
+                                        debugTokenCopied = true
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("copy_debug_token_button")
+                                ) {
+                                    Text(if (debugTokenCopied) "✓ تم نسخ Debug Token" else "نسخ Debug Token لإضافته في Firebase Console")
+                                }
+                            }
                         }
                     }
                     val hasPersonalGeminiKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.isNotBlank() == true

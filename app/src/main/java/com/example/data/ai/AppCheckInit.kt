@@ -3,12 +3,9 @@ package com.example.data.ai
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
-import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -16,12 +13,6 @@ import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.resume
 
 private const val TAG = "AppCheckInit"
-
-private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
-private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
-private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
-private const val HARNESS_PREFS_NAME = "mulakhis_appcheck_meta"
-private const val HARNESS_TOKEN_FLAG = "has_harness_debug_token"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 @Volatile
@@ -34,7 +25,8 @@ data class AppCheckDiagnostics(
     val packageName: String,
     val hasRecaptchaKey: Boolean,
     val providerMode: String,
-    val hasPersistedHarnessToken: Boolean
+    val hasPersistedHarnessToken: Boolean,
+    val debugSecret: String? = null
 )
 
 fun hasFirebaseConfigResources(context: Context): Boolean {
@@ -60,8 +52,6 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
     }.getOrNull()
     val resId = appCtx.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", appCtx.packageName)
     val hasRecaptchaKey = resId != 0 && runCatching { appCtx.getString(resId).isNotBlank() }.getOrDefault(false)
-    val harnessMeta = appCtx.getSharedPreferences(HARNESS_PREFS_NAME, Context.MODE_PRIVATE)
-    val hasHarness = harnessMeta.getBoolean(HARNESS_TOKEN_FLAG, false)
 
     return AppCheckDiagnostics(
         isFirebaseInitialized = initialized,
@@ -70,7 +60,8 @@ fun getAppCheckDiagnostics(context: Context): AppCheckDiagnostics {
         packageName = appCtx.packageName,
         hasRecaptchaKey = hasRecaptchaKey,
         providerMode = activeProviderMode,
-        hasPersistedHarnessToken = hasHarness
+        hasPersistedHarnessToken = hasPlatformHarnessToken(appCtx),
+        debugSecret = readPlatformDebugSecret(appCtx)
     )
 }
 
@@ -117,70 +108,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             }
         }
 
-        val harnessMeta = appCtx.getSharedPreferences(HARNESS_PREFS_NAME, Context.MODE_PRIVATE)
-        val debugToken = if (BuildConfig.DEBUG) intent?.getStringExtra(DEBUG_TOKEN_EXTRA) else null
-
-        if (BuildConfig.DEBUG && !debugToken.isNullOrEmpty()) {
-            val persistenceKey = FirebaseApp.getInstance().persistenceKey
-            val prefs = appCtx.getSharedPreferences(
-                "$DEBUG_STORE_PREFIX$persistenceKey",
-                Context.MODE_PRIVATE
-            )
-            // Synchronous commit() avoids race conditions with DebugAppCheckProviderFactory.
-            prefs.edit()
-                .putString(DEBUG_SECRET_KEY, debugToken)
-                .commit()
-            harnessMeta.edit()
-                .putBoolean(HARNESS_TOKEN_FLAG, true)
-                .commit()
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            activeProviderMode = "Debug Token (بيئة الاختبار)"
-            Log.d(TAG, "DebugAppCheckProviderFactory installed with harness token.")
-            return
-        }
-
-        if (BuildConfig.DEBUG && harnessMeta.getBoolean(HARNESS_TOKEN_FLAG, false)) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            activeProviderMode = "Debug Token (محفوظ)"
-            Log.d(TAG, "DebugAppCheckProviderFactory installed using persisted harness token.")
-            return
-        }
-
-        // Standalone real-device installs (both release and GitHub-built debug APKs) use reCAPTCHA Enterprise.
-        val resId = appCtx.resources.getIdentifier(
-            RECAPTCHA_SITE_KEY_RES,
-            "string",
-            appCtx.packageName
-        )
-        if (resId != 0) {
-            val siteKey = appCtx.getString(resId)
-            if (siteKey.isNotBlank()) {
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                )
-                activeProviderMode = "reCAPTCHA Enterprise"
-                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                return
-            } else {
-                Log.e(TAG, "recaptcha_site_key resource string is blank.")
-            }
-        } else {
-            Log.e(TAG, "recaptcha_site_key string resource not found in package.")
-        }
-
-        if (BuildConfig.DEBUG) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            activeProviderMode = "Debug Fallback (بدون مفتاح reCAPTCHA)"
-            Log.w(TAG, "Fell back to DebugAppCheckProviderFactory (no recaptcha_site_key found).")
-        } else {
-            activeProviderMode = "غير مهيّأ (مفتاح reCAPTCHA مفقود)"
-        }
+        activeProviderMode = installPlatformAppCheckProvider(appCtx, intent)
     } catch (e: Exception) {
         activeProviderMode = "خطأ تهيئة: ${e.localizedMessage.orEmpty()}"
         Log.e(TAG, "Failed to initialize Firebase App Check", e)

@@ -578,102 +578,109 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
+            var pdfSession: DocumentParser.PdfRenderSession? = null
             try {
                 _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-                val updatedPages = if (doc.format == DocumentFormat.IMAGE) {
-                    MutableList(uris.size) { "" }
-                } else {
-                    doc.pageTexts.toMutableList()
+                val requiredSize = if (doc.format == DocumentFormat.IMAGE) uris.size else doc.totalPages.coerceAtLeast(doc.pageTexts.size)
+                val updatedPages = MutableList(requiredSize.coerceAtLeast(doc.pageTexts.size)) { idx ->
+                    doc.pageTexts.getOrNull(idx).orEmpty()
                 }
-                val failedCount = AtomicInteger(0)
-                val completedCount = AtomicInteger(0)
-                val attemptedCount = AtomicInteger(0)
-                val lastOcrErrorRef = AtomicReference<String?>(null)
-                val abortAuth = AtomicBoolean(false)
-                val ocrSemaphore = Semaphore(permits = 3)
                 val totalTargets = targets.size
+                val supportsBatching = totalTargets >= 4 &&
+                    (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI ||
+                        settings.activeProvider == AiProviderType.GEMINI)
+                val config = com.example.data.parser.PageExtractionConfig(
+                    maxConcurrency = 4,
+                    maxRetries = 3,
+                    initialBackoffMs = 700L,
+                    maxBackoffMs = 10_000L,
+                    batchSize = if (supportsBatching) 2 else 1
+                )
 
-                _uiState.update {
-                    it.copy(
-                        pipelineProgress = PipelineProgress(
-                            stage = PipelineStage.OCR_PROCESSING,
-                            statusText = "قراءة OCR متوازية (0 من $totalTargets)...",
-                            detailText = "باستخدام ${settings.effectiveModel}",
-                            currentChunk = 0,
-                            totalChunks = totalTargets,
-                            fraction = 0.08f
-                        )
-                    )
+                if (doc.format != DocumentFormat.IMAGE) {
+                    pdfSession = parser.openPdfRenderSession(uris.first())
                 }
 
-                coroutineScope {
-                    targets.map { pageIdx ->
-                        async {
-                            ocrSemaphore.withPermit {
-                                if (abortAuth.get()) return@withPermit
-                                attemptedCount.incrementAndGet()
-                                val jpeg = if (doc.format == DocumentFormat.IMAGE) {
-                                    val imgUri = uris.getOrNull(pageIdx)
-                                    if (imgUri != null) parser.loadImageAsJpeg(imgUri) else null
-                                } else {
-                                    parser.renderPdfPageToJpeg(uris.first(), pageIdx)
-                                }
+                suspend fun loadPageJpeg(pageIdx: Int): ByteArray? {
+                    return if (doc.format == DocumentFormat.IMAGE) {
+                        val imgUri = uris.getOrNull(pageIdx)
+                        if (imgUri != null) parser.loadImageAsJpeg(imgUri) else null
+                    } else {
+                        pdfSession?.renderPageToJpeg(pageIdx)
+                            ?: parser.renderPdfPageToJpeg(uris.first(), pageIdx)
+                    }
+                }
 
-                                if (jpeg == null) {
-                                    failedCount.incrementAndGet()
-                                    lastOcrErrorRef.compareAndSet(
-                                        null,
-                                        "تعذر قراءة ملف الصورة أو تحويله (قد يكون الملف تالفاً أو بدون صلاحية قراءة)."
-                                    )
-                                } else {
-                                    try {
-                                        val extracted = aiClient.extractTextFromImage(settings, jpeg)
-                                        if (extracted.isBlank()) {
-                                            failedCount.incrementAndGet()
-                                            lastOcrErrorRef.compareAndSet(
-                                                null,
-                                                "لم يعثر الذكاء الاصطناعي على نص واضح داخل الصورة."
-                                            )
-                                        } else if (pageIdx in updatedPages.indices) {
-                                            synchronized(updatedPages) {
-                                                updatedPages[pageIdx] = extracted
-                                            }
-                                        }
-                                    } catch (ce: CancellationException) {
-                                        throw ce
-                                    } catch (apiEx: com.example.data.ai.AiApiException) {
-                                        failedCount.incrementAndGet()
-                                        lastOcrErrorRef.set(apiEx.message)
-                                        if (apiEx.isQuotaOrAuth) {
-                                            abortAuth.set(true)
-                                        }
-                                    } catch (e: Exception) {
-                                        failedCount.incrementAndGet()
-                                        lastOcrErrorRef.set(e.localizedMessage ?: "خطأ غير متوقع أثناء قراءة الصورة.")
-                                    }
-                                }
-                                val done = completedCount.incrementAndGet()
-                                _uiState.update {
-                                    it.copy(
-                                        pipelineProgress = PipelineProgress(
-                                            stage = PipelineStage.OCR_PROCESSING,
-                                            statusText = "قراءة OCR للصفحة $done من $totalTargets",
-                                            detailText = "باستخدام ${settings.effectiveModel}",
-                                            currentChunk = done,
-                                            totalChunks = totalTargets,
-                                            fraction = (done.toFloat() / totalTargets.toFloat()).coerceIn(0.08f, 0.96f)
-                                        )
-                                    )
-                                }
-                            }
+                val outcome = com.example.data.parser.ParallelPageProcessor.processPagesInParallel(
+                    targetPageIndices = targets,
+                    config = config,
+                    extractBatch = if (supportsBatching) { batchIndices ->
+                        val payloads = mutableListOf<Pair<Int, ByteArray>>()
+                        for (idx in batchIndices) {
+                            val jpeg = loadPageJpeg(idx)
+                            if (jpeg != null) payloads.add(idx to jpeg)
                         }
-                    }.awaitAll()
-                }
-                val failed = failedCount.get()
-                val attempted = attemptedCount.get()
-                val lastOcrError = lastOcrErrorRef.get()
+                        if (payloads.isEmpty()) {
+                            throw com.example.data.parser.PageProcessingError(
+                                "تعذر قراءة بيانات الصور أو تحويل صفحات PDF."
+                            )
+                        }
+                        try {
+                            aiClient.extractTextFromImagesBatch(settings, payloads)
+                        } catch (apiEx: com.example.data.ai.AiApiException) {
+                            throw com.example.data.parser.PageProcessingError(
+                                message = apiEx.message,
+                                isRateLimit = apiEx.isRateLimit,
+                                isAuthOrFatal = apiEx.isQuotaOrAuth,
+                                cause = apiEx
+                            )
+                        }
+                    } else null,
+                    extractSinglePage = { pageIdx ->
+                        val jpeg = loadPageJpeg(pageIdx)
+                            ?: throw com.example.data.parser.PageProcessingError(
+                                "تعذر قراءة ملف الصورة أو تحويل الصفحة ${pageIdx + 1} (قد يكون الملف تالفاً أو بدون صلاحية قراءة)."
+                            )
+                        try {
+                            aiClient.extractTextFromImage(settings, jpeg)
+                        } catch (apiEx: com.example.data.ai.AiApiException) {
+                            throw com.example.data.parser.PageProcessingError(
+                                message = apiEx.message,
+                                isRateLimit = apiEx.isRateLimit,
+                                isAuthOrFatal = apiEx.isQuotaOrAuth,
+                                cause = apiEx
+                            )
+                        }
+                    },
+                    onProgress = { snap ->
+                        val pct = (snap.fraction * 100f).toInt().coerceIn(0, 100)
+                        _uiState.update {
+                            it.copy(
+                                pipelineProgress = PipelineProgress(
+                                    stage = PipelineStage.OCR_PROCESSING,
+                                    statusText = "OCR متوازي: ${snap.extracted}/$totalTargets ($pct%)",
+                                    detailText = "قيد المعالجة: ${snap.processing} • متبقٍ: ${snap.remaining} • فشل: ${snap.failed} • ${settings.effectiveModel}",
+                                    currentChunk = snap.extracted,
+                                    totalChunks = totalTargets,
+                                    extractedPages = snap.extracted,
+                                    processingPages = snap.processing,
+                                    remainingPages = snap.remaining,
+                                    failedPages = snap.failed,
+                                    fraction = snap.fraction.coerceIn(0.05f, 0.99f)
+                                )
+                            )
+                        }
+                    }
+                )
 
-                val remainingScanned = doc.scannedPageIndices.filter { pIdx ->
+                // Merge extracted results strictly by original page index.
+                outcome.pageTextsByIndex.forEach { (pageIdx, text) ->
+                    if (pageIdx in updatedPages.indices && text.isNotBlank()) {
+                        updatedPages[pageIdx] = text
+                    }
+                }
+
+                val remainingScanned = targets.filter { pIdx ->
                     val txt = updatedPages.getOrNull(pIdx).orEmpty()
                     txt.count { !it.isWhitespace() } < 25
                 }
@@ -689,20 +696,21 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val updatedDoc = doc.copy(
-                    pageTexts = if (doc.format == DocumentFormat.IMAGE) emptyList() else updatedPages,
+                    // Preserve pageTexts for IMAGE documents too so retrying failed pages never wipes succeeded ones.
+                    pageTexts = updatedPages,
                     chunks = newChunks,
                     totalWords = newChunks.sumOf { it.wordCount },
                     totalEstimatedTokens = newChunks.sumOf { it.estimatedTokens },
                     scannedPageIndices = remainingScanned,
                     ocrAttempted = true,
-                    ocrFailedCount = failed,
-                    ocrTotalAttempted = attempted,
+                    ocrFailedCount = outcome.failedIndices.size,
+                    ocrTotalAttempted = totalTargets,
                     warnings = if (remainingScanned.isEmpty() && newChunks.isNotEmpty()) emptyList() else doc.warnings
                 )
 
                 val failPct = updatedDoc.ocrFailurePercent
-                val surfacedError = if (failed == attempted && !lastOcrError.isNullOrBlank()) {
-                    lastOcrError
+                val surfacedError = if (outcome.extractedCount == 0 && !outcome.lastError.isNullOrBlank()) {
+                    outcome.lastError
                 } else {
                     null
                 }
@@ -716,7 +724,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         pipelineProgress = PipelineProgress(),
                         errorMessage = surfacedError,
                         snackbarMessage = if (surfacedError == null) {
-                            "اكتمل OCR: نجح ${attempted - failed}/$attempted (نسبة الفشل: $failPct%)"
+                            "اكتمل OCR: نجح ${outcome.extractedCount}/$totalTargets (فشل: ${outcome.failedIndices.size} • $failPct%)"
                         } else null
                     )
                 }
@@ -730,6 +738,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         errorMessage = "فشل استخراج OCR: ${e.localizedMessage}"
                     )
                 }
+            } finally {
+                runCatching { pdfSession?.close() }
             }
         }
     }

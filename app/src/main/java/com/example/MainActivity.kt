@@ -71,6 +71,7 @@ import com.example.data.export.SummaryExporter
 import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.AppTab
 import com.example.ui.MulakhisViewModel
+import com.example.ui.components.ChatBottomSheet
 import com.example.ui.components.SettingsContent
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.HomeScreen
@@ -354,6 +355,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                         onResummarize = { style, len, extra, targetUnit, targetValue, mode ->
                             viewModel.resummarizeSameScope(style, len, extra, targetUnit, targetValue, mode)
                         },
+                        onOpenChat = { viewModel.openChat() },
                         modifier = Modifier.weight(1f)
                     )
                 } else {
@@ -440,6 +442,9 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             useTimeRange = state.videoUseTimeRange,
                             startMin = state.videoStartMin,
                             endMin = state.videoEndMin,
+                            videoWordCounts = state.videoWordCounts,
+                            videoSourceNotes = state.videoSourceNotes,
+                            isCheckingWordCounts = state.isCheckingVideoWords,
                             onSelectPlatform = { viewModel.selectVideoPlatform(it) },
                             onSearchQueryChange = { viewModel.updateVideoSearchQuery(it) },
                             onSearch = { viewModel.searchVideos() },
@@ -448,6 +453,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onToggleVideoInQueue = { viewModel.toggleVideoInQueue(it) },
                             onRemoveFromQueue = { viewModel.removeVideoFromQueue(it) },
                             onClearQueue = { viewModel.clearVideoQueue() },
+                            onCheckWordCounts = { viewModel.checkSelectedVideoWordCounts() },
                             onDismissError = { viewModel.dismissVideoError() },
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
                             onSummarizeVideos = { viewModel.summarizeSelectedVideos() },
@@ -477,6 +483,9 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             selectedStyle = state.selectedStyle,
                             targetSizeUnit = state.targetSizeUnit,
                             targetSizeValue = state.targetSizeValue,
+                            webWordCounts = state.webWordCounts,
+                            webSourceNotes = state.webSourceNotes,
+                            isCheckingWordCounts = state.isCheckingWebWords,
                             onSearchQueryChange = { viewModel.updateWebSearchQuery(it) },
                             onSearch = { viewModel.searchWeb() },
                             onLinksInputChange = { viewModel.updateWebLinksInput(it) },
@@ -484,6 +493,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onToggleInQueue = { viewModel.toggleWebInQueue(it) },
                             onRemoveFromQueue = { viewModel.removeWebFromQueue(it) },
                             onClearQueue = { viewModel.clearWebQueue() },
+                            onCheckWordCounts = { viewModel.checkSelectedWebWordCounts() },
                             onDismissError = { viewModel.dismissWebError() },
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
                             onSummarizeWeb = { viewModel.summarizeSelectedWebPages() },
@@ -565,6 +575,29 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                     .padding(bottom = 32.dp)
             )
         }
+    }
+
+    // Grounded Chat Sheet (with Summary & Extracted Sources)
+    val chatResult = state.activeResult
+    if (state.showChatSheet && chatResult != null) {
+        ChatBottomSheet(
+            result = chatResult,
+            messages = state.chatMessages,
+            inputText = state.chatInput,
+            isStreaming = state.isChatStreaming,
+            fontSizeSp = state.settings.summaryFontSizeSp,
+            onInputChange = { viewModel.updateChatInput(it) },
+            onSend = { prompt -> viewModel.sendChatMessage(prompt) },
+            onCopyMessage = { msgText ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Chat Reply", msgText))
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(strings.copiedOk)
+                }
+            },
+            onClearChat = { viewModel.clearChat() },
+            onDismiss = { viewModel.closeChat() }
+        )
     }
 }
 

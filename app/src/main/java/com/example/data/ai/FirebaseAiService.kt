@@ -132,17 +132,59 @@ class FirebaseAiService(
         return parts.joinToString(" <- ")
     }
 
+    @Volatile
+    private var lastTokenWarmupOkAtMs: Long = 0L
+
+    private fun isAppCheckFailure(e: Throwable): Boolean {
+        val lower = buildCauseSummary(e).lowercase()
+        return "app check" in lower || "recaptcha" in lower || "attestation" in lower ||
+            ("403" in lower && ("token" in lower || "permission" in lower || "denied" in lower))
+    }
+
+    private suspend fun <T> withAppCheckRetry(block: suspend () -> T): T {
+        ensureFirebaseInitialized()
+        val now = System.currentTimeMillis()
+        if (lastTokenWarmupOkAtMs == 0L || now - lastTokenWarmupOkAtMs > 15 * 60_000L) {
+            val warm = probeAppCheckToken(forceRefresh = false, timeoutMs = 10_000L)
+            if (warm.isSuccess) {
+                lastTokenWarmupOkAtMs = System.currentTimeMillis()
+            } else {
+                Log.w(TAG, "Initial App Check warm-up failed: ${warm.exceptionOrNull()?.message}")
+            }
+        }
+        return try {
+            val value = block()
+            lastTokenWarmupOkAtMs = System.currentTimeMillis()
+            value
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isAppCheckFailure(e)) throw e
+            Log.w(TAG, "App Check error detected; forcing one token refresh and retrying once: ${buildCauseSummary(e)}")
+            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 12_000L)
+            if (refresh.isFailure) {
+                val refreshErr = refresh.exceptionOrNull()
+                Log.e(TAG, "Forced App Check refresh failed: ${refreshErr?.message}", refreshErr)
+                throw e
+            }
+            lastTokenWarmupOkAtMs = System.currentTimeMillis()
+            block()
+        }
+    }
+
     suspend fun testConnection(): String {
         try {
-            val model = createModel(
-                modelName = PRIMARY_FAST_MODEL,
-                level = ThinkingLevel.MINIMAL,
-                systemInstructionText = "أجب بكلمة واحدة فقط.",
-                maxOutputTokens = 1024
-            )
-            return withTimeout(TEST_TIMEOUT_MS) {
-                val response = model.generateContent("قل: متصل")
-                response.text?.trim().orEmpty().ifEmpty { "متصل" }
+            return withAppCheckRetry {
+                val model = createModel(
+                    modelName = PRIMARY_FAST_MODEL,
+                    level = ThinkingLevel.MINIMAL,
+                    systemInstructionText = "أجب بكلمة واحدة فقط.",
+                    maxOutputTokens = 1024
+                )
+                withTimeout(TEST_TIMEOUT_MS) {
+                    val response = model.generateContent("قل: متصل")
+                    response.text?.trim().orEmpty().ifEmpty { "متصل" }
+                }
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Connection test timed out after ${TEST_TIMEOUT_MS}ms", e)
@@ -223,43 +265,45 @@ class FirebaseAiService(
         }
 
         try {
-            val primary = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
-                defaultPrimaryModel
-            } else {
-                createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
-            }
-            val fallback = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
-                defaultFallbackModel
-            } else {
-                createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
-            }
-            return runStreamWithUnaryFallback(
-                primary = primary,
-                fallback = fallback,
-                primaryTimeoutMs = primaryTimeout,
-                fallbackTimeoutMs = fallbackTimeout,
-                streamCall = { model ->
-                    val accumulated = StringBuilder()
-                    model.generateContentStream(trimmedUserPrompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            accumulated.append(delta)
-                            onStreamDelta(accumulated.toString())
-                        }
-                    }
-                    accumulated.toString().trim().ifEmpty {
-                        throw AiApiException("أعاد النموذج استجابة فارغة.")
-                    }
-                },
-                unaryFallbackCall = { model ->
-                    val response = model.generateContent(trimmedUserPrompt)
-                    val text = response.text?.trim().orEmpty().ifEmpty {
-                        throw AiApiException("أعاد النموذج البديل استجابة فارغة.")
-                    }
-                    onStreamDelta(text)
-                    text
+            return withAppCheckRetry {
+                val primary = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
+                    defaultPrimaryModel
+                } else {
+                    createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
                 }
-            )
+                val fallback = if (systemPrompt.isBlank() && safeMaxTokens == 4096) {
+                    defaultFallbackModel
+                } else {
+                    createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
+                }
+                runStreamWithUnaryFallback(
+                    primary = primary,
+                    fallback = fallback,
+                    primaryTimeoutMs = primaryTimeout,
+                    fallbackTimeoutMs = fallbackTimeout,
+                    streamCall = { model ->
+                        val accumulated = StringBuilder()
+                        model.generateContentStream(trimmedUserPrompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                accumulated.append(delta)
+                                onStreamDelta(accumulated.toString())
+                            }
+                        }
+                        accumulated.toString().trim().ifEmpty {
+                            throw AiApiException("أعاد النموذج استجابة فارغة.")
+                        }
+                    },
+                    unaryFallbackCall = { model ->
+                        val response = model.generateContent(trimmedUserPrompt)
+                        val text = response.text?.trim().orEmpty().ifEmpty {
+                            throw AiApiException("أعاد النموذج البديل استجابة فارغة.")
+                        }
+                        onStreamDelta(text)
+                        text
+                    }
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiApiException) {
@@ -271,36 +315,103 @@ class FirebaseAiService(
         }
     }
 
+    suspend fun chatWithContext(
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userMessage: String,
+        maxOutputTokens: Int = 4096,
+        onStreamDelta: (String) -> Unit = {}
+    ): String {
+        val trimmedMessage = userMessage.trim()
+        if (trimmedMessage.isEmpty()) {
+            throw AiApiException("الرسالة فارغة.")
+        }
+        val chatHistory = history
+            .filter { it.second.isNotBlank() }
+            .map { (isUser, text) ->
+                content(role = if (isUser) "user" else "model") {
+                    text(text)
+                }
+            }
+        val safeMaxTokens = maxOutputTokens.coerceIn(1024, 8192)
+
+        try {
+            return withAppCheckRetry {
+                val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
+                val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
+                runStreamWithUnaryFallback(
+                    primary = primary,
+                    fallback = fallback,
+                    primaryTimeoutMs = FAST_PRIMARY_TIMEOUT_MS + 10_000L,
+                    fallbackTimeoutMs = FALLBACK_TIMEOUT_MS + 10_000L,
+                    streamCall = { model ->
+                        val chat = model.startChat(history = chatHistory)
+                        val accumulated = StringBuilder()
+                        chat.sendMessageStream(trimmedMessage).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                accumulated.append(delta)
+                                onStreamDelta(accumulated.toString())
+                            }
+                        }
+                        accumulated.toString().trim().ifEmpty {
+                            throw AiApiException("أعاد النموذج استجابة فارغة.")
+                        }
+                    },
+                    unaryFallbackCall = { model ->
+                        val chat = model.startChat(history = chatHistory)
+                        val response = chat.sendMessage(trimmedMessage)
+                        val text = response.text?.trim().orEmpty().ifEmpty {
+                            throw AiApiException("أعاد النموذج البديل استجابة فارغة.")
+                        }
+                        onStreamDelta(text)
+                        text
+                    }
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val causeSummary = buildCauseSummary(e)
+            Log.e(TAG, "Firebase AI chat failed: $causeSummary", e)
+            throw mapToAiApiException(e, causeSummary)
+        }
+    }
+
     suspend fun extractTextFromImage(jpegBytes: ByteArray): String {
         val bitmap = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
             ?: throw AiApiException("تعذر قراءة بيانات الصورة لاستخراج النص.")
         val sys = "أنت أداة OCR دقيقة للغة العربية والإنجليزية. استخرج كل النص الموجود في الصورة حرفياً وبنفس الترتيب دون شرح أو إضافة."
         try {
-            val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 4096)
-            val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 4096)
-            val prompt: Content = content {
-                image(bitmap)
-                text("استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً.")
-            }
-            return runStreamWithUnaryFallback(
-                primary = primary,
-                fallback = fallback,
-                primaryTimeoutMs = FAST_PRIMARY_TIMEOUT_MS,
-                fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
-                streamCall = { model ->
-                    val accumulated = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            accumulated.append(delta)
-                        }
-                    }
-                    accumulated.toString().trim()
-                },
-                unaryFallbackCall = { model ->
-                    model.generateContent(prompt).text?.trim().orEmpty()
+            return withAppCheckRetry {
+                val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 4096)
+                val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 4096)
+                val prompt: Content = content {
+                    image(bitmap)
+                    text("استخرج جميع النصوص الموجودة في هذه الصفحة بدقة تامة. إن كانت الصفحة فارغة تماماً أعد نصاً فارغاً.")
                 }
-            )
+                runStreamWithUnaryFallback(
+                    primary = primary,
+                    fallback = fallback,
+                    primaryTimeoutMs = FAST_PRIMARY_TIMEOUT_MS,
+                    fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+                    streamCall = { model ->
+                        val accumulated = StringBuilder()
+                        model.generateContentStream(prompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                accumulated.append(delta)
+                            }
+                        }
+                        accumulated.toString().trim()
+                    },
+                    unaryFallbackCall = { model ->
+                        model.generateContent(prompt).text?.trim().orEmpty()
+                    }
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiApiException) {
@@ -339,29 +450,31 @@ class FirebaseAiService(
         val rangeHint = buildTimeRangeInstruction(startMinute, endMinute)
         val sys = "You are a precise verbatim speech-to-text transcriber. Transcribe all spoken words accurately with approximate timestamps [MM:SS] every ~30 seconds. Do not summarize or invent words. Preserve the original spoken language (hint: often $languageName or English).$rangeHint"
         try {
-            val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 16384)
-            val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 16384)
-            val prompt: Content = content {
-                inlineData(audioBytes, mimeType)
-                text("Transcribe all spoken speech from this audio track verbatim with periodic [MM:SS] timestamps.$rangeHint If there is no speech at all, return an empty string.")
-            }
-            return runStreamWithUnaryFallback(
-                primary = primary,
-                fallback = fallback,
-                primaryTimeoutMs = 95_000L,
-                fallbackTimeoutMs = 115_000L,
-                streamCall = { model ->
-                    val accumulated = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) accumulated.append(delta)
-                    }
-                    accumulated.toString().trim()
-                },
-                unaryFallbackCall = { model ->
-                    model.generateContent(prompt).text?.trim().orEmpty()
+            return withAppCheckRetry {
+                val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 16384)
+                val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 16384)
+                val prompt: Content = content {
+                    inlineData(audioBytes, mimeType)
+                    text("Transcribe all spoken speech from this audio track verbatim with periodic [MM:SS] timestamps.$rangeHint If there is no speech at all, return an empty string.")
                 }
-            )
+                runStreamWithUnaryFallback(
+                    primary = primary,
+                    fallback = fallback,
+                    primaryTimeoutMs = 95_000L,
+                    fallbackTimeoutMs = 115_000L,
+                    streamCall = { model ->
+                        val accumulated = StringBuilder()
+                        model.generateContentStream(prompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) accumulated.append(delta)
+                        }
+                        accumulated.toString().trim()
+                    },
+                    unaryFallbackCall = { model ->
+                        model.generateContent(prompt).text?.trim().orEmpty()
+                    }
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiApiException) {
@@ -384,29 +497,31 @@ class FirebaseAiService(
         val rangeHint = buildTimeRangeInstruction(startMinute, endMinute)
         val sys = "You are a precise video transcript extractor. Produce a complete verbatim transcript of the spoken content in the video with approximate timestamps [MM:SS] every ~30 seconds, plus key on-screen text if essential. Do not summarize.$rangeHint"
         try {
-            val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 16384)
-            val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 16384)
-            val prompt: Content = content {
-                fileData(videoUrl, mimeType)
-                text("Extract a full verbatim transcript of everything spoken in this video in its original spoken language (user language: $languageName). Include [MM:SS] timestamps.$rangeHint")
-            }
-            return runStreamWithUnaryFallback(
-                primary = primary,
-                fallback = fallback,
-                primaryTimeoutMs = 80_000L,
-                fallbackTimeoutMs = 100_000L,
-                streamCall = { model ->
-                    val accumulated = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) accumulated.append(delta)
-                    }
-                    accumulated.toString().trim()
-                },
-                unaryFallbackCall = { model ->
-                    model.generateContent(prompt).text?.trim().orEmpty()
+            return withAppCheckRetry {
+                val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, sys, 16384)
+                val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, sys, 16384)
+                val prompt: Content = content {
+                    fileData(videoUrl, mimeType)
+                    text("Extract a full verbatim transcript of everything spoken in this video in its original spoken language (user language: $languageName). Include [MM:SS] timestamps.$rangeHint")
                 }
-            )
+                runStreamWithUnaryFallback(
+                    primary = primary,
+                    fallback = fallback,
+                    primaryTimeoutMs = 80_000L,
+                    fallbackTimeoutMs = 100_000L,
+                    streamCall = { model ->
+                        val accumulated = StringBuilder()
+                        model.generateContentStream(prompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) accumulated.append(delta)
+                        }
+                        accumulated.toString().trim()
+                    },
+                    unaryFallbackCall = { model ->
+                        model.generateContent(prompt).text?.trim().orEmpty()
+                    }
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AiApiException) {

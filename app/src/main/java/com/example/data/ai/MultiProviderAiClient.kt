@@ -196,6 +196,66 @@ class MultiProviderAiClient(
         }
     }
 
+    suspend fun chatWithContext(
+        settings: ApiSettings,
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userMessage: String,
+        maxOutputTokens: Int = 4096,
+        onStreamDelta: (String) -> Unit = {}
+    ): String = withContext(Dispatchers.IO) {
+        ensureNetworkAvailable()
+        if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            return@withContext try {
+                firebaseAi.chatWithContext(
+                    systemPrompt = systemPrompt,
+                    history = history,
+                    userMessage = userMessage,
+                    maxOutputTokens = maxOutputTokens,
+                    onStreamDelta = onStreamDelta
+                )
+            } catch (e: AiApiException) {
+                val fallbackProvider = if (shouldTryFallbackProvider(e)) {
+                    findSavedFallbackProvider(settings, requireVision = false)
+                } else null
+                if (fallbackProvider != null) {
+                    val fbSettings = settings.copy(activeProvider = fallbackProvider)
+                    val reply = when (fallbackProvider) {
+                        AiProviderType.GEMINI -> callGeminiChat(fbSettings, systemPrompt, history, userMessage, maxOutputTokens)
+                        else -> callOpenAiCompatibleChat(fbSettings, systemPrompt, history, userMessage, maxOutputTokens)
+                    }
+                    onStreamDelta(reply)
+                    reply
+                } else {
+                    throw e
+                }
+            }
+        }
+        if (!settings.hasValidKeyOrLocal) {
+            throw AiApiException(
+                "لم يتم ضبط مفتاح API للمزود ${settings.activeProvider.displayNameAr}. أضف مفتاحك في الإعدادات أو فعّل «Gemini المدمج».",
+                isQuotaOrAuth = true
+            )
+        }
+        val reply = when (settings.activeProvider) {
+            AiProviderType.BUILT_IN_GEMINI -> firebaseAi.chatWithContext(
+                systemPrompt,
+                history,
+                userMessage,
+                maxOutputTokens,
+                onStreamDelta
+            )
+            AiProviderType.GEMINI -> callGeminiChat(settings, systemPrompt, history, userMessage, maxOutputTokens)
+            AiProviderType.OPENROUTER,
+            AiProviderType.DEEPSEEK,
+            AiProviderType.CUSTOM -> callOpenAiCompatibleChat(settings, systemPrompt, history, userMessage, maxOutputTokens)
+        }
+        if (settings.activeProvider != AiProviderType.BUILT_IN_GEMINI) {
+            onStreamDelta(reply)
+        }
+        reply
+    }
+
     suspend fun extractTextFromImage(
         settings: ApiSettings,
         jpegBytes: ByteArray
@@ -680,6 +740,140 @@ class MultiProviderAiClient(
         } else {
             messages.put(JSONObject().put("role", "user").put("content", userPrompt))
         }
+
+        val payload = JSONObject().apply {
+            put("model", settings.effectiveModel)
+            put("messages", messages)
+            put("temperature", 0.35)
+            put("max_tokens", maxOutputTokens)
+        }
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+
+        if (settings.effectiveApiKey.isNotEmpty()) {
+            reqBuilder.addHeader("Authorization", "Bearer ${settings.effectiveApiKey}")
+        }
+        if (settings.activeProvider == AiProviderType.OPENROUTER) {
+            reqBuilder.addHeader("HTTP-Referer", "https://mulakhis.app")
+            reqBuilder.addHeader("X-Title", "Mulakhis Book Summarizer")
+        }
+
+        return executeRequest(reqBuilder.build(), settings.activeProvider) { bodyStr ->
+            val root = JSONObject(bodyStr)
+            val choices = root.optJSONArray("choices")
+            if (choices == null || choices.length() == 0) {
+                throw AiApiException("استجابة فارغة من الخادم (${settings.effectiveModel}).")
+            }
+            val msgObj = choices.getJSONObject(0).optJSONObject("message")
+            val content = msgObj?.optString("content", "").orEmpty().trim()
+            if (content.isEmpty()) {
+                val reasoning = msgObj?.optString("reasoning_content", "").orEmpty().trim()
+                if (reasoning.isNotEmpty()) return@executeRequest reasoning
+                throw AiApiException("لم يُعد الموديل نصاً في حقل الاستجابة.")
+            }
+            content
+        }
+    }
+
+    private fun callGeminiChat(
+        settings: ApiSettings,
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userMessage: String,
+        maxOutputTokens: Int
+    ): String {
+        val model = settings.effectiveModel.removePrefix("models/")
+        val base = settings.effectiveBaseUrl.trimEnd('/')
+        val url = "$base/models/$model:generateContent"
+
+        val contents = JSONArray()
+        history.filter { it.second.isNotBlank() }.takeLast(16).forEach { (isUser, text) ->
+            contents.put(
+                JSONObject()
+                    .put("role", if (isUser) "user" else "model")
+                    .put("parts", JSONArray().put(JSONObject().put("text", text)))
+            )
+        }
+        contents.put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+        )
+
+        val payload = JSONObject().apply {
+            if (systemPrompt.isNotBlank()) {
+                put(
+                    "system_instruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemPrompt))
+                    )
+                )
+            }
+            put("contents", contents)
+            put(
+                "generationConfig",
+                JSONObject()
+                    .put("temperature", 0.35)
+                    .put("maxOutputTokens", maxOutputTokens)
+            )
+        }
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-goog-api-key", settings.effectiveApiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        return executeRequest(request, settings.activeProvider) { bodyStr ->
+            val root = JSONObject(bodyStr)
+            val candidates = root.optJSONArray("candidates")
+            if (candidates == null || candidates.length() == 0) {
+                val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason").orEmpty()
+                if (blockReason.isNotBlank()) {
+                    throw AiApiException("رفض المزود معالجة هذه الرسالة بسبب سياسات الأمان ($blockReason).")
+                }
+                throw AiApiException("لم يُعد Gemini أي رد لهذه الرسالة.")
+            }
+            val contentParts = candidates.getJSONObject(0)
+                .optJSONObject("content")
+                ?.optJSONArray("parts")
+            val sb = StringBuilder()
+            if (contentParts != null) {
+                for (i in 0 until contentParts.length()) {
+                    val part = contentParts.getJSONObject(i)
+                    if (part.optBoolean("thought", false)) continue
+                    sb.append(part.optString("text", ""))
+                }
+            }
+            sb.toString().trim().ifEmpty {
+                throw AiApiException("لم يُعد Gemini أي رد لهذه الرسالة.")
+            }
+        }
+    }
+
+    private fun callOpenAiCompatibleChat(
+        settings: ApiSettings,
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userMessage: String,
+        maxOutputTokens: Int
+    ): String {
+        val base = settings.effectiveBaseUrl.trimEnd('/')
+        val url = if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+
+        val messages = JSONArray()
+        if (systemPrompt.isNotBlank()) {
+            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        }
+        history.filter { it.second.isNotBlank() }.takeLast(16).forEach { (isUser, text) ->
+            messages.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text))
+        }
+        messages.put(JSONObject().put("role", "user").put("content", userMessage))
 
         val payload = JSONObject().apply {
             put("model", settings.effectiveModel)

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.mulakhis.kqvtrm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 8
-    versionName = "3.7"
+    versionCode = 9
+    versionName = "3.8"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

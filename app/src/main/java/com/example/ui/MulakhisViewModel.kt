@@ -16,6 +16,7 @@ import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppTab
+import com.example.data.model.ChatMessage
 import com.example.data.model.ConnectionTestState
 import com.example.data.model.DocumentChunk
 import com.example.data.model.DocumentFormat
@@ -69,7 +70,7 @@ data class MainUiState(
     val errorMessage: String? = null,
     val activeResult: ActiveSummaryResult? = null,
     val snackbarMessage: String? = null,
-    // Video summarization state (YouTube, TikTok, Instagram)
+    // Video summarization state (YouTube, TikTok, Instagram, Facebook, X)
     val videoPlatform: VideoPlatform = VideoPlatform.YOUTUBE,
     val videoSearchQuery: String = "",
     val videoSearchResults: List<VideoItem> = emptyList(),
@@ -81,6 +82,10 @@ data class MainUiState(
     val videoUseTimeRange: Boolean = false,
     val videoStartMin: String = "",
     val videoEndMin: String = "",
+    val videoWordCounts: Map<String, Int> = emptyMap(),
+    val videoSourceNotes: Map<String, String> = emptyMap(),
+    val videoHasRealTranscript: Map<String, Boolean> = emptyMap(),
+    val isCheckingVideoWords: Boolean = false,
     // Web summarization state (single or multiple websites)
     val webSearchQuery: String = "",
     val webSearchResults: List<WebPageItem> = emptyList(),
@@ -88,7 +93,16 @@ data class MainUiState(
     val isSearchingWeb: Boolean = false,
     val webLinksInput: String = "",
     val webQueue: List<WebPageItem> = emptyList(),
-    val webError: String? = null
+    val webError: String? = null,
+    val webWordCounts: Map<String, Int> = emptyMap(),
+    val webSourceNotes: Map<String, String> = emptyMap(),
+    val isCheckingWebWords: Boolean = false,
+    // Grounded Chat with Summary & Sources
+    val showChatSheet: Boolean = false,
+    val chatMessages: List<ChatMessage> = emptyList(),
+    val chatInput: String = "",
+    val isChatStreaming: Boolean = false,
+    val chatError: String? = null
 ) {
     val activeDocuments: List<ParsedDocument>
         get() = loadedDocuments.filter { it.id in activeDocumentIds }
@@ -118,6 +132,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var activeJob: Job? = null
+    private var chatJob: Job? = null
     private var lastSummarizedDoc: ParsedDocument? = null
     private var lastSummarizedChunks: List<DocumentChunk> = emptyList()
     private var lastSummarizedScopeLabel: String = ""
@@ -1035,15 +1050,21 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     sourceWords = result.sourceWords,
                     chunksProcessed = result.chunksProcessed,
                     usedMapReduce = result.usedMapReduce,
-                    createdAtMillis = result.createdAtMillis
+                    createdAtMillis = result.createdAtMillis,
+                    sourceContext = result.sourceContext
                 )
             )
 
+            chatJob?.cancel()
             _uiState.update {
                 it.copy(
                     isBusy = false,
                     pipelineProgress = PipelineProgress(),
                     activeResult = result.copy(localId = savedId),
+                    chatMessages = emptyList(),
+                    chatInput = "",
+                    chatError = null,
+                    showChatSheet = false,
                     snackbarMessage = "تم إنشاء الملخص وحفظه في المكتبة المحلية"
                 )
             }
@@ -1078,6 +1099,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
             .getOrDefault(SummaryStyle.BULLET_POINTS)
         val length = runCatching { SummaryLength.valueOf(entity.lengthName) }
             .getOrDefault(SummaryLength.MEDIUM)
+        chatJob?.cancel()
         _uiState.update {
             it.copy(
                 activeResult = ActiveSummaryResult(
@@ -1094,14 +1116,20 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     sourceWords = entity.sourceWords,
                     chunksProcessed = entity.chunksProcessed,
                     createdAtMillis = entity.createdAtMillis,
-                    usedMapReduce = entity.usedMapReduce
-                )
+                    usedMapReduce = entity.usedMapReduce,
+                    sourceContext = entity.sourceContext
+                ),
+                chatMessages = emptyList(),
+                chatInput = "",
+                chatError = null,
+                showChatSheet = false
             )
         }
     }
 
     fun closeActiveResult() {
-        _uiState.update { it.copy(activeResult = null) }
+        chatJob?.cancel()
+        _uiState.update { it.copy(activeResult = null, showChatSheet = false, isChatStreaming = false) }
     }
 
     fun deleteSavedSummary(entity: SummaryEntity) {
@@ -1113,6 +1141,143 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun canResummarizeSameScope(): Boolean {
         return lastSummarizedDoc != null && lastSummarizedChunks.isNotEmpty()
+    }
+
+    // --- Grounded Chat with Summary & Sources ---
+
+    fun openChat() {
+        _uiState.update { it.copy(showChatSheet = true, chatError = null) }
+    }
+
+    fun closeChat() {
+        _uiState.update { it.copy(showChatSheet = false) }
+    }
+
+    fun updateChatInput(text: String) {
+        _uiState.update { it.copy(chatInput = text) }
+    }
+
+    fun clearChat() {
+        chatJob?.cancel()
+        _uiState.update {
+            it.copy(chatMessages = emptyList(), chatInput = "", chatError = null, isChatStreaming = false)
+        }
+    }
+
+    fun sendChatMessage(overridePrompt: String? = null) {
+        val state = _uiState.value
+        val result = state.activeResult ?: return
+        val userText = (overridePrompt ?: state.chatInput).trim()
+        if (userText.isEmpty() || state.isChatStreaming) return
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update { it.copy(showSettingsSheet = true) }
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val userMsg = ChatMessage(id = "u_$now", isUser = true, text = userText, timestampMillis = now)
+        val assistantId = "a_${now + 1}"
+        val priorHistory = state.chatMessages
+            .filter { !it.isError && it.text.isNotBlank() }
+            .takeLast(12)
+            .map { it.isUser to it.text }
+
+        val boundedSummary = result.markdownContent.take(15_000)
+        val boundedSource = result.sourceContext.take(45_000)
+        val sourceSection = if (boundedSource.isNotBlank()) {
+            "\n\n### Extracted Source Text (${result.sourceWords} words):\n$boundedSource"
+        } else {
+            "\n\n(Note: Full raw source text was not stored with this older saved summary; answer strictly based on the summary below.)"
+        }
+
+        val systemPrompt = """
+            You are an accurate, grounded assistant helping the user explore and ask questions about a specific summary and its original source(s).
+            Always answer in ${settings.appLanguage.aiLanguageName}.
+            Rules:
+            - Ground every answer strictly in the Summary and Extracted Source Text provided below.
+            - If the answer is not supported by the summary or source text, say clearly that it is not mentioned in the provided source/summary.
+            - When useful, quote or point out the specific section, timestamp, or detail from the source.
+            - Keep answers clear, well-structured (short paragraphs or bullet points in Markdown), and helpful.
+
+            ### Document Title: ${result.documentTitle}
+            ### Format / Scope: ${result.formatLabel} • ${result.scopeLabel}
+            ### Generated Summary:
+            $boundedSummary$sourceSection
+        """.trimIndent()
+
+        _uiState.update {
+            it.copy(
+                chatMessages = it.chatMessages + userMsg,
+                chatInput = if (overridePrompt == null) "" else it.chatInput,
+                isChatStreaming = true,
+                chatError = null
+            )
+        }
+
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            try {
+                val reply = aiClient.chatWithContext(
+                    settings = settings,
+                    systemPrompt = systemPrompt,
+                    history = priorHistory,
+                    userMessage = userText,
+                    maxOutputTokens = 4096,
+                    onStreamDelta = { partial ->
+                        _uiState.update { st ->
+                            val existingIdx = st.chatMessages.indexOfFirst { it.id == assistantId }
+                            val updatedMsg = ChatMessage(
+                                id = assistantId,
+                                isUser = false,
+                                text = partial,
+                                timestampMillis = System.currentTimeMillis()
+                            )
+                            val updatedList = if (existingIdx >= 0) {
+                                st.chatMessages.toMutableList().apply { set(existingIdx, updatedMsg) }
+                            } else {
+                                st.chatMessages + updatedMsg
+                            }
+                            st.copy(chatMessages = updatedList)
+                        }
+                    }
+                )
+                _uiState.update { st ->
+                    val existingIdx = st.chatMessages.indexOfFirst { it.id == assistantId }
+                    val finalMsg = ChatMessage(
+                        id = assistantId,
+                        isUser = false,
+                        text = reply,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                    val updatedList = if (existingIdx >= 0) {
+                        st.chatMessages.toMutableList().apply { set(existingIdx, finalMsg) }
+                    } else {
+                        st.chatMessages + finalMsg
+                    }
+                    st.copy(chatMessages = updatedList, isChatStreaming = false)
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isChatStreaming = false) }
+                throw ce
+            } catch (e: Exception) {
+                val errText = e.message ?: "تعذر إرسال الرسالة الآن."
+                _uiState.update { st ->
+                    val filtered = st.chatMessages.filterNot { it.id == assistantId }
+                    st.copy(
+                        chatMessages = filtered + ChatMessage(
+                            id = assistantId,
+                            isUser = false,
+                            text = errText,
+                            timestampMillis = System.currentTimeMillis(),
+                            isError = true
+                        ),
+                        isChatStreaming = false,
+                        chatError = errText
+                    )
+                }
+            }
+        }
     }
 
     // --- Video Search, Queue & Summarization (YouTube, TikTok, Instagram) ---
@@ -1230,12 +1395,69 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun removeVideoFromQueue(compositeKey: String) {
         _uiState.update { st ->
-            st.copy(videoQueue = st.videoQueue.filterNot { "${it.platform.name}:${it.id}" == compositeKey })
+            st.copy(
+                videoQueue = st.videoQueue.filterNot { "${it.platform.name}:${it.id}" == compositeKey },
+                videoWordCounts = st.videoWordCounts - compositeKey,
+                videoSourceNotes = st.videoSourceNotes - compositeKey,
+                videoHasRealTranscript = st.videoHasRealTranscript - compositeKey
+            )
         }
     }
 
     fun clearVideoQueue() {
-        _uiState.update { it.copy(videoQueue = emptyList(), videoError = null) }
+        _uiState.update {
+            it.copy(
+                videoQueue = emptyList(),
+                videoWordCounts = emptyMap(),
+                videoSourceNotes = emptyMap(),
+                videoHasRealTranscript = emptyMap(),
+                videoError = null
+            )
+        }
+    }
+
+    fun checkSelectedVideoWordCounts() {
+        val state = _uiState.value
+        val queue = state.videoQueue
+        if (queue.isEmpty() || state.isCheckingVideoWords) return
+        val startMinArg = if (state.videoUseTimeRange) state.videoStartMin.toIntOrNull() else null
+        val endMinArg = if (state.videoUseTimeRange) state.videoEndMin.toIntOrNull() else null
+        val langCode = state.settings.appLanguage.code
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingVideoWords = true, videoError = null) }
+            try {
+                queue.forEach { video ->
+                    val key = "${video.platform.name}:${video.id}"
+                    val fetched = try {
+                        VideoService.previewWordCount(
+                            item = video,
+                            preferredLangCode = langCode,
+                            startMinute = startMinArg,
+                            endMinute = endMinArg
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (fetched != null) {
+                        val note = fetched.transcriptSource.ifBlank {
+                            if (fetched.hasRealTranscript) "Transcript" else "Metadata"
+                        }
+                        _uiState.update { st ->
+                            st.copy(
+                                videoWordCounts = st.videoWordCounts + (key to fetched.wordCount),
+                                videoSourceNotes = st.videoSourceNotes + (key to note),
+                                videoHasRealTranscript = st.videoHasRealTranscript + (key to fetched.hasRealTranscript)
+                            )
+                        }
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isCheckingVideoWords = false) }
+            }
+        }
     }
 
     fun summarizeSelectedVideos() {
@@ -1351,6 +1573,17 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
                     if (fetched != null && fetched.extractedText.isNotBlank()) {
                         succeededVideos++
+                        val key = "${video.platform.name}:${video.id}"
+                        val srcLabel = fetched.transcriptSource.ifBlank {
+                            if (fetched.hasRealTranscript) "Transcript" else "Metadata"
+                        }
+                        _uiState.update { st ->
+                            st.copy(
+                                videoWordCounts = st.videoWordCounts + (key to fetched.wordCount),
+                                videoSourceNotes = st.videoSourceNotes + (key to srcLabel),
+                                videoHasRealTranscript = st.videoHasRealTranscript + (key to fetched.hasRealTranscript)
+                            )
+                        }
                         if (!fetched.hasRealTranscript && fetched.note.isNotBlank()) {
                             missingTranscriptNotes.add("${video.platform.displayName}: ${fetched.item.title.take(28)}")
                         }
@@ -1513,11 +1746,56 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeWebFromQueue(url: String) {
-        _uiState.update { st -> st.copy(webQueue = st.webQueue.filterNot { it.url == url }) }
+        _uiState.update { st ->
+            st.copy(
+                webQueue = st.webQueue.filterNot { it.url == url },
+                webWordCounts = st.webWordCounts - url,
+                webSourceNotes = st.webSourceNotes - url
+            )
+        }
     }
 
     fun clearWebQueue() {
-        _uiState.update { it.copy(webQueue = emptyList(), webError = null) }
+        _uiState.update {
+            it.copy(
+                webQueue = emptyList(),
+                webWordCounts = emptyMap(),
+                webSourceNotes = emptyMap(),
+                webError = null
+            )
+        }
+    }
+
+    fun checkSelectedWebWordCounts() {
+        val state = _uiState.value
+        val queue = state.webQueue
+        if (queue.isEmpty() || state.isCheckingWebWords) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingWebWords = true, webError = null) }
+            try {
+                queue.forEach { page ->
+                    val fetched = try {
+                        WebService.fetchWebPageContent(page)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (fetched != null) {
+                        val note = if (fetched.usedReaderFallback) "Reader" else "HTML"
+                        _uiState.update { st ->
+                            st.copy(
+                                webWordCounts = st.webWordCounts + (page.url to fetched.wordCount),
+                                webSourceNotes = st.webSourceNotes + (page.url to note)
+                            )
+                        }
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isCheckingWebWords = false) }
+            }
+        }
     }
 
     fun summarizeSelectedWebPages() {
@@ -1572,6 +1850,13 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     }
                     if (fetched != null && fetched.extractedText.isNotBlank()) {
                         succeeded++
+                        val note = if (fetched.usedReaderFallback) "Reader" else "HTML"
+                        _uiState.update { st ->
+                            st.copy(
+                                webWordCounts = st.webWordCounts + (page.url to fetched.wordCount),
+                                webSourceNotes = st.webSourceNotes + (page.url to note)
+                            )
+                        }
                         val (parts, _) = TextChunker.splitTextIntoChunks(fetched.extractedText, settings.maxChunkWords)
                         parts.forEach { part ->
                             combinedChunks.add(

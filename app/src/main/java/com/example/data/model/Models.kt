@@ -423,6 +423,14 @@ sealed interface ConnectionTestState {
     data class Error(val message: String, val isRateLimitOrQuota: Boolean = false) : ConnectionTestState
 }
 
+data class ChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val isError: Boolean = false
+)
+
 data class ActiveSummaryResult(
     val localId: Long? = null,
     val documentTitle: String,
@@ -441,5 +449,6 @@ data class ActiveSummaryResult(
     val targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
     val targetSizeValue: String = "",
     val targetSizeLabel: String = "",
-    val outputMode: OutputMode = OutputMode.SUMMARIZE
+    val outputMode: OutputMode = OutputMode.SUMMARIZE,
+    val sourceContext: String = ""
 )

@@ -362,7 +362,10 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             targetSizeUnit = targetSizeUnit,
             targetSizeValue = if (rawSizeLabel.isNotEmpty()) targetSizeValue.trim() else "",
             targetSizeLabel = targetSizeLabel,
-            outputMode = outputMode
+            outputMode = outputMode,
+            sourceContext = sourceContextForExpansion.trim().let {
+                if (it.length > 100_000) it.take(100_000) else it
+            }
         )
     }
 

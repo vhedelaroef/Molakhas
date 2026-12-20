@@ -6,7 +6,9 @@ enum class VideoPlatform(
 ) {
     YOUTUBE("YouTube", 0xFFFF0033),
     TIKTOK("TikTok", 0xFF25F4EE),
-    INSTAGRAM("Instagram", 0xFFE1306C)
+    INSTAGRAM("Instagram", 0xFFE1306C),
+    FACEBOOK("Facebook", 0xFF1877F2),
+    X("X", 0xFFE7E9EA)
 }
 
 data class VideoItem(
@@ -26,5 +28,7 @@ data class FetchedVideoContent(
     val item: VideoItem,
     val extractedText: String,
     val hasRealTranscript: Boolean,
+    val wordCount: Int = 0,
+    val transcriptSource: String = "",
     val note: String = ""
 )

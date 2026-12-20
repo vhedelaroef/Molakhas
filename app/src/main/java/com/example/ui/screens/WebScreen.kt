@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -47,6 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
@@ -101,6 +103,9 @@ fun WebScreen(
     selectedStyle: SummaryStyle,
     targetSizeUnit: TargetSizeUnit,
     targetSizeValue: String,
+    webWordCounts: Map<String, Int>,
+    webSourceNotes: Map<String, String>,
+    isCheckingWordCounts: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onLinksInputChange: (String) -> Unit,
@@ -108,6 +113,7 @@ fun WebScreen(
     onToggleInQueue: (WebPageItem) -> Unit,
     onRemoveFromQueue: (String) -> Unit,
     onClearQueue: () -> Unit,
+    onCheckWordCounts: () -> Unit,
     onDismissError: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onSummarizeWeb: () -> Unit,
@@ -289,12 +295,16 @@ fun WebScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 webQueue.forEach { page ->
+                                    val wc = webWordCounts[page.url]
+                                    val note = webSourceNotes[page.url].orEmpty()
+                                    val suffix = if (wc != null) " • $wc w" else ""
                                     InputChip(
                                         selected = true,
                                         onClick = { if (!isBusy) onRemoveFromQueue(page.url) },
                                         label = {
                                             Text(
-                                                text = page.domain.ifBlank { page.title }.take(24),
+                                                text = page.domain.ifBlank { page.title }.take(22) + suffix +
+                                                    if (note.isNotBlank() && wc != null) " ($note)" else "",
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -308,6 +318,53 @@ fun WebScreen(
                                         ),
                                         modifier = Modifier.height(48.dp)
                                     )
+                                }
+                            }
+
+                            val totalWebWords = remember(webQueue, webWordCounts) {
+                                webQueue.sumOf { webWordCounts[it.url] ?: 0 }
+                            }
+                            val hasAnyWebCount = remember(webQueue, webWordCounts) {
+                                webQueue.any { webWordCounts.containsKey(it.url) }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onCheckWordCounts,
+                                    enabled = !isBusy && !isCheckingWordCounts,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("web_check_word_counts_button")
+                                ) {
+                                    if (isCheckingWordCounts) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.checkingWordCounts, maxLines = 1)
+                                    } else {
+                                        Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.checkWordCounts, maxLines = 1)
+                                    }
+                                }
+                                if (hasAnyWebCount) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = strings.totalExtractedWordsLabel(totalWebWords),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
 

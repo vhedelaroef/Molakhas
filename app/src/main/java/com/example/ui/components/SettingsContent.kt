@@ -51,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,12 +65,15 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.getAppCheckDiagnostics
 import com.example.data.ai.isFirebaseInitialized
+import com.example.data.ai.probeAppCheckToken
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.AppLanguage
 import com.example.data.model.ConnectionTestState
 import com.example.ui.i18n.LocalAppStrings
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -94,6 +98,10 @@ fun SettingsContent(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+    val appCheckDiag = remember(context, active) { getAppCheckDiagnostics(context) }
+    val diagScope = rememberCoroutineScope()
+    var appCheckProbeMsg by remember { mutableStateOf<String?>(null) }
+    var isProbingAppCheck by remember { mutableStateOf(false) }
     var showKey by remember(active) { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -172,6 +180,81 @@ fun SettingsContent(
                                 .height(48.dp)
                                 .testTag("lang_chip_${lang.code}")
                         )
+                    }
+                }
+            }
+        }
+
+        // Live Firebase / App Check diagnostics card when Built-in Gemini is selected
+        if (active == AiProviderType.BUILT_IN_GEMINI && firebaseReady) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "تشخيص Firebase App Check",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "المشروع: ${appCheckDiag.projectId} • المزود: ${appCheckDiag.providerMode}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "مفتاح reCAPTCHA: ${if (appCheckDiag.hasRecaptchaKey) "موجود ✓" else "مفقود ✕"} • الحزمة: ${appCheckDiag.packageName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!appCheckProbeMsg.isNullOrBlank()) {
+                        Text(
+                            text = appCheckProbeMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (appCheckProbeMsg?.startsWith("✓") == true) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isProbingAppCheck = true
+                            appCheckProbeMsg = null
+                            diagScope.launch {
+                                val res = probeAppCheckToken(forceRefresh = true)
+                                appCheckProbeMsg = if (res.isSuccess) {
+                                    "✓ تم الحصول على رمز App Check صالح بنجاح."
+                                } else {
+                                    val err = res.exceptionOrNull()?.localizedMessage ?: "خطأ غير معروف"
+                                    "✕ فشل إصدار الرمز: $err"
+                                }
+                                isProbingAppCheck = false
+                            }
+                        },
+                        enabled = !isProbingAppCheck,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("probe_appcheck_button")
+                    ) {
+                        if (isProbingAppCheck) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("جارٍ فحص رمز App Check...")
+                        } else {
+                            Text("تجديد وفحص رمز App Check")
+                        }
                     }
                 }
             }

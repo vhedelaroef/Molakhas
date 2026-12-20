@@ -66,14 +66,24 @@ object VideoService {
         Regex("""(?:youtube\.com/watch\?.*?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/embed/|youtube\.com/live/)([A-Za-z0-9_-]{11})"""),
         Regex("""[?&]v=([A-Za-z0-9_-]{11})""")
     )
-    private val IG_CODE_REGEX = Regex("""instagram\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val IG_CODE_REGEX = Regex("""instagram\.com/(?:reel|reels|p|tv|share/reel|share/p|share)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
     private val TIKTOK_VIDEO_REGEX = Regex("""tiktok\.com/@[^/]+/video/(\d+)""", RegexOption.IGNORE_CASE)
+    private val FB_ID_REGEX = Regex("""(?:facebook\.com/(?:reel|reels|watch/?\?v=|videos/|[^/]+/videos/|share/v/|share/r/|share/p/|[^/]+/posts/|permalink\.php\?story_fbid=)|fb\.watch/)([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
+    private val X_STATUS_REGEX = Regex("""(?:x\.com|twitter\.com)/([^/\s?]+)/status/(\d+)""", RegexOption.IGNORE_CASE)
     private val DDG_RESULT_REGEX = Regex(
         """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
+    private val DDG_LITE_RESULT_REGEX = Regex(
+        """<a[^>]*class=['"]result-link['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
     private val DDG_SNIPPET_REGEX = Regex(
-        """<a[^>]*class="result__snippet"[^>]*>(.*?)</a>""",
+        """<(?:a|td)[^>]*class=['"]result[-_]snippet['"][^>]*>(.*?)</(?:a|td)>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val BING_RESULT_REGEX = Regex(
+        """<li[^>]*class="b_algo"[^>]*>.*?<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?(?:<p[^>]*>(.*?)</p>)?""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val XML_TEXT_REGEX = Regex("""<text\s+start="([^"]+)"[^>]*>(.*?)</text>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
@@ -89,17 +99,74 @@ object VideoService {
         if (trimmed.isEmpty()) return@withContext emptyList()
         when (platform) {
             VideoPlatform.YOUTUBE -> searchYouTube(trimmed, languageCode)
-            VideoPlatform.TIKTOK -> searchDuckDuckGo(
+            VideoPlatform.TIKTOK -> searchWithFallbackQueries(
                 platform = VideoPlatform.TIKTOK,
-                siteQuery = "site:tiktok.com $trimmed",
-                filter = { url -> url.contains("tiktok.com/", ignoreCase = true) && (url.contains("/video/") || url.contains("vm.tiktok.com") || url.contains("vt.tiktok.com")) }
+                queries = listOf(
+                    "site:tiktok.com/@ $trimmed",
+                    "site:tiktok.com $trimmed",
+                    "tiktok video $trimmed"
+                ),
+                filter = { url ->
+                    url.contains("tiktok.com/", ignoreCase = true) &&
+                        (url.contains("/video/") || url.contains("vm.tiktok.com") || url.contains("vt.tiktok.com"))
+                }
             )
-            VideoPlatform.INSTAGRAM -> searchDuckDuckGo(
+            VideoPlatform.INSTAGRAM -> searchWithFallbackQueries(
                 platform = VideoPlatform.INSTAGRAM,
-                siteQuery = "(site:instagram.com/reel OR site:instagram.com/p) $trimmed",
-                filter = { url -> IG_CODE_REGEX.containsMatchIn(url) }
+                queries = listOf(
+                    "site:instagram.com/reel $trimmed",
+                    "site:instagram.com/p $trimmed",
+                    "site:instagram.com $trimmed",
+                    "instagram reel $trimmed"
+                ),
+                filter = { url ->
+                    val lower = url.lowercase()
+                    lower.contains("instagram.com/") &&
+                        !lower.contains("/explore/") &&
+                        !lower.contains("/accounts/") &&
+                        !lower.contains("/legal/") &&
+                        !lower.contains("/about/") &&
+                        IG_CODE_REGEX.containsMatchIn(url)
+                }
+            )
+            VideoPlatform.FACEBOOK -> searchWithFallbackQueries(
+                platform = VideoPlatform.FACEBOOK,
+                queries = listOf(
+                    "site:facebook.com/reel $trimmed",
+                    "site:facebook.com/watch $trimmed",
+                    "site:facebook.com/videos $trimmed",
+                    "site:facebook.com $trimmed",
+                    "facebook video $trimmed"
+                ),
+                filter = { url -> isValidFacebookContentUrl(url) }
+            )
+            VideoPlatform.X -> searchWithFallbackQueries(
+                platform = VideoPlatform.X,
+                queries = listOf(
+                    "site:x.com $trimmed status",
+                    "site:twitter.com $trimmed status",
+                    "site:x.com $trimmed",
+                    "site:twitter.com $trimmed"
+                ),
+                filter = { url -> X_STATUS_REGEX.containsMatchIn(url) }
             )
         }
+    }
+
+    private fun isValidFacebookContentUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        if (lower.contains("fb.watch/")) return true
+        if (!lower.contains("facebook.com/")) return false
+        val blocked = listOf("/login", "/help/", "/policies", "/privacy", "/terms", "/sharer", "/plugins/", "/marketplace", "/events/", "/gaming/", "/settings")
+        if (blocked.any { lower.contains(it) }) return false
+        return lower.contains("/reel/") ||
+            lower.contains("/reels/") ||
+            lower.contains("/watch") ||
+            lower.contains("/videos/") ||
+            lower.contains("/share/") ||
+            lower.contains("/posts/") ||
+            lower.contains("story_fbid=") ||
+            FB_ID_REGEX.containsMatchIn(url)
     }
 
     fun extractUrlsFromText(
@@ -112,18 +179,20 @@ object VideoService {
 
         found.forEach { rawUrl ->
             val platform = detectPlatform(rawUrl) ?: defaultPlatform
-            val cleanUrl = rawUrl.trim()
+            val cleanUrl = normalizeVideoUrl(platform, rawUrl.trim())
             val id = buildStableId(platform, cleanUrl)
             if (seen.add("${platform.name}:$id")) {
                 val thumb = if (platform == VideoPlatform.YOUTUBE) {
                     extractYouTubeId(cleanUrl)?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }.orEmpty()
                 } else ""
+                val author = extractAuthorFromUrl(platform, cleanUrl)
                 items.add(
                     VideoItem(
                         id = id,
                         platform = platform,
                         title = defaultTitleForUrl(platform, id, cleanUrl),
                         url = cleanUrl,
+                        author = author,
                         thumbnailUrl = thumb
                     )
                 )
@@ -133,11 +202,30 @@ object VideoService {
     }
 
     /**
-     * Fetches real video content:
-     * 1) Public captions/transcript (fast & exact when present)
+     * Lightweight real extraction (captions / public post text / metadata) without calling AI speech-to-text,
+     * used to inspect extracted word counts before or alongside summarizing.
+     */
+    suspend fun previewWordCount(
+        item: VideoItem,
+        preferredLangCode: String = "en",
+        startMinute: Int? = null,
+        endMinute: Int? = null
+    ): FetchedVideoContent = fetchVideoContent(
+        item = item,
+        preferredLangCode = preferredLangCode,
+        startMinute = startMinute,
+        endMinute = endMinute,
+        audioTranscriber = null,
+        youtubeUrlTranscriber = null,
+        onStatus = {}
+    )
+
+    /**
+     * Fetches real video/post content:
+     * 1) Public captions/transcript or official public post API (X oEmbed / FxTwitter)
      * 2) Automatic real audio/video stream extraction + AI Speech-to-Text transcription
      * 3) For YouTube, direct Gemini URL transcription fallback if audio stream cannot be downloaded
-     * 4) Honest metadata/description fallback only if all transcript routes fail
+     * 4) Honest metadata/description/reader fallback only if all transcript routes fail
      */
     suspend fun fetchVideoContent(
         item: VideoItem,
@@ -173,6 +261,18 @@ object VideoService {
                 onStatus = onStatus
             )
             VideoPlatform.INSTAGRAM -> fetchInstagramContent(
+                item = item,
+                maxAudioBytes = safeMaxAudioBytes,
+                audioTranscriber = audioTranscriber,
+                onStatus = onStatus
+            )
+            VideoPlatform.FACEBOOK -> fetchFacebookContent(
+                item = item,
+                maxAudioBytes = safeMaxAudioBytes,
+                audioTranscriber = audioTranscriber,
+                onStatus = onStatus
+            )
+            VideoPlatform.X -> fetchXContent(
                 item = item,
                 maxAudioBytes = safeMaxAudioBytes,
                 audioTranscriber = audioTranscriber,
@@ -458,20 +558,27 @@ object VideoService {
             sb.appendLine()
             sb.appendLine("Transcript ($transcriptSource):")
             sb.appendLine(transcriptText)
+            val fullText = sb.toString().trim()
+            val realWords = countWords(transcriptText)
             FetchedVideoContent(
                 item = updatedItem,
-                extractedText = sb.toString().trim(),
+                extractedText = fullText,
                 hasRealTranscript = true,
+                wordCount = realWords,
+                transcriptSource = transcriptSource,
                 note = "Source: $transcriptSource"
             )
         } else {
             sb.appendLine()
             sb.appendLine("[NOTE: Neither public captions nor AI audio transcription succeeded (${aiNote.ifBlank { "unavailable" }}). Content above uses real metadata and description only.]")
             val hasUsefulInfo = description.isNotBlank() || !title.startsWith("YouTube Video")
+            val fullText = if (hasUsefulInfo) sb.toString().trim() else ""
             FetchedVideoContent(
                 item = updatedItem,
-                extractedText = if (hasUsefulInfo) sb.toString().trim() else "",
+                extractedText = fullText,
                 hasRealTranscript = false,
+                wordCount = countWords(description),
+                transcriptSource = if (description.isNotBlank()) "Metadata / Description" else "",
                 note = aiNote.ifBlank { "Captions/audio unavailable; summarized from metadata/description." }
             )
         }
@@ -775,15 +882,26 @@ object VideoService {
             sb.appendLine()
             sb.appendLine("Transcript ($transcriptSource):")
             sb.appendLine(transcriptText)
-            FetchedVideoContent(updatedItem, sb.toString().trim(), hasRealTranscript = true, note = "Source: $transcriptSource")
+            val fullText = sb.toString().trim()
+            FetchedVideoContent(
+                item = updatedItem,
+                extractedText = fullText,
+                hasRealTranscript = true,
+                wordCount = countWords(transcriptText),
+                transcriptSource = transcriptSource,
+                note = "Source: $transcriptSource"
+            )
         } else {
             sb.appendLine()
             sb.appendLine("[NOTE: TikTok captions and AI audio transcription were unavailable (${aiNote.ifBlank { "media restricted" }}). Content above contains real public metadata and caption only.]")
             val hasUseful = description.isNotBlank() || !title.startsWith("TikTok Video")
+            val fullText = if (hasUseful) sb.toString().trim() else ""
             FetchedVideoContent(
                 item = updatedItem,
-                extractedText = if (hasUseful) sb.toString().trim() else "",
+                extractedText = fullText,
                 hasRealTranscript = false,
+                wordCount = countWords(description.ifBlank { if (!title.startsWith("TikTok Video")) title else "" }),
+                transcriptSource = if (hasUseful) "Caption / Metadata" else "",
                 note = aiNote.ifBlank { "No captions/media exposed; used caption/metadata." }
             )
         }
@@ -892,7 +1010,14 @@ object VideoService {
             sb.appendLine()
             sb.appendLine("Transcript (AI Speech-to-Text):")
             sb.appendLine(transcriptText)
-            FetchedVideoContent(updatedItem, sb.toString().trim(), hasRealTranscript = true, note = "Source: AI Speech-to-Text")
+            FetchedVideoContent(
+                item = updatedItem,
+                extractedText = sb.toString().trim(),
+                hasRealTranscript = true,
+                wordCount = countWords(transcriptText),
+                transcriptSource = "AI Speech-to-Text",
+                note = "Source: AI Speech-to-Text"
+            )
         } else {
             sb.appendLine()
             sb.appendLine("[NOTE: Logged-out Instagram did not expose audio/transcript (${aiNote.ifBlank { "login required by Instagram" }}). Content above uses real public caption and metadata only.]")
@@ -901,38 +1026,453 @@ object VideoService {
                 item = updatedItem,
                 extractedText = if (hasUseful) sb.toString().trim() else "",
                 hasRealTranscript = false,
+                wordCount = countWords(caption),
+                transcriptSource = if (caption.isNotBlank()) "Caption / Metadata" else "",
                 note = aiNote.ifBlank { "Instagram audio unavailable publicly; used caption/metadata." }
             )
         }
     }
 
-    // --- DuckDuckGo HTML Search for TikTok & Instagram ---
+    // --- Facebook ---
 
-    private fun searchDuckDuckGo(
+    private suspend fun fetchFacebookContent(
+        item: VideoItem,
+        maxAudioBytes: Int,
+        audioTranscriber: (suspend (ByteArray, String) -> String)?,
+        onStatus: (String) -> Unit
+    ): FetchedVideoContent {
+        var resolvedUrl = item.url
+        var title = item.title
+        var author = item.author
+        var description = ""
+        var thumbUrl = item.thumbnailUrl
+        var videoUrl = ""
+        var transcriptText = ""
+        var transcriptSource = ""
+        var aiNote = ""
+
+        onStatus("جارٍ جلب بيانات ومنشور Facebook...")
+        val (finalUrl, html, _) = runCatching { fetchTextFinalUrlAndCookies(item.url) }
+            .getOrDefault(Triple(item.url, null, ""))
+        if (finalUrl.startsWith("http")) resolvedUrl = finalUrl
+
+        if (!html.isNullOrBlank()) {
+            val ogTitle = extractMetaTag(html, "og:title").orEmpty()
+            val ogDesc = extractMetaTag(html, "og:description").orEmpty()
+            if (ogTitle.isNotBlank() && title.startsWith("Facebook")) title = ogTitle
+            if (ogDesc.isNotBlank()) description = ogDesc
+            if (thumbUrl.isBlank()) thumbUrl = extractMetaTag(html, "og:image").orEmpty()
+            if (videoUrl.isBlank()) {
+                videoUrl = extractMetaTag(html, "og:video:secure_url")
+                    ?: extractMetaTag(html, "og:video")
+                    ?: Regex(""""browser_native_(?:hd|sd)_url"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
+                        ?.replace("\\u0026", "&")?.replace("\\/", "/")
+                    ?: ""
+            }
+            if (author.isBlank()) {
+                author = extractMetaTag(html, "article:author").orEmpty()
+            }
+        }
+
+        // Mobile HTML fallback if desktop returned sparse login wall
+        if (description.length < 40) {
+            val mobileUrl = resolvedUrl
+                .replace("://www.facebook.com", "://m.facebook.com", ignoreCase = true)
+                .replace("://web.facebook.com", "://m.facebook.com", ignoreCase = true)
+            val mHtml = runCatching {
+                fetchText(mobileUrl, mapOf("Accept-Language" to "ar,en;q=0.9"))
+            }.getOrNull()
+            if (!mHtml.isNullOrBlank()) {
+                val ogDesc = extractMetaTag(mHtml, "og:description").orEmpty()
+                val ogTitle = extractMetaTag(mHtml, "og:title").orEmpty()
+                if (ogDesc.length > description.length) description = ogDesc
+                if (ogTitle.isNotBlank() && title.startsWith("Facebook")) title = ogTitle
+                if (videoUrl.isBlank()) {
+                    videoUrl = extractMetaTag(mHtml, "og:video:secure_url")
+                        ?: extractMetaTag(mHtml, "og:video")
+                        ?: ""
+                }
+            }
+        }
+
+        // Reader fallback (r.jina.ai) if Facebook post text is still sparse
+        if (countWords(description) < 20) {
+            val readerText = runCatching {
+                fetchText("https://r.jina.ai/$resolvedUrl", mapOf("Accept" to "text/plain"))
+            }.getOrNull()?.trim().orEmpty()
+            val cleanedReader = cleanJinaReaderOutput(readerText)
+            if (countWords(cleanedReader) > countWords(description)) {
+                description = cleanedReader.take(12_000)
+                transcriptSource = "Reader Fallback"
+            }
+        }
+
+        if (videoUrl.startsWith("http") && audioTranscriber != null) {
+            onStatus("جارٍ تحميل فيديو Facebook وتفريغه بالذكاء الاصطناعي...")
+            val bytes = runCatching {
+                downloadMediaBytes(videoUrl, mapOf("User-Agent" to DESKTOP_UA), maxAudioBytes)
+            }.getOrNull()
+            if (bytes != null && bytes.size > 2048) {
+                val aiText = try {
+                    audioTranscriber(bytes, "video/mp4")
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    aiNote = e.localizedMessage.orEmpty()
+                    null
+                }
+                if (!aiText.isNullOrBlank()) {
+                    transcriptText = aiText
+                    transcriptSource = "AI Speech-to-Text"
+                }
+            }
+        }
+
+        val updatedItem = item.copy(
+            title = if (description.isNotBlank() && title.startsWith("Facebook")) description.lineSequence().firstOrNull()?.take(75).orEmpty().ifBlank { title } else title,
+            url = resolvedUrl,
+            author = author,
+            thumbnailUrl = thumbUrl
+        )
+
+        val sb = StringBuilder()
+        sb.appendLine("Platform: Facebook")
+        if (author.isNotBlank()) sb.appendLine("Author / Page: $author")
+        sb.appendLine("Title: ${updatedItem.title}")
+        sb.appendLine("URL: $resolvedUrl")
+        if (description.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("Post / Description Text:")
+            sb.appendLine(description.take(12_000))
+        }
+
+        return if (transcriptText.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("Transcript (AI Speech-to-Text):")
+            sb.appendLine(transcriptText)
+            FetchedVideoContent(
+                item = updatedItem,
+                extractedText = sb.toString().trim(),
+                hasRealTranscript = true,
+                wordCount = countWords(transcriptText),
+                transcriptSource = "AI Speech-to-Text",
+                note = "Source: AI Speech-to-Text"
+            )
+        } else {
+            val bodyWords = countWords(description)
+            val hasUseful = description.isNotBlank() || !updatedItem.title.startsWith("Facebook")
+            sb.appendLine()
+            sb.appendLine("[NOTE: Facebook public audio stream was not exposed (${aiNote.ifBlank { "login required or no public video track" }}). Content above uses real public post text/metadata.]")
+            FetchedVideoContent(
+                item = updatedItem,
+                extractedText = if (hasUseful) sb.toString().trim() else "",
+                hasRealTranscript = false,
+                wordCount = bodyWords,
+                transcriptSource = transcriptSource.ifBlank { if (bodyWords > 0) "Post / Metadata" else "" },
+                note = aiNote.ifBlank { "Facebook audio unavailable publicly; used post text/metadata." }
+            )
+        }
+    }
+
+    // --- X (Twitter) ---
+
+    private suspend fun fetchXContent(
+        item: VideoItem,
+        maxAudioBytes: Int,
+        audioTranscriber: (suspend (ByteArray, String) -> String)?,
+        onStatus: (String) -> Unit
+    ): FetchedVideoContent {
+        val statusMatch = X_STATUS_REGEX.find(item.url)
+        val userHandle = statusMatch?.groupValues?.get(1).orEmpty()
+        val statusId = statusMatch?.groupValues?.get(2).orEmpty()
+        val canonicalUrl = if (userHandle.isNotBlank() && statusId.isNotBlank()) {
+            "https://x.com/$userHandle/status/$statusId"
+        } else {
+            item.url
+        }
+
+        var title = item.title
+        var author = item.author.ifBlank { if (userHandle.isNotBlank()) "@$userHandle" else "" }
+        var postText = ""
+        var statsLine = ""
+        var thumbUrl = item.thumbnailUrl
+        var videoUrl = ""
+        var transcriptText = ""
+        var sourceLabel = ""
+        var aiNote = ""
+
+        onStatus("جارٍ جلب محتوى منشور X...")
+
+        // 1) Public FxTwitter JSON API (returns full post text, X Articles, media URLs, stats)
+        if (userHandle.isNotBlank() && statusId.isNotBlank()) {
+            val fxJson = fetchJson("https://api.fxtwitter.com/$userHandle/status/$statusId")
+            val tweet = fxJson?.optJSONObject("tweet")
+            if (tweet != null) {
+                val txt = tweet.optString("text").trim()
+                val articleTitle = tweet.optJSONObject("article")?.optString("title").orEmpty().trim()
+                if (articleTitle.isNotBlank()) title = articleTitle
+                if (txt.isNotBlank()) {
+                    postText = txt
+                    sourceLabel = "X Post (Public API)"
+                }
+                val authorObj = tweet.optJSONObject("author")
+                if (authorObj != null) {
+                    val name = authorObj.optString("name").trim()
+                    val screen = authorObj.optString("screen_name").trim()
+                    author = listOfNotNull(
+                        name.takeIf { it.isNotBlank() },
+                        screen.takeIf { it.isNotBlank() }?.let { "(@$it)" }
+                    ).joinToString(" ").ifBlank { author }
+                }
+                val likes = tweet.optInt("likes", 0)
+                val replies = tweet.optInt("replies", 0)
+                val retweets = tweet.optInt("retweets", 0)
+                if (likes > 0 || replies > 0 || retweets > 0) {
+                    statsLine = "Likes: $likes | Reposts: $retweets | Replies: $replies"
+                }
+                val videos = tweet.optJSONObject("media")?.optJSONArray("videos")
+                if (videos != null && videos.length() > 0) {
+                    val firstVid = videos.optJSONObject(0)
+                    videoUrl = firstVid?.optString("url").orEmpty()
+                    if (thumbUrl.isBlank()) thumbUrl = firstVid?.optString("thumbnail_url").orEmpty()
+                }
+                if (thumbUrl.isBlank()) {
+                    thumbUrl = tweet.optJSONObject("media")?.optJSONArray("photos")
+                        ?.optJSONObject(0)?.optString("url").orEmpty()
+                }
+            }
+        }
+
+        // 2) Official public oEmbed fallback
+        if (postText.isBlank()) {
+            val encoded = URLEncoder.encode(canonicalUrl, "UTF-8")
+            val oembed = fetchJson("https://publish.twitter.com/oembed?omit_script=true&url=$encoded")
+            if (oembed != null) {
+                val authorName = oembed.optString("author_name").trim()
+                if (authorName.isNotBlank()) author = authorName
+                val rawHtml = oembed.optString("html")
+                val cleaned = decodeHtmlEntities(
+                    rawHtml
+                        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                        .replace(Regex("<[^>]+>"), " ")
+                ).replace(Regex("[ \\t]+"), " ").trim()
+                if (cleaned.isNotBlank()) {
+                    postText = cleaned
+                    sourceLabel = "X Post (oEmbed)"
+                }
+            }
+        }
+
+        // 3) Reader fallback (r.jina.ai) if still empty
+        if (postText.isBlank()) {
+            val readerText = runCatching {
+                fetchText("https://r.jina.ai/$canonicalUrl", mapOf("Accept" to "text/plain"))
+            }.getOrNull()?.trim().orEmpty()
+            val cleanedReader = cleanJinaReaderOutput(readerText)
+            if (cleanedReader.isNotBlank()) {
+                postText = cleanedReader.take(12_000)
+                sourceLabel = "Reader Fallback"
+            }
+        }
+
+        // 4) If public video URL exists, download & transcribe with AI
+        if (videoUrl.startsWith("http") && audioTranscriber != null) {
+            onStatus("جارٍ تحميل فيديو X وتفريغه بالذكاء الاصطناعي...")
+            val bytes = runCatching {
+                downloadMediaBytes(videoUrl, mapOf("User-Agent" to DESKTOP_UA), maxAudioBytes)
+            }.getOrNull()
+            if (bytes != null && bytes.size > 2048) {
+                val aiText = try {
+                    audioTranscriber(bytes, "video/mp4")
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    aiNote = e.localizedMessage.orEmpty()
+                    null
+                }
+                if (!aiText.isNullOrBlank()) {
+                    transcriptText = aiText
+                    sourceLabel = if (postText.isNotBlank()) "X Post + AI Speech-to-Text" else "AI Speech-to-Text"
+                }
+            }
+        }
+
+        val updatedItem = item.copy(
+            title = if (postText.isNotBlank() && title.startsWith("X Post")) postText.lineSequence().firstOrNull()?.take(75).orEmpty().ifBlank { title } else title,
+            url = canonicalUrl,
+            author = author,
+            thumbnailUrl = thumbUrl
+        )
+
+        val sb = StringBuilder()
+        sb.appendLine("Platform: X (Twitter)")
+        if (author.isNotBlank()) sb.appendLine("Author: $author")
+        if (statsLine.isNotBlank()) sb.appendLine(statsLine)
+        sb.appendLine("URL: $canonicalUrl")
+        if (postText.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("Post Text:")
+            sb.appendLine(postText.take(12_000))
+        }
+
+        return if (transcriptText.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("Video Transcript (AI Speech-to-Text):")
+            sb.appendLine(transcriptText)
+            val combinedWords = countWords(postText) + countWords(transcriptText)
+            FetchedVideoContent(
+                item = updatedItem,
+                extractedText = sb.toString().trim(),
+                hasRealTranscript = true,
+                wordCount = combinedWords,
+                transcriptSource = sourceLabel,
+                note = "Source: $sourceLabel"
+            )
+        } else {
+            val postWords = countWords(postText)
+            val hasUseful = postWords > 0
+            if (!hasUseful) {
+                sb.appendLine()
+                sb.appendLine("[NOTE: Could not extract public post text from X (${aiNote.ifBlank { "restricted or unavailable" }}).]")
+            }
+            FetchedVideoContent(
+                item = updatedItem,
+                extractedText = if (hasUseful) sb.toString().trim() else "",
+                hasRealTranscript = postWords >= 8,
+                wordCount = postWords,
+                transcriptSource = sourceLabel.ifBlank { if (hasUseful) "X Post" else "" },
+                note = if (sourceLabel.isNotBlank()) "Source: $sourceLabel" else aiNote.ifBlank { "X post text unavailable publicly." }
+            )
+        }
+    }
+
+    // --- Resilient Multi-Query / Multi-Engine Search (DDG HTML -> DDG Lite -> Bing HTML) ---
+
+    private fun searchWithFallbackQueries(
+        platform: VideoPlatform,
+        queries: List<String>,
+        filter: (String) -> Boolean
+    ): List<VideoItem> {
+        val collected = mutableListOf<VideoItem>()
+        val seenIds = mutableSetOf<String>()
+
+        fun addItems(items: List<VideoItem>) {
+            for (item in items) {
+                if (seenIds.add(item.id)) {
+                    collected.add(item)
+                    if (collected.size >= 18) return
+                }
+            }
+        }
+
+        for (q in queries) {
+            if (collected.size >= 10) break
+            addItems(searchDuckDuckGoHtml(platform, q, filter))
+            if (collected.size < 4) {
+                addItems(searchDuckDuckGoLite(platform, q, filter))
+            }
+            if (collected.size < 3) {
+                addItems(searchBingHtml(platform, q, filter))
+            }
+        }
+        return collected
+    }
+
+    private fun searchDuckDuckGoHtml(
         platform: VideoPlatform,
         siteQuery: String,
         filter: (String) -> Boolean
     ): List<VideoItem> {
         val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(siteQuery, "UTF-8")}"
-        val html = fetchText(url) ?: return emptyList()
+        val html = runCatching {
+            fetchText(
+                url,
+                mapOf(
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8",
+                    "Referer" to "https://duckduckgo.com/"
+                )
+            )
+        }.getOrNull() ?: return emptyList()
         val links = DDG_RESULT_REGEX.findAll(html).toList()
         val snippets = DDG_SNIPPET_REGEX.findAll(html).map {
             decodeHtmlEntities(it.groupValues[1].replace(Regex("<[^>]+>"), "")).trim()
         }.toList()
 
+        return buildSearchItems(platform, links.mapIndexed { idx, m ->
+            Triple(unwrapDuckDuckGoUrl(m.groupValues[1]), m.groupValues[2], snippets.getOrNull(idx).orEmpty())
+        }, filter)
+    }
+
+    private fun searchDuckDuckGoLite(
+        platform: VideoPlatform,
+        siteQuery: String,
+        filter: (String) -> Boolean
+    ): List<VideoItem> {
+        val url = "https://lite.duckduckgo.com/lite/?q=${URLEncoder.encode(siteQuery, "UTF-8")}"
+        val html = runCatching {
+            fetchText(
+                url,
+                mapOf(
+                    "Accept" to "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8"
+                )
+            )
+        }.getOrNull() ?: return emptyList()
+        val links = DDG_LITE_RESULT_REGEX.findAll(html).toList()
+        val snippets = DDG_SNIPPET_REGEX.findAll(html).map {
+            decodeHtmlEntities(it.groupValues[1].replace(Regex("<[^>]+>"), "")).trim()
+        }.toList()
+
+        return buildSearchItems(platform, links.mapIndexed { idx, m ->
+            Triple(unwrapDuckDuckGoUrl(m.groupValues[1]), m.groupValues[2], snippets.getOrNull(idx).orEmpty())
+        }, filter)
+    }
+
+    private fun searchBingHtml(
+        platform: VideoPlatform,
+        siteQuery: String,
+        filter: (String) -> Boolean
+    ): List<VideoItem> {
+        val url = "https://www.bing.com/search?q=${URLEncoder.encode(siteQuery, "UTF-8")}&count=15"
+        val html = runCatching {
+            fetchText(
+                url,
+                mapOf(
+                    "Accept" to "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8"
+                )
+            )
+        }.getOrNull() ?: return emptyList()
+
+        val rawResults = BING_RESULT_REGEX.findAll(html).map { m ->
+            Triple(
+                decodeHtmlEntities(m.groupValues[1]),
+                m.groupValues[2],
+                decodeHtmlEntities(m.groupValues[3].replace(Regex("<[^>]+>"), "")).trim()
+            )
+        }.toList()
+        return buildSearchItems(platform, rawResults, filter)
+    }
+
+    private fun buildSearchItems(
+        platform: VideoPlatform,
+        candidates: List<Triple<String, String, String>>,
+        filter: (String) -> Boolean
+    ): List<VideoItem> {
         val out = mutableListOf<VideoItem>()
         val seen = mutableSetOf<String>()
 
-        links.forEachIndexed { idx, m ->
-            val targetUrl = unwrapDuckDuckGoUrl(m.groupValues[1])
-            if (!filter(targetUrl)) return@forEachIndexed
+        for ((rawTarget, rawTitle, snippet) in candidates) {
+            if (!filter(rawTarget)) continue
+            val targetUrl = normalizeVideoUrl(platform, rawTarget)
             val id = buildStableId(platform, targetUrl)
-            if (!seen.add(id)) return@forEachIndexed
-            val title = decodeHtmlEntities(m.groupValues[2].replace(Regex("<[^>]+>"), "")).trim()
-            val snippet = snippets.getOrNull(idx).orEmpty()
-            val author = if (platform == VideoPlatform.TIKTOK) {
-                Regex("""tiktok\.com/(@[^/?]+)""").find(targetUrl)?.groupValues?.get(1).orEmpty()
-            } else ""
+            if (!seen.add(id)) continue
+            val title = decodeHtmlEntities(rawTitle.replace(Regex("<[^>]+>"), ""))
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val author = extractAuthorFromUrl(platform, targetUrl)
+                .ifBlank { extractAuthorFromSnippet(platform, title, snippet) }
             out.add(
                 VideoItem(
                     id = id,
@@ -943,7 +1483,7 @@ object VideoService {
                     snippet = snippet
                 )
             )
-            if (out.size >= 15) return out
+            if (out.size >= 15) break
         }
         return out
     }
@@ -958,11 +1498,73 @@ object VideoService {
 
     // --- Helpers ---
 
-    private fun detectPlatform(url: String): VideoPlatform? = when {
+    internal fun countWords(text: String): Int {
+        if (text.isBlank()) return 0
+        return text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+
+    private fun cleanJinaReaderOutput(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw.lines()
+            .dropWhile {
+                it.startsWith("Title:", ignoreCase = true) ||
+                    it.startsWith("URL Source:", ignoreCase = true) ||
+                    it.startsWith("Markdown Content:", ignoreCase = true) ||
+                    it.startsWith("Published Time:", ignoreCase = true) ||
+                    it.isBlank()
+            }
+            .joinToString("\n")
+            .trim()
+    }
+
+    internal fun detectPlatform(url: String): VideoPlatform? = when {
         url.contains("youtube.com", true) || url.contains("youtu.be", true) -> VideoPlatform.YOUTUBE
         url.contains("tiktok.com", true) -> VideoPlatform.TIKTOK
         url.contains("instagram.com", true) -> VideoPlatform.INSTAGRAM
+        url.contains("facebook.com", true) || url.contains("fb.watch", true) || url.contains("fb.com", true) -> VideoPlatform.FACEBOOK
+        url.contains("x.com", true) || url.contains("twitter.com", true) || url.contains("fxtwitter.com", true) || url.contains("vxtwitter.com", true) -> VideoPlatform.X
         else -> null
+    }
+
+    internal fun normalizeVideoUrl(platform: VideoPlatform, url: String): String {
+        val trimmed = url.trim()
+        return when (platform) {
+            VideoPlatform.INSTAGRAM -> {
+                val base = trimmed.substringBefore('?')
+                val code = IG_CODE_REGEX.find(base)?.groupValues?.get(1)
+                if (!code.isNullOrBlank() && base.contains("/share/")) {
+                    "https://www.instagram.com/reel/$code/"
+                } else {
+                    base
+                }
+            }
+            VideoPlatform.X -> {
+                val m = X_STATUS_REGEX.find(trimmed)
+                if (m != null) "https://x.com/${m.groupValues[1]}/status/${m.groupValues[2]}" else trimmed.substringBefore('?')
+            }
+            VideoPlatform.FACEBOOK -> {
+                if (trimmed.contains("watch", true) && trimmed.contains("v=")) trimmed else trimmed.substringBefore('?')
+            }
+            else -> trimmed
+        }
+    }
+
+    private fun extractAuthorFromUrl(platform: VideoPlatform, url: String): String = when (platform) {
+        VideoPlatform.TIKTOK -> Regex("""tiktok\.com/(@[^/?]+)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1).orEmpty()
+        VideoPlatform.X -> X_STATUS_REGEX.find(url)?.groupValues?.get(1)?.takeIf { it.isNotBlank() && !it.equals("i", true) }?.let { "@$it" }.orEmpty()
+        VideoPlatform.FACEBOOK -> Regex("""facebook\.com/([^/?]+)/videos/""", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.get(1)?.takeIf { !it.equals("watch", true) && !it.equals("share", true) }.orEmpty()
+        else -> ""
+    }
+
+    private fun extractAuthorFromSnippet(platform: VideoPlatform, title: String, snippet: String): String {
+        if (platform == VideoPlatform.INSTAGRAM) {
+            val fromTitle = Regex("""\(@([A-Za-z0-9_.]+)\)""").find(title)?.groupValues?.get(1)
+                ?: Regex("""^([A-Za-z0-9_.]+)\s+on Instagram""", RegexOption.IGNORE_CASE).find(title)?.groupValues?.get(1)
+                ?: Regex("""@([A-Za-z0-9_.]+)""").find(snippet)?.groupValues?.get(1)
+            if (!fromTitle.isNullOrBlank()) return "@$fromTitle"
+        }
+        return ""
     }
 
     private fun extractYouTubeId(url: String): String? {
@@ -973,16 +1575,20 @@ object VideoService {
         return null
     }
 
-    private fun buildStableId(platform: VideoPlatform, url: String): String = when (platform) {
+    internal fun buildStableId(platform: VideoPlatform, url: String): String = when (platform) {
         VideoPlatform.YOUTUBE -> extractYouTubeId(url) ?: url.hashCode().toUInt().toString(16)
         VideoPlatform.TIKTOK -> TIKTOK_VIDEO_REGEX.find(url)?.groupValues?.get(1) ?: url.hashCode().toUInt().toString(16)
         VideoPlatform.INSTAGRAM -> IG_CODE_REGEX.find(url)?.groupValues?.get(1) ?: url.hashCode().toUInt().toString(16)
+        VideoPlatform.FACEBOOK -> FB_ID_REGEX.find(url)?.groupValues?.get(1) ?: url.hashCode().toUInt().toString(16)
+        VideoPlatform.X -> X_STATUS_REGEX.find(url)?.groupValues?.get(2) ?: url.hashCode().toUInt().toString(16)
     }
 
     private fun defaultTitleForUrl(platform: VideoPlatform, id: String, url: String): String = when (platform) {
         VideoPlatform.YOUTUBE -> "YouTube Video ($id)"
         VideoPlatform.TIKTOK -> "TikTok Video ($id)"
         VideoPlatform.INSTAGRAM -> "Instagram Reel ($id)"
+        VideoPlatform.FACEBOOK -> "Facebook Post ($id)"
+        VideoPlatform.X -> "X Post ($id)"
     }
 
     private fun readRunsOrSimple(obj: JSONObject?): String {

@@ -19,5 +19,6 @@ data class SummaryEntity(
     val sourceWords: Int,
     val chunksProcessed: Int,
     val usedMapReduce: Boolean,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val sourceContext: String = ""
 )

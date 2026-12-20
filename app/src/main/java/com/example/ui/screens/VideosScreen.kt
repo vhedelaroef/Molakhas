@@ -33,15 +33,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
@@ -115,6 +119,9 @@ fun VideosScreen(
     useTimeRange: Boolean,
     startMin: String,
     endMin: String,
+    videoWordCounts: Map<String, Int>,
+    videoSourceNotes: Map<String, String>,
+    isCheckingWordCounts: Boolean,
     onSelectPlatform: (VideoPlatform) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
@@ -123,6 +130,7 @@ fun VideosScreen(
     onToggleVideoInQueue: (VideoItem) -> Unit,
     onRemoveFromQueue: (String) -> Unit,
     onClearQueue: () -> Unit,
+    onCheckWordCounts: () -> Unit,
     onDismissError: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onSummarizeVideos: () -> Unit,
@@ -211,6 +219,8 @@ fun VideosScreen(
                                         VideoPlatform.YOUTUBE -> Icons.Rounded.PlayArrow
                                         VideoPlatform.TIKTOK -> Icons.Rounded.Movie
                                         VideoPlatform.INSTAGRAM -> Icons.Rounded.VideoLibrary
+                                        VideoPlatform.FACEBOOK -> Icons.Rounded.Forum
+                                        VideoPlatform.X -> Icons.Rounded.Tag
                                     },
                                     contentDescription = null,
                                     tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,12 +391,17 @@ fun VideosScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 videoQueue.forEach { queued ->
+                                    val key = "${queued.platform.name}:${queued.id}"
+                                    val wc = videoWordCounts[key]
+                                    val srcNote = videoSourceNotes[key].orEmpty()
+                                    val wordSuffix = if (wc != null) " • $wc w" else ""
                                     InputChip(
                                         selected = true,
-                                        onClick = { if (!isBusy) onRemoveFromQueue("${queued.platform.name}:${queued.id}") },
+                                        onClick = { if (!isBusy) onRemoveFromQueue(key) },
                                         label = {
                                             Text(
-                                                text = "${queued.platform.displayName}: ${queued.title.take(22)}",
+                                                text = "${queued.platform.displayName}: ${queued.title.take(20)}$wordSuffix" +
+                                                    if (srcNote.isNotBlank() && wc != null) " ($srcNote)" else "",
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -404,6 +419,53 @@ fun VideosScreen(
                                         ),
                                         modifier = Modifier.height(48.dp)
                                     )
+                                }
+                            }
+
+                            val totalVideoWords = remember(videoQueue, videoWordCounts) {
+                                videoQueue.sumOf { videoWordCounts["${it.platform.name}:${it.id}"] ?: 0 }
+                            }
+                            val hasAnyVideoCount = remember(videoQueue, videoWordCounts) {
+                                videoQueue.any { videoWordCounts.containsKey("${it.platform.name}:${it.id}") }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = onCheckWordCounts,
+                                    enabled = !isBusy && !isCheckingWordCounts,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("video_check_word_counts_button")
+                                ) {
+                                    if (isCheckingWordCounts) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.checkingWordCounts, maxLines = 1)
+                                    } else {
+                                        Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.checkWordCounts, maxLines = 1)
+                                    }
+                                }
+                                if (hasAnyVideoCount) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = strings.totalExtractedWordsLabel(totalVideoWords),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -671,6 +733,8 @@ private fun VideoResultCard(
                             VideoPlatform.YOUTUBE -> Icons.Rounded.PlayArrow
                             VideoPlatform.TIKTOK -> Icons.Rounded.Movie
                             VideoPlatform.INSTAGRAM -> Icons.Rounded.VideoLibrary
+                            VideoPlatform.FACEBOOK -> Icons.Rounded.Forum
+                            VideoPlatform.X -> Icons.Rounded.Tag
                         },
                         contentDescription = video.platform.displayName,
                         tint = accent.copy(alpha = 0.7f),

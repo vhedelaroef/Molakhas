@@ -69,7 +69,22 @@ data class UiStrings(
     val videoFull: String,
     val videoCustomMin: String,
     val fromMin: String,
-    val toMin: String
+    val toMin: String,
+    val chatButton: String,
+    val chatTitle: String,
+    val chatPlaceholder: String,
+    val chatEmptyHint: String,
+    val chatGroundedFull: String,
+    val chatGroundedSummaryOnly: String,
+    val chatThinking: String,
+    val chatClear: String,
+    val chatSuggestion1: String,
+    val chatSuggestion2: String,
+    val chatSuggestion3: String,
+    val checkWordCounts: String,
+    val checkingWordCounts: String,
+    val extractedWordsLabel: (Int) -> String,
+    val totalExtractedWordsLabel: (Int) -> String
 ) {
     fun tabLabel(tab: AppTab): String = when (tab) {
         AppTab.SUMMARIZE -> tabSummarize
@@ -108,7 +123,7 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         exportFailed = "تعذر تصدير الملف",
         copiedOk = "تم نسخ الملخص إلى الحافظة",
         videosHeader = "تلخيص الفيديوهات",
-        videosSubtitle = "ابحث مباشرة أو الصق روابط YouTube و TikTok و Instagram — يستخرج الصوت ويفرّغه تلقائياً إذا لم تتوفر ترجمة.",
+        videosSubtitle = "ابحث مباشرة أو الصق روابط YouTube و TikTok و Instagram و Facebook و X — يستخرج النص أو الصوت ويفرّغه تلقائياً.",
         modeSearch = "بحث داخل التطبيق",
         modeLinks = "روابط مباشرة",
         searchPlaceholder = "ابحث عن فيديو مثل: تعلم البرمجة أو ملخص كتاب...",
@@ -149,7 +164,22 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "كامل الفيديو",
         videoCustomMin = "دقائق محددة",
         fromMin = "من دقيقة",
-        toMin = "إلى دقيقة"
+        toMin = "إلى دقيقة",
+        chatButton = "محادثة مع المصادر",
+        chatTitle = "الدردشة مع الملخص والمصادر",
+        chatPlaceholder = "اسأل أي سؤال حول الملخص أو المصدر...",
+        chatEmptyHint = "يمكنك طرح أي سؤال وسأجيب بدقة بالاعتماد على الملخص والنص الأصلي للمصادر.",
+        chatGroundedFull = "مرتبط بالملخص + المصدر الأصلي",
+        chatGroundedSummaryOnly = "مرتبط بالملخص المحفوظ فقط",
+        chatThinking = "جارٍ صياغة الإجابة...",
+        chatClear = "مسح المحادثة",
+        chatSuggestion1 = "ما أهم 3 نقاط؟",
+        chatSuggestion2 = "اشرح بمثال عملي",
+        chatSuggestion3 = "ما الدليل من المصدر؟",
+        checkWordCounts = "معرفة عدد الكلمات",
+        checkingWordCounts = "جارٍ حساب الكلمات...",
+        extractedWordsLabel = { n -> "$n كلمة مستخرجة" },
+        totalExtractedWordsLabel = { n -> "الإجمالي: $n كلمة" }
     )
     AppLanguage.EN -> UiStrings(
         appName = "Artificial Summarizer",
@@ -175,7 +205,7 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         exportFailed = "Failed to export file",
         copiedOk = "Summary copied to clipboard",
         videosHeader = "Video Summarizer",
-        videosSubtitle = "Search or paste YouTube, TikTok & Instagram links — auto-transcribes audio with AI if captions are missing.",
+        videosSubtitle = "Search or paste YouTube, TikTok, Instagram, Facebook & X links — auto-extracts text or transcribes audio with AI.",
         modeSearch = "In-app Search",
         modeLinks = "Paste Links",
         searchPlaceholder = "Search videos (e.g., AI explained, book summary...)",
@@ -216,7 +246,22 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "Full Video",
         videoCustomMin = "Custom Minutes",
         fromMin = "From min",
-        toMin = "To min"
+        toMin = "To min",
+        chatButton = "Chat with Sources",
+        chatTitle = "Chat with Summary & Sources",
+        chatPlaceholder = "Ask a question about the summary or source...",
+        chatEmptyHint = "Ask anything and I will answer strictly grounded in both the summary and the extracted source text.",
+        chatGroundedFull = "Grounded in Summary + Source",
+        chatGroundedSummaryOnly = "Grounded in saved summary only",
+        chatThinking = "Generating answer...",
+        chatClear = "Clear chat",
+        chatSuggestion1 = "Top 3 takeaways?",
+        chatSuggestion2 = "Explain with an example",
+        chatSuggestion3 = "What does the source say?",
+        checkWordCounts = "Check word count",
+        checkingWordCounts = "Counting words...",
+        extractedWordsLabel = { n -> "$n words extracted" },
+        totalExtractedWordsLabel = { n -> "Total: $n words" }
     )
     AppLanguage.FR -> UiStrings(
         appName = "Artificial Summarizer",
@@ -283,7 +328,22 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "Vidéo entière",
         videoCustomMin = "Minutes précises",
         fromMin = "De (min)",
-        toMin = "À (min)"
+        toMin = "À (min)",
+        chatButton = "Discuter",
+        chatTitle = "Chat avec le résumé et les sources",
+        chatPlaceholder = "Posez une question sur les sources...",
+        chatEmptyHint = "Je réponds en m'appuyant strictement sur le résumé et le texte source extrait.",
+        chatGroundedFull = "Basé sur résumé + source",
+        chatGroundedSummaryOnly = "Basé sur le résumé seul",
+        chatThinking = "Rédaction...",
+        chatClear = "Effacer le chat",
+        chatSuggestion1 = "3 points clés ?",
+        chatSuggestion2 = "Explique avec un exemple",
+        chatSuggestion3 = "Preuve dans la source ?",
+        checkWordCounts = "Compter les mots",
+        checkingWordCounts = "Comptage...",
+        extractedWordsLabel = { n -> "$n mots extraits" },
+        totalExtractedWordsLabel = { n -> "Total : $n mots" }
     )
     AppLanguage.DE -> UiStrings(
         appName = "Artificial Summarizer",
@@ -350,7 +410,22 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "Ganzes Video",
         videoCustomMin = "Minuten wählen",
         fromMin = "Ab Min.",
-        toMin = "Bis Min."
+        toMin = "Bis Min.",
+        chatButton = "Chat",
+        chatTitle = "Chat mit Zusammenfassung & Quellen",
+        chatPlaceholder = "Frage zur Zusammenfassung stellen...",
+        chatEmptyHint = "Ich antworte ausschließlich auf Basis der Zusammenfassung und des extrahierten Quelltextes.",
+        chatGroundedFull = "Mit Zusammenfassung + Quelle",
+        chatGroundedSummaryOnly = "Nur gespeicherte Zusammenfassung",
+        chatThinking = "Antwort wird erstellt...",
+        chatClear = "Chat löschen",
+        chatSuggestion1 = "Die 3 wichtigsten Punkte?",
+        chatSuggestion2 = "Mit Beispiel erklären",
+        chatSuggestion3 = "Was steht in der Quelle?",
+        checkWordCounts = "Wörter zählen",
+        checkingWordCounts = "Zähle Wörter...",
+        extractedWordsLabel = { n -> "$n Wörter extrahiert" },
+        totalExtractedWordsLabel = { n -> "Gesamt: $n Wörter" }
     )
     AppLanguage.IT -> UiStrings(
         appName = "Artificial Summarizer",
@@ -417,7 +492,22 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "Video intero",
         videoCustomMin = "Minuti precisi",
         fromMin = "Da min",
-        toMin = "A min"
+        toMin = "A min",
+        chatButton = "Chat",
+        chatTitle = "Chat con riassunto e fonti",
+        chatPlaceholder = "Fai una domanda sulle fonti...",
+        chatEmptyHint = "Rispondo basandomi solo sul riassunto e sul testo originale estratto.",
+        chatGroundedFull = "Basato su riassunto + fonte",
+        chatGroundedSummaryOnly = "Solo riassunto salvato",
+        chatThinking = "Scrittura...",
+        chatClear = "Cancella chat",
+        chatSuggestion1 = "3 punti chiave?",
+        chatSuggestion2 = "Spiega con un esempio",
+        chatSuggestion3 = "Cosa dice la fonte?",
+        checkWordCounts = "Conta parole",
+        checkingWordCounts = "Conteggio...",
+        extractedWordsLabel = { n -> "$n parole estratte" },
+        totalExtractedWordsLabel = { n -> "Totale: $n parole" }
     )
     AppLanguage.ES -> UiStrings(
         appName = "Artificial Summarizer",
@@ -484,7 +574,22 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "Video completo",
         videoCustomMin = "Minutos exactos",
         fromMin = "Desde min",
-        toMin = "Hasta min"
+        toMin = "Hasta min",
+        chatButton = "Chat",
+        chatTitle = "Chat con resumen y fuentes",
+        chatPlaceholder = "Pregunta sobre el resumen o la fuente...",
+        chatEmptyHint = "Respondo basándome estrictamente en el resumen y el texto original extraído.",
+        chatGroundedFull = "Resumen + fuente original",
+        chatGroundedSummaryOnly = "Solo resumen guardado",
+        chatThinking = "Generando respuesta...",
+        chatClear = "Borrar chat",
+        chatSuggestion1 = "¿3 puntos clave?",
+        chatSuggestion2 = "Explica con un ejemplo",
+        chatSuggestion3 = "¿Qué dice la fuente?",
+        checkWordCounts = "Contar palabras",
+        checkingWordCounts = "Contando...",
+        extractedWordsLabel = { n -> "$n palabras extraídas" },
+        totalExtractedWordsLabel = { n -> "Total: $n palabras" }
     )
     AppLanguage.NL -> UiStrings(
         appName = "Artificial Summarizer",
@@ -551,6 +656,21 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         videoFull = "Hele video",
         videoCustomMin = "Minuten kiezen",
         fromMin = "Van min",
-        toMin = "Tot min"
+        toMin = "Tot min",
+        chatButton = "Chat",
+        chatTitle = "Chat met samenvatting & bronnen",
+        chatPlaceholder = "Stel een vraag over de bron...",
+        chatEmptyHint = "Ik antwoord uitsluitend op basis van de samenvatting en de geëxtraheerde brontekst.",
+        chatGroundedFull = "Samenvatting + bron",
+        chatGroundedSummaryOnly = "Alleen opgeslagen samenvatting",
+        chatThinking = "Antwoord maken...",
+        chatClear = "Chat wissen",
+        chatSuggestion1 = "3 belangrijkste punten?",
+        chatSuggestion2 = "Leg uit met voorbeeld",
+        chatSuggestion3 = "Wat zegt de bron?",
+        checkWordCounts = "Woorden tellen",
+        checkingWordCounts = "Tellen...",
+        extractedWordsLabel = { n -> "$n woorden" },
+        totalExtractedWordsLabel = { n -> "Totaal: $n woorden" }
     )
 }

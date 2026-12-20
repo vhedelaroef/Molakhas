@@ -8,11 +8,15 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.SpeechConfig
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.UnknownException
+import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -31,6 +35,13 @@ private const val TEST_TIMEOUT_MS = 15_000L
 // Ultra-fast Flash-Lite as primary eliminates 15–45s thinking stalls and delivers near-instant Arabic streaming.
 private const val PRIMARY_FAST_MODEL = "gemini-3.5-flash-lite"
 private const val FALLBACK_QUALITY_MODEL = "gemini-4-hydrogen"
+private const val GEMINI_TTS_MODEL = "gemini-3.1-flash-tts-preview"
+
+data class SynthesizedAudio(
+    val pcmOrAudioBytes: ByteArray,
+    val mimeType: String,
+    val sampleRateHz: Int
+)
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -553,6 +564,62 @@ class FirebaseAiService(
             isRateLimit = isRate,
             isQuotaOrAuth = isAppCheck || isMissingConfig
         )
+    }
+
+    @OptIn(com.google.firebase.ai.type.PublicPreviewAPI::class)
+    suspend fun synthesizeSpeech(
+        text: String,
+        voiceName: String = "Kore",
+        languageCode: String? = null
+    ): SynthesizedAudio {
+        val cleanText = text.trim()
+        if (cleanText.isEmpty()) {
+            throw AiApiException("النص المرسل للقراءة الصوتية فارغ.")
+        }
+        try {
+            return withAppCheckRetry {
+                val speechCfg = if (!languageCode.isNullOrBlank()) {
+                    SpeechConfig(voice = Voice(voiceName), languageCode = languageCode)
+                } else {
+                    SpeechConfig(voice = Voice(voiceName))
+                }
+                val model = Firebase.ai.generativeModel(
+                    modelName = GEMINI_TTS_MODEL,
+                    generationConfig = generationConfig {
+                        responseModalities = listOf(ResponseModality.AUDIO)
+                        speechConfig = speechCfg
+                    }
+                )
+                withTimeout(45_000L) {
+                    val response = model.generateContent(cleanText)
+                    val part = response.candidates
+                        .firstOrNull()
+                        ?.content
+                        ?.parts
+                        ?.filterIsInstance<InlineDataPart>()
+                        ?.firstOrNull { it.inlineData.isNotEmpty() }
+                        ?: throw AiApiException("لم يُعد نموذج الصوت (Gemini TTS) بيانات صوتية.")
+                    val mime = part.mimeType
+                    val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24_000
+                    SynthesizedAudio(
+                        pcmOrAudioBytes = part.inlineData,
+                        mimeType = mime,
+                        sampleRateHz = rate
+                    )
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini TTS timed out", e)
+            throw AiApiException("انتهت مهلة توليد الصوت بـ Gemini. أعد المحاولة أو بدّل إلى صوت الجهاز.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiApiException) {
+            throw e
+        } catch (e: Exception) {
+            val cause = buildCauseSummary(e)
+            Log.e(TAG, "Gemini TTS failed: $cause", e)
+            throw mapToAiApiException(e, cause)
+        }
     }
 
     val activeModelLabel: String

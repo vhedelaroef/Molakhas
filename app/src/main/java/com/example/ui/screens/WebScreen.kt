@@ -85,6 +85,7 @@ import com.example.data.web.WebPageItem
 import com.example.data.web.WebService
 import com.example.ui.components.CompactOutputConfiguratorCard
 import com.example.ui.components.PipelineProgressCard
+import com.example.ui.components.SearchPaginationBar
 import com.example.ui.i18n.LocalAppStrings
 
 @Composable
@@ -92,6 +93,9 @@ fun WebScreen(
     settings: ApiSettings,
     searchQuery: String,
     searchResults: List<WebPageItem>,
+    currentPage: Int = 1,
+    maxVisitedPage: Int = 1,
+    hasNextPage: Boolean = false,
     hasSearched: Boolean,
     isSearching: Boolean,
     linksInput: String,
@@ -108,6 +112,7 @@ fun WebScreen(
     isCheckingWordCounts: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
+    onSelectPage: (Int) -> Unit = {},
     onLinksInputChange: (String) -> Unit,
     onAddLinks: () -> Unit,
     onToggleInQueue: (WebPageItem) -> Unit,
@@ -246,7 +251,7 @@ fun WebScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.Close,
-                                    contentDescription = "Dismiss",
+                                    contentDescription = strings.dismiss,
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -297,7 +302,7 @@ fun WebScreen(
                                 webQueue.forEach { page ->
                                     val wc = webWordCounts[page.url]
                                     val note = webSourceNotes[page.url].orEmpty()
-                                    val suffix = if (wc != null) " • $wc w" else ""
+                                    val suffix = if (wc != null) strings.queueWordSuffix(wc) else ""
                                     InputChip(
                                         selected = true,
                                         onClick = { if (!isBusy) onRemoveFromQueue(page.url) },
@@ -310,7 +315,7 @@ fun WebScreen(
                                             )
                                         },
                                         trailingIcon = {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Close, contentDescription = strings.remove, modifier = Modifier.size(16.dp))
                                         },
                                         colors = InputChipDefaults.inputChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -413,7 +418,7 @@ fun WebScreen(
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(onClick = { onSearchQueryChange("") }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Close, contentDescription = strings.clear, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             },
@@ -509,12 +514,25 @@ fun WebScreen(
                             page = page,
                             selected = selected,
                             openLabel = strings.openSite,
+                            selectedLabel = strings.selected,
+                            selectLabel = strings.select,
                             onToggle = { onToggleInQueue(page) },
                             onOpenExternal = {
                                 runCatching {
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page.url)))
                                 }
                             }
+                        )
+                    }
+                    item {
+                        SearchPaginationBar(
+                            currentPage = currentPage,
+                            pageItemCount = searchResults.size,
+                            hasNextPage = hasNextPage,
+                            maxVisitedPage = maxVisitedPage,
+                            isLoading = isSearching,
+                            onSelectPage = onSelectPage,
+                            tagPrefix = "web_pagination"
                         )
                     }
                 }
@@ -569,6 +587,8 @@ private fun WebResultCard(
     page: WebPageItem,
     selected: Boolean,
     openLabel: String,
+    selectedLabel: String,
+    selectLabel: String,
     onToggle: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
@@ -647,7 +667,7 @@ private fun WebResultCard(
                 }
                 Icon(
                     imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = if (selected) "Selected" else "Select",
+                    contentDescription = if (selected) selectedLabel else selectLabel,
                     tint = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp)
                 )

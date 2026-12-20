@@ -22,9 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +52,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.SummaryEntity
+import com.example.data.model.AppLanguage
 import com.example.data.model.SummaryStyle
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -57,21 +64,28 @@ import java.util.Locale
 fun LibraryScreen(
     summaries: List<SummaryEntity>,
     onOpenSummary: (SummaryEntity) -> Unit,
+    onToggleFavorite: (SummaryEntity) -> Unit,
+    onShareSummary: (SummaryEntity) -> Unit,
     onDeleteSummary: (SummaryEntity) -> Unit,
     onGoToSummarize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val language = LocalAppLanguage.current
     var query by remember { mutableStateOf("") }
+    var favoritesOnly by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<SummaryEntity?>(null) }
 
-    val filtered = remember(summaries, query) {
+    val favoriteCount = remember(summaries) { summaries.count { it.isFavorite } }
+
+    val filtered = remember(summaries, query, favoritesOnly) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) summaries
-        else summaries.filter {
-            it.documentTitle.lowercase().contains(q) ||
-                it.markdownContent.lowercase().contains(q) ||
-                it.scopeLabel.lowercase().contains(q)
+        summaries.filter { item ->
+            (!favoritesOnly || item.isFavorite) &&
+                (q.isEmpty() ||
+                    item.documentTitle.lowercase().contains(q) ||
+                    item.markdownContent.lowercase().contains(q) ||
+                    item.scopeLabel.lowercase().contains(q))
         }
     }
 
@@ -93,7 +107,7 @@ fun LibraryScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("ابحث في عناوين أو محتوى ملخصاتك...") },
+                    placeholder = { Text(strings.librarySearchPlaceholder) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -101,6 +115,40 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .testTag("library_search_input")
                 )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !favoritesOnly,
+                        onClick = { favoritesOnly = false },
+                        label = { Text(strings.libraryFilterAll(summaries.size)) },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("library_filter_all"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                    FilterChip(
+                        selected = favoritesOnly,
+                        onClick = { favoritesOnly = true },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (favoritesOnly) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(strings.libraryFilterFavorites(favoriteCount)) },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("library_filter_favorites"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
             }
 
             if (filtered.isEmpty()) {
@@ -120,7 +168,7 @@ fun LibraryScreen(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                imageVector = if (favoritesOnly && query.isBlank()) Icons.Rounded.StarOutline else Icons.AutoMirrored.Rounded.MenuBook,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
@@ -129,15 +177,19 @@ fun LibraryScreen(
                             )
                         }
                         Text(
-                            text = if (summaries.isEmpty()) strings.libraryEmpty else strings.noResultsFound,
+                            text = when {
+                                summaries.isEmpty() -> strings.libraryEmpty
+                                favoritesOnly && query.isBlank() -> strings.libraryFavoritesEmpty
+                                else -> strings.noResultsFound
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (summaries.isEmpty()) {
-                                "كل ملخص تنشئه يُحفظ تلقائياً على جهازك للرجوع إليه ومشاركته أو تصديره في أي وقت."
-                            } else {
-                                "جرب كلمة بحث أخرى."
+                            text = when {
+                                summaries.isEmpty() -> strings.libraryEmptyDesc
+                                favoritesOnly && query.isBlank() -> strings.libraryFavoritesEmptyDesc
+                                else -> strings.libraryNoMatchHint
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -151,7 +203,7 @@ fun LibraryScreen(
                                     .testTag("library_empty_cta"),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text("لخّص أول كتاب")
+                                Text(strings.libraryEmptyCta)
                             }
                         }
                     }
@@ -168,11 +220,19 @@ fun LibraryScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateItem()
                                 .clickable { onOpenSummary(item) }
                                 .testTag("library_item_${item.id}"),
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = BorderStroke(
+                                width = if (item.isFavorite) 1.5.dp else 1.dp,
+                                color = if (item.isFavorite) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
@@ -192,21 +252,45 @@ fun LibraryScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${item.formatLabel} • ${item.scopeLabel} • ${formatArabicDate(item.createdAtMillis)}",
+                                            text = "${item.formatLabel} • ${item.scopeLabel} • ${formatLocalizedDate(item.createdAtMillis, language)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { pendingDelete = item },
-                                        modifier = Modifier.testTag("delete_summary_${item.id}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = stringResource(id = R.string.cd_delete),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onToggleFavorite(item) },
+                                            modifier = Modifier.testTag("favorite_summary_${item.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (item.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                                contentDescription = if (item.isFavorite) strings.removeFromFavorites else strings.addToFavorites,
+                                                tint = if (item.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onShareSummary(item) },
+                                            modifier = Modifier.testTag("share_summary_${item.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = strings.share,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { pendingDelete = item },
+                                            modifier = Modifier.testTag("delete_summary_${item.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = strings.delete,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 Text(
@@ -222,7 +306,7 @@ fun LibraryScreen(
                                         color = MaterialTheme.colorScheme.primaryContainer
                                     ) {
                                         Text(
-                                            text = style.shortTitleAr,
+                                            text = strings.styleShortTitle(style),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -233,7 +317,7 @@ fun LibraryScreen(
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Text(
-                                            text = "${item.chunksProcessed} جزء • ${item.sourceWords} كلمة",
+                                            text = strings.libraryItemStats(item.chunksProcessed, item.sourceWords),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -252,8 +336,8 @@ fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("حذف الملخص؟") },
-            text = { Text("سيتم حذف ملخص «${target.documentTitle}» نهائياً من المكتبة المحلية.") },
+            title = { Text(strings.deleteSummaryTitle) },
+            text = { Text(strings.deleteSummaryBody(target.documentTitle)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -262,18 +346,19 @@ fun LibraryScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("حذف")
+                    Text(strings.delete)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("إلغاء") }
+                TextButton(onClick = { pendingDelete = null }) { Text(strings.cancel) }
             }
         )
     }
 }
 
-private fun formatArabicDate(millis: Long): String {
+private fun formatLocalizedDate(millis: Long, language: AppLanguage): String {
+    val locale = if (language == AppLanguage.COP) Locale.US else Locale.forLanguageTag(language.code)
     return runCatching {
-        SimpleDateFormat("d MMM yyyy • HH:mm", Locale.forLanguageTag("ar")).format(Date(millis))
+        SimpleDateFormat("d MMM yyyy • HH:mm", locale).format(Date(millis))
     }.getOrDefault("")
 }

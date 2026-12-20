@@ -5,6 +5,7 @@ import android.util.Base64
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.ConnectionTestState
+import com.example.ui.i18n.stringsFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
@@ -81,16 +82,13 @@ class MultiProviderAiClient(
     }
 
     suspend fun testConnection(settings: ApiSettings): ConnectionTestState = withContext(Dispatchers.IO) {
+        val s = stringsFor(settings.appLanguage)
         if (!settings.hasValidKeyOrLocal) {
-            return@withContext ConnectionTestState.Error(
-                "يرجى إدخال مفتاح API أولاً أو اختيار «Gemini المدمج (بدون مفتاح API)»."
-            )
+            return@withContext ConnectionTestState.Error(s.connMissingKeyError)
         }
         val net = networkStatusProvider()
         if (!net.isConnected) {
-            return@withContext ConnectionTestState.Error(
-                "لا يوجد اتصال بالإنترنت حالياً. شغّل Wi-Fi أو بيانات الهاتف وأعد اختبار الاتصال."
-            )
+            return@withContext ConnectionTestState.Error(s.connNoInternetError)
         }
         val start = System.currentTimeMillis()
         try {
@@ -99,20 +97,20 @@ class MultiProviderAiClient(
             } else {
                 generateText(
                     settings = settings,
-                    systemPrompt = "أجب بكلمة واحدة فقط.",
-                    userPrompt = "قل: متصل",
+                    systemPrompt = "Reply with one short word only.",
+                    userPrompt = "Say: connected",
                     maxOutputTokens = 1024
                 )
             }
             val latency = System.currentTimeMillis() - start
-            val preview = reply.trim().take(30).ifEmpty { "تمت الاستجابة بنجاح" }
+            val preview = reply.trim().take(30).ifEmpty { s.connReplyFallback }
             val modelLabel = if (settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
                 "gemini-3.5-flash-lite / gemini-4-hydrogen"
             } else {
                 settings.effectiveModel
             }
             ConnectionTestState.Success(
-                message = "متصل بنجاح مع $modelLabel • الرد: «$preview»",
+                message = s.connSuccessMsg(modelLabel, preview),
                 latencyMs = latency
             )
         } catch (e: AiApiException) {
@@ -121,7 +119,9 @@ class MultiProviderAiClient(
                 isRateLimitOrQuota = e.isRateLimit || e.isQuotaOrAuth
             )
         } catch (e: Exception) {
-            ConnectionTestState.Error("فشل الاتصال: ${e.localizedMessage ?: "خطأ غير متوقع"}")
+            ConnectionTestState.Error(
+                s.connFailPrefix(e.localizedMessage ?: "unexpected error")
+            )
         }
     }
 

@@ -37,13 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
-
-private val pipelineSteps = listOf(
-    1 to "استخراج النص",
-    2 to "تقسيم الفصول",
-    3 to "تلخيص الأجزاء",
-    4 to "الدمج النهائي"
-)
+import com.example.ui.i18n.LocalAppStrings
 
 @Composable
 fun PipelineProgressCard(
@@ -51,6 +45,13 @@ fun PipelineProgressCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
+    val pipelineSteps = listOf(
+        1 to strings.pipelineExtractStep,
+        2 to strings.pipelineChunkStep,
+        3 to strings.pipelineSummarizeStep,
+        4 to strings.pipelineMergeStep
+    )
     val animatedFraction by animateFloatAsState(
         targetValue = progress.fraction.coerceIn(0.05f, 1f),
         animationSpec = spring(stiffness = 300f),
@@ -96,7 +97,7 @@ fun PipelineProgressCard(
                     }
                     Column {
                         Text(
-                            text = progress.statusText.ifBlank { progress.stage.labelAr },
+                            text = progress.statusText.ifBlank { strings.pipelineStageLabel(progress.stage) },
                             style = MaterialTheme.typography.titleMedium,
                             color = if (progress.isRateLimitWaiting) {
                                 MaterialTheme.colorScheme.tertiary
@@ -121,7 +122,7 @@ fun PipelineProgressCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "إلغاء المعالجة",
+                        contentDescription = strings.pipelineCancelCd,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -220,7 +221,7 @@ fun PipelineProgressCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "معاينة فورية للملخص (بث مباشر)",
+                            text = strings.pipelineLivePreview,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,17 +26,22 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.TextDecrease
-import androidx.compose.material.icons.rounded.TextIncrease
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -44,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,11 +65,16 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.OutputMode
+import com.example.data.model.SummaryFormatConfig
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
+import com.example.data.model.TtsUiState
+import com.example.ui.components.AnimatedWaveformBars
 import com.example.ui.components.MarkdownView
+import com.example.ui.components.MiniAudioPlayerBar
 import com.example.ui.components.OutputModeSelector
+import com.example.ui.components.SummaryFormatSheet
 import com.example.ui.components.TargetSizeSelector
 import com.example.ui.i18n.LocalAppStrings
 
@@ -71,22 +83,61 @@ import com.example.ui.i18n.LocalAppStrings
 fun ResultScreen(
     result: ActiveSummaryResult,
     fontSizeSp: Float,
+    formatConfig: SummaryFormatConfig,
     canResummarizeSameScope: Boolean,
     onBack: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onShare: () -> Unit,
     onCopy: () -> Unit,
     onExportMarkdown: () -> Unit,
     onExportPlainText: () -> Unit,
     onExportPdf: () -> Unit,
     onExportPng: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
+    onFormatConfigChange: (SummaryFormatConfig) -> Unit,
+    onResetFormat: () -> Unit,
     onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String, OutputMode) -> Unit,
     onOpenChat: () -> Unit,
+    ttsState: TtsUiState,
+    onReadAloud: () -> Unit,
+    onToggleTtsPlayPause: () -> Unit,
+    onExpandTtsSheet: () -> Unit,
+    onCloseTts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
     val strings = LocalAppStrings.current
     var showResummarizeSheet by remember { mutableStateOf(false) }
+    var showFormatSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val readingScrollProgress by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            if (totalItems == 0) {
+                0f
+            } else {
+                val visible = layoutInfo.visibleItemsInfo
+                if (visible.isEmpty()) 0f
+                else {
+                    val lastVisible = visible.last()
+                    if (lastVisible.index >= totalItems - 1 &&
+                        lastVisible.offset + lastVisible.size <= layoutInfo.viewportEndOffset + 24
+                    ) {
+                        1f
+                    } else {
+                        val approxTotal = totalItems.toFloat().coerceAtLeast(1f)
+                        val offsetRatio = if (lastVisible.size > 0) {
+                            ((layoutInfo.viewportEndOffset - lastVisible.offset).toFloat() / lastVisible.size.toFloat())
+                                .coerceIn(0f, 1f)
+                        } else 0f
+                        ((lastVisible.index + offsetRatio) / approxTotal).coerceIn(0f, 1f)
+                    }
+                }
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Sticky Top Header
@@ -118,20 +169,57 @@ fun ResultScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${result.style.titleAr} • ${result.scopeLabel}",
+                        text = "${strings.styleTitle(result.style)} • ${result.scopeLabel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { onAdjustFontSize((fontSizeSp - 1f).coerceAtLeast(13f)) }) {
-                    Icon(Icons.Rounded.TextDecrease, contentDescription = "تصغير الخط", modifier = Modifier.size(20.dp))
+                if (result.localId != null) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("result_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (result.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = if (result.isFavorite) strings.removeFromFavorites else strings.addToFavorites,
+                            tint = if (result.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
-                IconButton(onClick = { onAdjustFontSize((fontSizeSp + 1f).coerceAtMost(22f)) }) {
-                    Icon(Icons.Rounded.TextIncrease, contentDescription = "تكبير الخط", modifier = Modifier.size(20.dp))
+                IconButton(
+                    onClick = { showFormatSheet = true },
+                    modifier = Modifier.testTag("result_format_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TextFormat,
+                        contentDescription = strings.formatSheetTitle,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier.testTag("result_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = strings.share,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(21.dp)
+                    )
                 }
             }
+            LinearProgressIndicator(
+                progress = { readingScrollProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
+            )
         }
 
         Box(
@@ -141,10 +229,16 @@ fun ResultScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 14.dp,
+                    bottom = if (ttsState.isActive) 104.dp else 20.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Metadata Chips
@@ -154,9 +248,9 @@ fun ResultScreen(
                     }
                     val outputPagesTenths = ((outputWords / 450f) * 10).toInt()
                     val outputPagesLabel = if (outputPagesTenths < 10) {
-                        "أقل من صفحة"
+                        strings.lessThanOnePage
                     } else {
-                        "≈ ${outputPagesTenths / 10}.${outputPagesTenths % 10} ص"
+                        strings.approxPagesShort("${outputPagesTenths / 10}.${outputPagesTenths % 10}")
                     }
                     Row(
                         modifier = Modifier
@@ -164,13 +258,13 @@ fun ResultScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        MetaPill("الناتج: $outputWords كلمة ($outputPagesLabel)", highlight = true)
+                        MetaPill(strings.outputMetaBadge(outputWords, outputPagesLabel), highlight = true)
                         if (result.targetSizeLabel.isNotBlank()) {
-                            MetaPill("المطلوب: ${result.targetSizeLabel}", highlight = true)
+                            MetaPill(strings.targetMetaBadge(result.targetSizeLabel), highlight = true)
                         }
                         MetaPill(result.formatLabel)
-                        MetaPill("المصدر: ${result.sourceWords} كلمة")
-                        MetaPill("${result.chunksProcessed} جزء")
+                        MetaPill(strings.sourceMetaBadge(result.sourceWords))
+                        MetaPill(strings.chunksMetaBadge(result.chunksProcessed))
                         if (result.usedMapReduce) {
                             MetaPill("Map-Reduce")
                         }
@@ -194,12 +288,54 @@ fun ResultScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
+                                onClick = {
+                                    if (ttsState.isActive) onExpandTtsSheet() else onReadAloud()
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("read_aloud_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (ttsState.isPlaying || ttsState.isLoading) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    },
+                                    contentColor = if (ttsState.isPlaying || ttsState.isLoading) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    }
+                                )
+                            ) {
+                                if (ttsState.isPlaying || ttsState.isLoading) {
+                                    AnimatedWaveformBars(
+                                        isPlaying = ttsState.isPlaying,
+                                        isLoading = ttsState.isLoading,
+                                        barCount = 4,
+                                        maxHeight = 16.dp,
+                                        barWidth = 2.5.dp,
+                                        barSpacing = 2.dp,
+                                        activeColor = MaterialTheme.colorScheme.onPrimary,
+                                        inactiveColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (ttsState.isPlaying) strings.listeningNow else strings.readAloud,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Button(
                                 onClick = onOpenChat,
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("open_chat_button"),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.secondary,
                                     contentColor = MaterialTheme.colorScheme.onSecondary
                                 )
@@ -219,6 +355,24 @@ fun ResultScreen(
                                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.copy)
+                            }
+
+                            OutlinedButton(
+                                onClick = onShare,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("toolbar_share_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.share, color = MaterialTheme.colorScheme.primary)
                             }
 
                             OutlinedButton(
@@ -315,13 +469,38 @@ fun ResultScreen(
                         MarkdownView(
                             markdown = result.markdownContent,
                             fontSizeSp = fontSizeSp,
-                            modifier = Modifier.padding(18.dp)
+                            formatConfig = formatConfig,
+                            modifier = Modifier.padding(
+                                horizontal = formatConfig.contentPaddingDp.dp,
+                                vertical = 18.dp
+                            )
                         )
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
             }
+
+            MiniAudioPlayerBar(
+                ttsState = ttsState,
+                onTogglePlayPause = onToggleTtsPlayPause,
+                onExpand = onExpandTtsSheet,
+                onClose = onCloseTts,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 760.dp)
+            )
         }
+    }
+
+    if (showFormatSheet) {
+        SummaryFormatSheet(
+            fontSizeSp = fontSizeSp,
+            formatConfig = formatConfig,
+            onFontSizeChange = onAdjustFontSize,
+            onFormatConfigChange = onFormatConfigChange,
+            onReset = onResetFormat,
+            onDismiss = { showFormatSheet = false }
+        )
     }
 
     if (showResummarizeSheet) {
@@ -347,11 +526,11 @@ fun ResultScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    "إعادة التلخيص بنفس النطاق",
+                    strings.resummarizeSheetTitle,
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    "اختر أسلوباً أو وضعاً (تلخيص/توسيع) أو حجماً جديداً لـ «${result.scopeLabel}» دون إعادة رفع الملف.",
+                    strings.resummarizeSheetSubtitle(result.scopeLabel),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -372,7 +551,7 @@ fun ResultScreen(
                         FilterChip(
                             selected = st == pickedStyle,
                             onClick = { pickedStyle = st },
-                            label = { Text(st.shortTitleAr) },
+                            label = { Text(strings.styleShortTitle(st)) },
                             leadingIcon = {
                                 Icon(styleIcon(st), contentDescription = null, modifier = Modifier.size(16.dp))
                             },
@@ -401,7 +580,7 @@ fun ResultScreen(
                                 }
                                 pickedLength = len
                             },
-                            label = { Text(len.titleAr) },
+                            label = { Text(strings.lengthTitle(len)) },
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -426,7 +605,7 @@ fun ResultScreen(
                 OutlinedTextField(
                     value = extraInstr,
                     onValueChange = { extraInstr = it },
-                    label = { Text("تعليمات إضافية") },
+                    label = { Text(strings.extraInstructionsShort) },
                     minLines = 2,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -452,7 +631,7 @@ fun ResultScreen(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("إعادة التلخيص الآن", fontWeight = FontWeight.Bold)
+                    Text(strings.resummarizeNowBtn, fontWeight = FontWeight.Bold)
                 }
             }
         }

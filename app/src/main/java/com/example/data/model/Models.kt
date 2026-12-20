@@ -12,7 +12,8 @@ enum class AppLanguage(
     DE("de", "Deutsch", "German", false),
     IT("it", "Italiano", "Italian", false),
     ES("es", "Español", "Spanish", false),
-    NL("nl", "Nederlands", "Dutch", false)
+    NL("nl", "Nederlands", "Dutch", false),
+    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false)
 }
 
 enum class AppTab(val labelAr: String) {
@@ -109,6 +110,108 @@ data class ProviderConfig(
     val baseUrl: String = ""
 )
 
+enum class ReadingTheme(val isLight: Boolean) {
+    DARK(isLight = false),
+    AMOLED(isLight = false),
+    SEPIA(isLight = true),
+    LIGHT(isLight = true)
+}
+
+enum class SummaryFontFamily {
+    SANS,
+    SERIF,
+    MONO
+}
+
+enum class FontScriptGroup {
+    ARABIC,
+    LATIN,
+    COPTIC
+}
+
+enum class AppFontOption(
+    val displayName: String,
+    val scriptGroup: FontScriptGroup,
+    val sampleText: String,
+    val legacyFamily: SummaryFontFamily
+) {
+    // Arabic + Latin (8 diverse bundled fonts)
+    IBM_PLEX_ARABIC("IBM Plex Arabic", FontScriptGroup.ARABIC, "أبجد هوز • Abc 123", SummaryFontFamily.SANS),
+    CAIRO("Cairo", FontScriptGroup.ARABIC, "أبجد هوز • Abc 123", SummaryFontFamily.SANS),
+    AMIRI("Amiri", FontScriptGroup.ARABIC, "أبجد هوز • نص أدبي", SummaryFontFamily.SERIF),
+    TAJAWAL("Tajawal", FontScriptGroup.ARABIC, "أبجد هوز • خط عصري", SummaryFontFamily.SANS),
+    ALMARAI("Almarai", FontScriptGroup.ARABIC, "أبجد هوز • وضوح عالٍ", SummaryFontFamily.SANS),
+    NOTO_KUFI_ARABIC("Noto Kufi", FontScriptGroup.ARABIC, "أبجد هوز • كوفي هندسي", SummaryFontFamily.SANS),
+    READEX_PRO("Readex Pro", FontScriptGroup.ARABIC, "أبجد هوز • قراءة مريحة", SummaryFontFamily.SANS),
+    CHANGA("Changa", FontScriptGroup.ARABIC, "أبجد هوز • طابع تحريري", SummaryFontFamily.SANS),
+
+    // Latin Display, Serif, Geometric & Mono (6 diverse bundled fonts)
+    PLAYFAIR_DISPLAY("Playfair Display", FontScriptGroup.LATIN, "Editorial Serif Aa", SummaryFontFamily.SERIF),
+    MERRIWEATHER("Merriweather", FontScriptGroup.LATIN, "Book Reading Serif Aa", SummaryFontFamily.SERIF),
+    NOTO_SERIF("Noto Serif", FontScriptGroup.LATIN, "Classic Crisp Serif Aa", SummaryFontFamily.SERIF),
+    OUTFIT("Outfit", FontScriptGroup.LATIN, "Modern Clean Sans Aa", SummaryFontFamily.SANS),
+    SPACE_GROTESK("Space Grotesk", FontScriptGroup.LATIN, "Tech Geometric Aa", SummaryFontFamily.SANS),
+    JETBRAINS_MONO("JetBrains Mono", FontScriptGroup.LATIN, "Mono Code() 0123", SummaryFontFamily.MONO),
+
+    // Coptic (1 authentic bundled Google Font)
+    NOTO_SANS_COPTIC("Noto Sans Coptic", FontScriptGroup.COPTIC, "ⲀⲂⲄⲆ • Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", SummaryFontFamily.SANS)
+}
+
+enum class SummaryTextAlign {
+    START,
+    JUSTIFY,
+    CENTER
+}
+
+data class SummaryFormatConfig(
+    val readingTheme: ReadingTheme = ReadingTheme.DARK,
+    val fontFamily: SummaryFontFamily = SummaryFontFamily.SANS,
+    val fontOption: AppFontOption = AppFontOption.IBM_PLEX_ARABIC,
+    val appFontScale: Float = 1.0f,
+    val lineSpacingMultiplier: Float = 1.68f,
+    val paragraphSpacingDp: Int = 10,
+    val textAlignment: SummaryTextAlign = SummaryTextAlign.START,
+    val contentPaddingDp: Int = 18,
+    val showSectionDividers: Boolean = false,
+    val nightDimLevel: Float = 0f
+)
+
+enum class TtsEngine {
+    GEMINI_AI,
+    DEVICE_TTS
+}
+
+enum class GeminiVoice(val voiceName: String, val isFemale: Boolean) {
+    KORE("Kore", true),
+    CHARON("Charon", false),
+    ZEPHYR("Zephyr", true),
+    PUCK("Puck", false),
+    AOEDE("Aoede", true),
+    ORUS("Orus", false)
+}
+
+data class TtsSettings(
+    val engine: TtsEngine = TtsEngine.GEMINI_AI,
+    val voice: GeminiVoice = GeminiVoice.KORE,
+    val speed: Float = 1.0f
+)
+
+data class TtsUiState(
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isLoading: Boolean = false,
+    val activeTitle: String = "",
+    val activeSourceText: String = "",
+    val currentChunkIndex: Int = 0,
+    val totalChunks: Int = 0,
+    val currentChunkPreview: String = "",
+    val chunkProgress: Float = 0f,
+    val engine: TtsEngine = TtsEngine.GEMINI_AI,
+    val voice: GeminiVoice = GeminiVoice.KORE,
+    val speed: Float = 1.0f,
+    val errorMessage: String? = null
+)
+
 data class ApiSettings(
     val activeProvider: AiProviderType = AiProviderType.BUILT_IN_GEMINI,
     val configs: Map<AiProviderType, ProviderConfig> = AiProviderType.entries.associateWith {
@@ -121,7 +224,9 @@ data class ApiSettings(
     val maxChunkWords: Int = 2200,
     val delayBetweenRequestsSec: Int = 0,
     val summaryFontSizeSp: Float = 15.5f,
-    val appLanguage: AppLanguage = AppLanguage.AR
+    val appLanguage: AppLanguage = AppLanguage.AR,
+    val formatConfig: SummaryFormatConfig = SummaryFormatConfig(),
+    val ttsSettings: TtsSettings = TtsSettings()
 ) {
     val currentConfig: ProviderConfig
         get() = configs[activeProvider] ?: ProviderConfig(
@@ -450,5 +555,6 @@ data class ActiveSummaryResult(
     val targetSizeValue: String = "",
     val targetSizeLabel: String = "",
     val outputMode: OutputMode = OutputMode.SUMMARIZE,
-    val sourceContext: String = ""
+    val sourceContext: String = "",
+    val isFavorite: Boolean = false
 )

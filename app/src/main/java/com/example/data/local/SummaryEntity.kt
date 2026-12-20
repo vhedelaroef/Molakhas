@@ -20,5 +20,6 @@ data class SummaryEntity(
     val chunksProcessed: Int,
     val usedMapReduce: Boolean,
     val createdAtMillis: Long,
-    val sourceContext: String = ""
+    val sourceContext: String = "",
+    val isFavorite: Boolean = false
 )

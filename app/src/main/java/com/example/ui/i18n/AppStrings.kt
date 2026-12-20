@@ -1,32 +1,182 @@
 package com.example.ui.i18n
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.example.data.model.AiProviderType
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppTab
+import com.example.data.model.DocumentFormat
+import com.example.data.model.GeminiVoice
+import com.example.data.model.OutputMode
+import com.example.data.model.PipelineStage
+import com.example.data.model.ReadingTheme
+import com.example.data.model.ScopeMode
+import com.example.data.model.SummaryFontFamily
+import com.example.data.model.SummaryLength
+import com.example.data.model.SummaryStyle
+import com.example.data.model.SummaryTextAlign
+import com.example.data.model.TargetSizeUnit
 
-data class UiStrings(
+data class ProviderStrings(
+    val name: String,
+    val subtitle: String,
+    val freeHint: String
+)
+
+data class StyleStrings(
+    val title: String,
+    val shortTitle: String,
+    val description: String
+)
+
+data class CommonStrings(
     val appName: String,
     val heroTitle: String,
     val heroSubtitle: String,
+    val close: String,
+    val cancel: String,
+    val clear: String,
+    val clearAll: String,
+    val delete: String,
+    val copy: String,
+    val copiedOk: String,
+    val copiedShort: String,
+    val copyError: String,
+    val quickLabel: String,
+    val selectAll: String,
+    val apply: String,
+    val dismiss: String,
+    val remove: String,
+    val selected: String,
+    val select: String,
+    val openExternal: String,
+    val openSite: String,
+    val send: String,
+    val apiSettings: String,
+    val versionPrefix: String,
+    val noKeyBadge: String,
+    val readyBadge: String,
+    val addKeyPromptBadge: String,
     val tabSummarize: String,
     val tabVideos: String,
     val tabWeb: String,
     val tabLibrary: String,
     val tabSettings: String,
     val languageSectionTitle: String,
-    val languageHint: String,
-    val copy: String,
-    val exportMd: String,
-    val exportTxt: String,
-    val exportPdf: String,
-    val exportImage: String,
-    val resummarize: String,
-    val exportedPdfOk: String,
-    val exportedPngOk: String,
-    val exportedMdOk: String,
-    val exportedTxtOk: String,
-    val exportFailed: String,
-    val copiedOk: String,
+    val languageHint: String
+)
+
+data class HomeStrings(
+    val uploadBookTitle: String,
+    val uploadAnotherBookTitle: String,
+    val uploadFormatsHint: String,
+    val pickImagesLabel: String,
+    val pasteTextLabel: String,
+    val trySampleLabel: String,
+    val sampleAiLabel: String,
+    val sampleHabitsLabel: String,
+    val addedBookTitle: String,
+    val addedBooksTitle: String,
+    val addMoreBooksHint: String,
+    val activeBooksCount: (Int, Int) -> String,
+    val tocReadyBadge: String,
+    val statImages: String,
+    val statPages: String,
+    val statParts: String,
+    val statWords: String,
+    val statTokens: String,
+    val ocrResultLabel: (Int, Int, Int) -> String,
+    val ocrImagesBtn: (Int) -> String,
+    val ocrSingleImageBtn: String,
+    val ocrPdfPagesBtn: (Int) -> String,
+    val multiBookModeTitle: (Int) -> String,
+    val multiBookModeDesc: String,
+    val totalSummaryStats: (Int, String, String) -> String,
+    val selectedSummaryStats: (Int, String, String) -> String,
+    val directRequestBadge: String,
+    val scopeSectionTitle: String,
+    val detectChaptersBtn: String,
+    val detectingChaptersBtn: String,
+    val scopeAll: String,
+    val scopeChapters: String,
+    val scopeRange: String,
+    val pickChaptersCount: (Int, Int) -> String,
+    val quickFirstChapters: String,
+    val firstNLabel: (Int) -> String,
+    val firstNPagesLabel: (Int) -> String,
+    val chapterCountFromStart: (Int) -> String,
+    val pageShortPrefix: String,
+    val wordsUnitShort: String,
+    val tokensUnitShort: String,
+    val pageRangeHint: (Int) -> String,
+    val chunkRangeHint: (Int) -> String,
+    val pageSpanBadge: (Int) -> String,
+    val chunkSpanBadge: (Int) -> String,
+    val fromPageLabel: String,
+    val toPageLabel: String,
+    val fromChunkLabel: String,
+    val toChunkLabel: String
+)
+
+data class ConfigStrings(
+    val styleSectionTitle: String,
+    val lengthLabel: String,
+    val lengthAutoLabel: String,
+    val lengthShort: String,
+    val lengthMedium: String,
+    val lengthDetailed: String,
+    val customInstructionsLabel: String,
+    val customInstructionsPlaceholder: String,
+    val outputModeTitle: String,
+    val modeSummarize: String,
+    val modeBalanced: String,
+    val modeExpand: String,
+    val modeSummarizeDesc: String,
+    val modeBalancedDesc: String,
+    val modeExpandDesc: String,
+    val targetSizeTitle: String,
+    val targetAuto: String,
+    val targetWords: String,
+    val targetChars: String,
+    val targetPages: String,
+    val targetBullets: String,
+    val targetWordsHint: String,
+    val targetCharsHint: String,
+    val targetPagesHint: String,
+    val targetBulletsHint: String,
+    val targetWordsInput: String,
+    val targetCharsInput: String,
+    val targetPagesInput: String,
+    val targetBulletsInput: String,
+    val targetPagesNote: String,
+    val targetBulletsExactNote: String,
+    val targetBulletsListNote: String,
+    val targetWordsNote: String,
+    val targetCharsNote: String,
+    val clearValueDesc: String,
+    val pagePresetSuffix: String,
+    val bulletPresetSuffix: String,
+    val targetBadgeWords: (Int) -> String,
+    val targetBadgeChars: (Int) -> String,
+    val targetBadgePages: (Int) -> String,
+    val targetBadgeBullets: (Int) -> String,
+    val ctaUploadFirst: String,
+    val ctaSelectBook: String,
+    val ctaSetApiKey: String,
+    val ctaSelectChapterOrOcr: String,
+    val ctaExpandMultiBooks: (Int, Int) -> String,
+    val ctaSummarizeMultiBooks: (Int, Int) -> String,
+    val ctaExpandParts: (Int) -> String,
+    val ctaSummarizeParts: (Int) -> String,
+    val ctaExpandNow: String,
+    val startSummarizeLabel: String,
+    val pasteDialogTitle: String,
+    val pasteDialogTitleField: String,
+    val pasteDialogBodyField: String,
+    val pasteDialogBodyPlaceholder: String,
+    val pasteDialogConfirm: String
+)
+
+data class MediaStrings(
     val videosHeader: String,
     val videosSubtitle: String,
     val modeSearch: String,
@@ -37,12 +187,16 @@ data class UiStrings(
     val linksPlaceholder: String,
     val addLinksButton: String,
     val selectedQueueTitle: String,
-    val clearAll: String,
     val summarizeVideosCta: (Int) -> String,
     val noResultsYet: String,
     val noResultsFound: String,
     val addVideoPrompt: String,
-    val openExternal: String,
+    val videoTimeRangeTitle: String,
+    val videoFull: String,
+    val videoCustomMin: String,
+    val fromMin: String,
+    val toMin: String,
+    val minUnitShort: String,
     val webHeader: String,
     val webSubtitle: String,
     val webSearchPlaceholder: String,
@@ -50,26 +204,104 @@ data class UiStrings(
     val selectedWebTitle: String,
     val summarizeWebCta: (Int) -> String,
     val noWebResultsYet: String,
-    val openSite: String,
-    val settingsTitle: String,
-    val settingsSubtitle: String,
+    val checkWordCounts: String,
+    val checkingWordCounts: String,
+    val extractedWordsLabel: (Int) -> String,
+    val totalExtractedWordsLabel: (Int) -> String,
+    val queueWordSuffix: (Int) -> String,
+    val pageIndicator: (Int) -> String,
+    val resultsRangeLabel: (Int, Int, Int) -> String,
+    val prevPage: String,
+    val nextPage: String,
+    val loadMoreResults: String,
+    val directLinkDetected: String
+)
+
+data class ResultLibStrings(
+    val exportMd: String,
+    val exportTxt: String,
+    val exportPdf: String,
+    val exportImage: String,
+    val resummarize: String,
+    val exportedPdfOk: String,
+    val exportedPngOk: String,
+    val exportedMdOk: String,
+    val exportedTxtOk: String,
+    val exportFailed: String,
+    val outputMetaBadge: (Int, String) -> String,
+    val lessThanOnePage: String,
+    val approxPagesShort: (String) -> String,
+    val targetMetaBadge: (String) -> String,
+    val sourceMetaBadge: (Int) -> String,
+    val chunksMetaBadge: (Int) -> String,
+    val decreaseFontDesc: String,
+    val increaseFontDesc: String,
+    val resummarizeSheetTitle: String,
+    val resummarizeSheetSubtitle: (String) -> String,
+    val extraInstructionsShort: String,
+    val resummarizeNowBtn: String,
     val libraryTitle: String,
     val libraryEmpty: String,
-    val uploadBookTitle: String,
-    val uploadAnotherBookTitle: String,
-    val pickImagesLabel: String,
-    val pasteTextLabel: String,
-    val startSummarizeLabel: String,
-    val styleSectionTitle: String,
-    val outputModeTitle: String,
-    val modeSummarize: String,
-    val modeBalanced: String,
-    val modeExpand: String,
-    val videoTimeRangeTitle: String,
-    val videoFull: String,
-    val videoCustomMin: String,
-    val fromMin: String,
-    val toMin: String,
+    val librarySearchPlaceholder: String,
+    val libraryEmptyDesc: String,
+    val libraryNoMatchHint: String,
+    val libraryEmptyCta: String,
+    val libraryItemStats: (Int, Int) -> String,
+    val deleteSummaryTitle: String,
+    val deleteSummaryBody: (String) -> String
+)
+
+data class SettingsStrings(
+    val settingsTitle: String,
+    val settingsSubtitle: String,
+    val selectProviderTitle: String,
+    val visionBadge: String,
+    val firebaseNotReadyCd: String,
+    val readyNoKeyCd: String,
+    val keySavedCd: String,
+    val missingFirebaseBanner: String,
+    val switchToGeminiApiBtn: String,
+    val apiKeyLabel: (String) -> String,
+    val customKeyPlaceholder: String,
+    val toggleKeyVisibilityCd: String,
+    val presetModelsTitle: String,
+    val modelNameLabel: String,
+    val testConnectionBtn: String,
+    val testingConnectionBtn: String,
+    val responseLatency: (Long) -> String,
+    val appCheckDiagTitle: String,
+    val appCheckProjectLine: (String, String) -> String,
+    val appCheckRecaptchaLine: (Boolean, String) -> String,
+    val appCheckProbeBtn: String,
+    val appCheckProbingBtn: String,
+    val appCheckProbeOk: String,
+    val appCheckProbeFail: (String) -> String,
+    val perfSectionTitle: String,
+    val maxChunkLabel: String,
+    val maxChunkDesc: String,
+    val delayLabel: String,
+    val delayNone: String,
+    val delaySeconds: (Int) -> String,
+    val delayDesc: String,
+    val readingFontSizeLabel: String,
+    val clearKeysBtn: String,
+    val confirmClearKeysTitle: String,
+    val confirmClearKeysYes: String,
+    val keysClearedSnack: String,
+    val connMissingKeyError: String,
+    val connNoInternetError: String,
+    val connSuccessMsg: (String, String) -> String,
+    val connReplyFallback: String,
+    val connFailPrefix: (String) -> String,
+    val pipelineExtractStep: String,
+    val pipelineChunkStep: String,
+    val pipelineOcrStep: String,
+    val pipelineSummarizeStep: String,
+    val pipelineMergeStep: String,
+    val pipelineDoneStep: String,
+    val pipelineErrorStep: String,
+    val pipelineCancelCd: String,
+    val pipelineLivePreview: String,
     val chatButton: String,
     val chatTitle: String,
     val chatPlaceholder: String,
@@ -80,12 +312,532 @@ data class UiStrings(
     val chatClear: String,
     val chatSuggestion1: String,
     val chatSuggestion2: String,
-    val chatSuggestion3: String,
-    val checkWordCounts: String,
-    val checkingWordCounts: String,
-    val extractedWordsLabel: (Int) -> String,
-    val totalExtractedWordsLabel: (Int) -> String
+    val chatSuggestion3: String
+)
+
+data class ReadingStrings(
+    val share: String,
+    val shareSummaryTitle: String,
+    val shareAsText: String,
+    val shareAsTextDesc: String,
+    val shareAsMarkdown: String,
+    val shareAsMarkdownDesc: String,
+    val shareAsPdf: String,
+    val shareAsPdfDesc: String,
+    val shareAsImage: String,
+    val shareAsImageDesc: String,
+    val shareFailed: String,
+    val shareChooserTitle: String,
+    val addToFavorites: String,
+    val removeFromFavorites: String,
+    val addedToFavoritesSnack: String,
+    val removedFromFavoritesSnack: String,
+    val libraryFilterAll: (Int) -> String,
+    val libraryFilterFavorites: (Int) -> String,
+    val libraryFavoritesEmpty: String,
+    val libraryFavoritesEmptyDesc: String,
+    val appearanceSectionTitle: String,
+    val readingThemeTitle: String,
+    val themeDark: String,
+    val themeAmoled: String,
+    val themeSepia: String,
+    val themeLight: String,
+    val nightDimLabel: String,
+    val nightDimOff: String,
+    val formatSheetTitle: String,
+    val formatSheetSubtitle: String,
+    val formatPreviewLabel: String,
+    val formatPreviewSample: String,
+    val fontFamilyTitle: String,
+    val fontSans: String,
+    val fontSerif: String,
+    val fontMono: String,
+    val lineSpacingTitle: String,
+    val spacingCompact: String,
+    val spacingBalanced: String,
+    val spacingAiry: String,
+    val paragraphSpacingTitle: String,
+    val textAlignTitle: String,
+    val alignStart: String,
+    val alignJustify: String,
+    val alignCenter: String,
+    val readingMarginsTitle: String,
+    val marginNarrow: String,
+    val marginNormal: String,
+    val marginWide: String,
+    val sectionDividersLabel: String,
+    val resetFormatBtn: String,
+    val formatResetSnack: String,
+    val summarySavedSnack: String,
+    val summaryDeletedSnack: String,
+    val nightReadingToggleCd: String,
+    val appTextScaleLabel: String,
+    val fontGroupAll: String,
+    val fontGroupArabic: String,
+    val fontGroupLatin: String,
+    val fontGroupCoptic: String,
+    val copticFontNote: String,
+    val sizeSmall: String,
+    val sizeDefault: String,
+    val sizeLarge: String,
+    val sizeExtraLarge: String,
+    val fontCountBadge: (Int) -> String
+)
+
+data class TtsStrings(
+    val readAloud: String,
+    val listeningNow: String,
+    val generatingAudio: String,
+    val paused: String,
+    val play: String,
+    val pause: String,
+    val stop: String,
+    val previousPart: String,
+    val nextPart: String,
+    val speedLabel: String,
+    val engineTitle: String,
+    val engineGeminiAi: String,
+    val engineDeviceTts: String,
+    val voiceTitle: String,
+    val voiceDescKore: String,
+    val voiceDescCharon: String,
+    val voiceDescZephyr: String,
+    val voiceDescPuck: String,
+    val voiceDescAoede: String,
+    val voiceDescOrus: String,
+    val partProgress: (Int, Int) -> String,
+    val retryAudio: String,
+    val switchToDeviceVoice: String,
+    val audioPlayerTitle: String,
+    val audioPlayerSubtitle: String,
+    val noAudioError: String,
+    val voiceFemale: String,
+    val voiceMale: String
+)
+
+data class UiStrings(
+    val common: CommonStrings,
+    val home: HomeStrings,
+    val config: ConfigStrings,
+    val media: MediaStrings,
+    val resultLib: ResultLibStrings,
+    val settings: SettingsStrings,
+    val reading: ReadingStrings,
+    val tts: TtsStrings,
+    val providers: Map<AiProviderType, ProviderStrings>,
+    val styles: Map<SummaryStyle, StyleStrings>,
+    val formatImage: String,
+    val formatTextInput: String,
+    val formatVideo: String,
+    val formatWeb: String
 ) {
+    // Common & Brand
+    val appName: String get() = common.appName
+    val heroTitle: String get() = common.heroTitle
+    val heroSubtitle: String get() = common.heroSubtitle
+    val close: String get() = common.close
+    val cancel: String get() = common.cancel
+    val clear: String get() = common.clear
+    val clearAll: String get() = common.clearAll
+    val delete: String get() = common.delete
+    val copy: String get() = common.copy
+    val copiedOk: String get() = common.copiedOk
+    val copiedShort: String get() = common.copiedShort
+    val copyError: String get() = common.copyError
+    val quickLabel: String get() = common.quickLabel
+    val selectAll: String get() = common.selectAll
+    val apply: String get() = common.apply
+    val dismiss: String get() = common.dismiss
+    val remove: String get() = common.remove
+    val selected: String get() = common.selected
+    val select: String get() = common.select
+    val openExternal: String get() = common.openExternal
+    val openSite: String get() = common.openSite
+    val send: String get() = common.send
+    val apiSettings: String get() = common.apiSettings
+    val versionPrefix: String get() = common.versionPrefix
+    val noKeyBadge: String get() = common.noKeyBadge
+    val readyBadge: String get() = common.readyBadge
+    val addKeyPromptBadge: String get() = common.addKeyPromptBadge
+    val tabSummarize: String get() = common.tabSummarize
+    val tabVideos: String get() = common.tabVideos
+    val tabWeb: String get() = common.tabWeb
+    val tabLibrary: String get() = common.tabLibrary
+    val tabSettings: String get() = common.tabSettings
+    val languageSectionTitle: String get() = common.languageSectionTitle
+    val languageHint: String get() = common.languageHint
+
+    // Home / Upload / Books
+    val uploadBookTitle: String get() = home.uploadBookTitle
+    val uploadAnotherBookTitle: String get() = home.uploadAnotherBookTitle
+    val uploadFormatsHint: String get() = home.uploadFormatsHint
+    val pickImagesLabel: String get() = home.pickImagesLabel
+    val pasteTextLabel: String get() = home.pasteTextLabel
+    val trySampleLabel: String get() = home.trySampleLabel
+    val sampleAiLabel: String get() = home.sampleAiLabel
+    val sampleHabitsLabel: String get() = home.sampleHabitsLabel
+    val addedBookTitle: String get() = home.addedBookTitle
+    val addedBooksTitle: String get() = home.addedBooksTitle
+    val addMoreBooksHint: String get() = home.addMoreBooksHint
+    val activeBooksCount: (Int, Int) -> String get() = home.activeBooksCount
+    val tocReadyBadge: String get() = home.tocReadyBadge
+    val statImages: String get() = home.statImages
+    val statPages: String get() = home.statPages
+    val statParts: String get() = home.statParts
+    val statWords: String get() = home.statWords
+    val statTokens: String get() = home.statTokens
+    val ocrResultLabel: (Int, Int, Int) -> String get() = home.ocrResultLabel
+    val ocrImagesBtn: (Int) -> String get() = home.ocrImagesBtn
+    val ocrSingleImageBtn: String get() = home.ocrSingleImageBtn
+    val ocrPdfPagesBtn: (Int) -> String get() = home.ocrPdfPagesBtn
+    val multiBookModeTitle: (Int) -> String get() = home.multiBookModeTitle
+    val multiBookModeDesc: String get() = home.multiBookModeDesc
+    val totalSummaryStats: (Int, String, String) -> String get() = home.totalSummaryStats
+    val selectedSummaryStats: (Int, String, String) -> String get() = home.selectedSummaryStats
+    val directRequestBadge: String get() = home.directRequestBadge
+    val scopeSectionTitle: String get() = home.scopeSectionTitle
+    val detectChaptersBtn: String get() = home.detectChaptersBtn
+    val detectingChaptersBtn: String get() = home.detectingChaptersBtn
+    val scopeAll: String get() = home.scopeAll
+    val scopeChapters: String get() = home.scopeChapters
+    val scopeRange: String get() = home.scopeRange
+    val pickChaptersCount: (Int, Int) -> String get() = home.pickChaptersCount
+    val quickFirstChapters: String get() = home.quickFirstChapters
+    val firstNLabel: (Int) -> String get() = home.firstNLabel
+    val firstNPagesLabel: (Int) -> String get() = home.firstNPagesLabel
+    val chapterCountFromStart: (Int) -> String get() = home.chapterCountFromStart
+    val pageShortPrefix: String get() = home.pageShortPrefix
+    val wordsUnitShort: String get() = home.wordsUnitShort
+    val tokensUnitShort: String get() = home.tokensUnitShort
+    val pageRangeHint: (Int) -> String get() = home.pageRangeHint
+    val chunkRangeHint: (Int) -> String get() = home.chunkRangeHint
+    val pageSpanBadge: (Int) -> String get() = home.pageSpanBadge
+    val chunkSpanBadge: (Int) -> String get() = home.chunkSpanBadge
+    val fromPageLabel: String get() = home.fromPageLabel
+    val toPageLabel: String get() = home.toPageLabel
+    val fromChunkLabel: String get() = home.fromChunkLabel
+    val toChunkLabel: String get() = home.toChunkLabel
+
+    // Style / Output Mode / Target Size / CTA / Paste Dialog
+    val styleSectionTitle: String get() = config.styleSectionTitle
+    val lengthLabel: String get() = config.lengthLabel
+    val lengthAutoLabel: String get() = config.lengthAutoLabel
+    val lengthShort: String get() = config.lengthShort
+    val lengthMedium: String get() = config.lengthMedium
+    val lengthDetailed: String get() = config.lengthDetailed
+    val customInstructionsLabel: String get() = config.customInstructionsLabel
+    val customInstructionsPlaceholder: String get() = config.customInstructionsPlaceholder
+    val outputModeTitle: String get() = config.outputModeTitle
+    val modeSummarize: String get() = config.modeSummarize
+    val modeBalanced: String get() = config.modeBalanced
+    val modeExpand: String get() = config.modeExpand
+    val modeSummarizeDesc: String get() = config.modeSummarizeDesc
+    val modeBalancedDesc: String get() = config.modeBalancedDesc
+    val modeExpandDesc: String get() = config.modeExpandDesc
+    val targetSizeTitle: String get() = config.targetSizeTitle
+    val targetAuto: String get() = config.targetAuto
+    val targetWords: String get() = config.targetWords
+    val targetChars: String get() = config.targetChars
+    val targetPages: String get() = config.targetPages
+    val targetBullets: String get() = config.targetBullets
+    val targetWordsHint: String get() = config.targetWordsHint
+    val targetCharsHint: String get() = config.targetCharsHint
+    val targetPagesHint: String get() = config.targetPagesHint
+    val targetBulletsHint: String get() = config.targetBulletsHint
+    val targetWordsInput: String get() = config.targetWordsInput
+    val targetCharsInput: String get() = config.targetCharsInput
+    val targetPagesInput: String get() = config.targetPagesInput
+    val targetBulletsInput: String get() = config.targetBulletsInput
+    val targetPagesNote: String get() = config.targetPagesNote
+    val targetBulletsExactNote: String get() = config.targetBulletsExactNote
+    val targetBulletsListNote: String get() = config.targetBulletsListNote
+    val targetWordsNote: String get() = config.targetWordsNote
+    val targetCharsNote: String get() = config.targetCharsNote
+    val clearValueDesc: String get() = config.clearValueDesc
+    val pagePresetSuffix: String get() = config.pagePresetSuffix
+    val bulletPresetSuffix: String get() = config.bulletPresetSuffix
+    val targetBadgeWords: (Int) -> String get() = config.targetBadgeWords
+    val targetBadgeChars: (Int) -> String get() = config.targetBadgeChars
+    val targetBadgePages: (Int) -> String get() = config.targetBadgePages
+    val targetBadgeBullets: (Int) -> String get() = config.targetBadgeBullets
+    val ctaUploadFirst: String get() = config.ctaUploadFirst
+    val ctaSelectBook: String get() = config.ctaSelectBook
+    val ctaSetApiKey: String get() = config.ctaSetApiKey
+    val ctaSelectChapterOrOcr: String get() = config.ctaSelectChapterOrOcr
+    val ctaExpandMultiBooks: (Int, Int) -> String get() = config.ctaExpandMultiBooks
+    val ctaSummarizeMultiBooks: (Int, Int) -> String get() = config.ctaSummarizeMultiBooks
+    val ctaExpandParts: (Int) -> String get() = config.ctaExpandParts
+    val ctaSummarizeParts: (Int) -> String get() = config.ctaSummarizeParts
+    val ctaExpandNow: String get() = config.ctaExpandNow
+    val startSummarizeLabel: String get() = config.startSummarizeLabel
+    val pasteDialogTitle: String get() = config.pasteDialogTitle
+    val pasteDialogTitleField: String get() = config.pasteDialogTitleField
+    val pasteDialogBodyField: String get() = config.pasteDialogBodyField
+    val pasteDialogBodyPlaceholder: String get() = config.pasteDialogBodyPlaceholder
+    val pasteDialogConfirm: String get() = config.pasteDialogConfirm
+
+    // Videos & Web Screens + Search Pagination
+    val videosHeader: String get() = media.videosHeader
+    val videosSubtitle: String get() = media.videosSubtitle
+    val modeSearch: String get() = media.modeSearch
+    val modeLinks: String get() = media.modeLinks
+    val searchPlaceholder: String get() = media.searchPlaceholder
+    val searchButton: String get() = media.searchButton
+    val searchingLabel: String get() = media.searchingLabel
+    val linksPlaceholder: String get() = media.linksPlaceholder
+    val addLinksButton: String get() = media.addLinksButton
+    val selectedQueueTitle: String get() = media.selectedQueueTitle
+    val summarizeVideosCta: (Int) -> String get() = media.summarizeVideosCta
+    val noResultsYet: String get() = media.noResultsYet
+    val noResultsFound: String get() = media.noResultsFound
+    val addVideoPrompt: String get() = media.addVideoPrompt
+    val videoTimeRangeTitle: String get() = media.videoTimeRangeTitle
+    val videoFull: String get() = media.videoFull
+    val videoCustomMin: String get() = media.videoCustomMin
+    val fromMin: String get() = media.fromMin
+    val toMin: String get() = media.toMin
+    val minUnitShort: String get() = media.minUnitShort
+    val webHeader: String get() = media.webHeader
+    val webSubtitle: String get() = media.webSubtitle
+    val webSearchPlaceholder: String get() = media.webSearchPlaceholder
+    val webLinksPlaceholder: String get() = media.webLinksPlaceholder
+    val selectedWebTitle: String get() = media.selectedWebTitle
+    val summarizeWebCta: (Int) -> String get() = media.summarizeWebCta
+    val noWebResultsYet: String get() = media.noWebResultsYet
+    val checkWordCounts: String get() = media.checkWordCounts
+    val checkingWordCounts: String get() = media.checkingWordCounts
+    val extractedWordsLabel: (Int) -> String get() = media.extractedWordsLabel
+    val totalExtractedWordsLabel: (Int) -> String get() = media.totalExtractedWordsLabel
+    val queueWordSuffix: (Int) -> String get() = media.queueWordSuffix
+    val pageIndicator: (Int) -> String get() = media.pageIndicator
+    val resultsRangeLabel: (Int, Int, Int) -> String get() = media.resultsRangeLabel
+    val prevPage: String get() = media.prevPage
+    val nextPage: String get() = media.nextPage
+    val loadMoreResults: String get() = media.loadMoreResults
+    val directLinkDetected: String get() = media.directLinkDetected
+
+    // Result Screen & Library
+    val exportMd: String get() = resultLib.exportMd
+    val exportTxt: String get() = resultLib.exportTxt
+    val exportPdf: String get() = resultLib.exportPdf
+    val exportImage: String get() = resultLib.exportImage
+    val resummarize: String get() = resultLib.resummarize
+    val exportedPdfOk: String get() = resultLib.exportedPdfOk
+    val exportedPngOk: String get() = resultLib.exportedPngOk
+    val exportedMdOk: String get() = resultLib.exportedMdOk
+    val exportedTxtOk: String get() = resultLib.exportedTxtOk
+    val exportFailed: String get() = resultLib.exportFailed
+    val outputMetaBadge: (Int, String) -> String get() = resultLib.outputMetaBadge
+    val lessThanOnePage: String get() = resultLib.lessThanOnePage
+    val approxPagesShort: (String) -> String get() = resultLib.approxPagesShort
+    val targetMetaBadge: (String) -> String get() = resultLib.targetMetaBadge
+    val sourceMetaBadge: (Int) -> String get() = resultLib.sourceMetaBadge
+    val chunksMetaBadge: (Int) -> String get() = resultLib.chunksMetaBadge
+    val decreaseFontDesc: String get() = resultLib.decreaseFontDesc
+    val increaseFontDesc: String get() = resultLib.increaseFontDesc
+    val resummarizeSheetTitle: String get() = resultLib.resummarizeSheetTitle
+    val resummarizeSheetSubtitle: (String) -> String get() = resultLib.resummarizeSheetSubtitle
+    val extraInstructionsShort: String get() = resultLib.extraInstructionsShort
+    val resummarizeNowBtn: String get() = resultLib.resummarizeNowBtn
+    val libraryTitle: String get() = resultLib.libraryTitle
+    val libraryEmpty: String get() = resultLib.libraryEmpty
+    val librarySearchPlaceholder: String get() = resultLib.librarySearchPlaceholder
+    val libraryEmptyDesc: String get() = resultLib.libraryEmptyDesc
+    val libraryNoMatchHint: String get() = resultLib.libraryNoMatchHint
+    val libraryEmptyCta: String get() = resultLib.libraryEmptyCta
+    val libraryItemStats: (Int, Int) -> String get() = resultLib.libraryItemStats
+    val deleteSummaryTitle: String get() = resultLib.deleteSummaryTitle
+    val deleteSummaryBody: (String) -> String get() = resultLib.deleteSummaryBody
+
+    // Settings, Diagnostics, Pipeline, Chat
+    val settingsTitle: String get() = settings.settingsTitle
+    val settingsSubtitle: String get() = settings.settingsSubtitle
+    val selectProviderTitle: String get() = settings.selectProviderTitle
+    val visionBadge: String get() = settings.visionBadge
+    val firebaseNotReadyCd: String get() = settings.firebaseNotReadyCd
+    val readyNoKeyCd: String get() = settings.readyNoKeyCd
+    val keySavedCd: String get() = settings.keySavedCd
+    val missingFirebaseBanner: String get() = settings.missingFirebaseBanner
+    val switchToGeminiApiBtn: String get() = settings.switchToGeminiApiBtn
+    val apiKeyLabel: (String) -> String get() = settings.apiKeyLabel
+    val customKeyPlaceholder: String get() = settings.customKeyPlaceholder
+    val toggleKeyVisibilityCd: String get() = settings.toggleKeyVisibilityCd
+    val presetModelsTitle: String get() = settings.presetModelsTitle
+    val modelNameLabel: String get() = settings.modelNameLabel
+    val testConnectionBtn: String get() = settings.testConnectionBtn
+    val testingConnectionBtn: String get() = settings.testingConnectionBtn
+    val responseLatency: (Long) -> String get() = settings.responseLatency
+    val appCheckDiagTitle: String get() = settings.appCheckDiagTitle
+    val appCheckProjectLine: (String, String) -> String get() = settings.appCheckProjectLine
+    val appCheckRecaptchaLine: (Boolean, String) -> String get() = settings.appCheckRecaptchaLine
+    val appCheckProbeBtn: String get() = settings.appCheckProbeBtn
+    val appCheckProbingBtn: String get() = settings.appCheckProbingBtn
+    val appCheckProbeOk: String get() = settings.appCheckProbeOk
+    val appCheckProbeFail: (String) -> String get() = settings.appCheckProbeFail
+    val perfSectionTitle: String get() = settings.perfSectionTitle
+    val maxChunkLabel: String get() = settings.maxChunkLabel
+    val maxChunkDesc: String get() = settings.maxChunkDesc
+    val delayLabel: String get() = settings.delayLabel
+    val delayNone: String get() = settings.delayNone
+    val delaySeconds: (Int) -> String get() = settings.delaySeconds
+    val delayDesc: String get() = settings.delayDesc
+    val readingFontSizeLabel: String get() = settings.readingFontSizeLabel
+    val clearKeysBtn: String get() = settings.clearKeysBtn
+    val confirmClearKeysTitle: String get() = settings.confirmClearKeysTitle
+    val confirmClearKeysYes: String get() = settings.confirmClearKeysYes
+    val keysClearedSnack: String get() = settings.keysClearedSnack
+    val connMissingKeyError: String get() = settings.connMissingKeyError
+    val connNoInternetError: String get() = settings.connNoInternetError
+    val connSuccessMsg: (String, String) -> String get() = settings.connSuccessMsg
+    val connReplyFallback: String get() = settings.connReplyFallback
+    val connFailPrefix: (String) -> String get() = settings.connFailPrefix
+    val pipelineExtractStep: String get() = settings.pipelineExtractStep
+    val pipelineChunkStep: String get() = settings.pipelineChunkStep
+    val pipelineOcrStep: String get() = settings.pipelineOcrStep
+    val pipelineSummarizeStep: String get() = settings.pipelineSummarizeStep
+    val pipelineMergeStep: String get() = settings.pipelineMergeStep
+    val pipelineDoneStep: String get() = settings.pipelineDoneStep
+    val pipelineErrorStep: String get() = settings.pipelineErrorStep
+    val pipelineCancelCd: String get() = settings.pipelineCancelCd
+    val pipelineLivePreview: String get() = settings.pipelineLivePreview
+    val chatButton: String get() = settings.chatButton
+    val chatTitle: String get() = settings.chatTitle
+    val chatPlaceholder: String get() = settings.chatPlaceholder
+    val chatEmptyHint: String get() = settings.chatEmptyHint
+    val chatGroundedFull: String get() = settings.chatGroundedFull
+    val chatGroundedSummaryOnly: String get() = settings.chatGroundedSummaryOnly
+    val chatThinking: String get() = settings.chatThinking
+    val chatClear: String get() = settings.chatClear
+    val chatSuggestion1: String get() = settings.chatSuggestion1
+    val chatSuggestion2: String get() = settings.chatSuggestion2
+    val chatSuggestion3: String get() = settings.chatSuggestion3
+
+    // Share, Favorites, Reading Mode & Formatting
+    val share: String get() = reading.share
+    val shareSummaryTitle: String get() = reading.shareSummaryTitle
+    val shareAsText: String get() = reading.shareAsText
+    val shareAsTextDesc: String get() = reading.shareAsTextDesc
+    val shareAsMarkdown: String get() = reading.shareAsMarkdown
+    val shareAsMarkdownDesc: String get() = reading.shareAsMarkdownDesc
+    val shareAsPdf: String get() = reading.shareAsPdf
+    val shareAsPdfDesc: String get() = reading.shareAsPdfDesc
+    val shareAsImage: String get() = reading.shareAsImage
+    val shareAsImageDesc: String get() = reading.shareAsImageDesc
+    val shareFailed: String get() = reading.shareFailed
+    val shareChooserTitle: String get() = reading.shareChooserTitle
+    val addToFavorites: String get() = reading.addToFavorites
+    val removeFromFavorites: String get() = reading.removeFromFavorites
+    val addedToFavoritesSnack: String get() = reading.addedToFavoritesSnack
+    val removedFromFavoritesSnack: String get() = reading.removedFromFavoritesSnack
+    val libraryFilterAll: (Int) -> String get() = reading.libraryFilterAll
+    val libraryFilterFavorites: (Int) -> String get() = reading.libraryFilterFavorites
+    val libraryFavoritesEmpty: String get() = reading.libraryFavoritesEmpty
+    val libraryFavoritesEmptyDesc: String get() = reading.libraryFavoritesEmptyDesc
+    val appearanceSectionTitle: String get() = reading.appearanceSectionTitle
+    val readingThemeTitle: String get() = reading.readingThemeTitle
+    val themeDark: String get() = reading.themeDark
+    val themeAmoled: String get() = reading.themeAmoled
+    val themeSepia: String get() = reading.themeSepia
+    val themeLight: String get() = reading.themeLight
+    val nightDimLabel: String get() = reading.nightDimLabel
+    val nightDimOff: String get() = reading.nightDimOff
+    val formatSheetTitle: String get() = reading.formatSheetTitle
+    val formatSheetSubtitle: String get() = reading.formatSheetSubtitle
+    val formatPreviewLabel: String get() = reading.formatPreviewLabel
+    val formatPreviewSample: String get() = reading.formatPreviewSample
+    val fontFamilyTitle: String get() = reading.fontFamilyTitle
+    val fontSans: String get() = reading.fontSans
+    val fontSerif: String get() = reading.fontSerif
+    val fontMono: String get() = reading.fontMono
+    val lineSpacingTitle: String get() = reading.lineSpacingTitle
+    val spacingCompact: String get() = reading.spacingCompact
+    val spacingBalanced: String get() = reading.spacingBalanced
+    val spacingAiry: String get() = reading.spacingAiry
+    val paragraphSpacingTitle: String get() = reading.paragraphSpacingTitle
+    val textAlignTitle: String get() = reading.textAlignTitle
+    val alignStart: String get() = reading.alignStart
+    val alignJustify: String get() = reading.alignJustify
+    val alignCenter: String get() = reading.alignCenter
+    val readingMarginsTitle: String get() = reading.readingMarginsTitle
+    val marginNarrow: String get() = reading.marginNarrow
+    val marginNormal: String get() = reading.marginNormal
+    val marginWide: String get() = reading.marginWide
+    val sectionDividersLabel: String get() = reading.sectionDividersLabel
+    val resetFormatBtn: String get() = reading.resetFormatBtn
+    val formatResetSnack: String get() = reading.formatResetSnack
+    val summarySavedSnack: String get() = reading.summarySavedSnack
+    val summaryDeletedSnack: String get() = reading.summaryDeletedSnack
+    val nightReadingToggleCd: String get() = reading.nightReadingToggleCd
+    val appTextScaleLabel: String get() = reading.appTextScaleLabel
+    val fontGroupAll: String get() = reading.fontGroupAll
+    val fontGroupArabic: String get() = reading.fontGroupArabic
+    val fontGroupLatin: String get() = reading.fontGroupLatin
+    val fontGroupCoptic: String get() = reading.fontGroupCoptic
+    val copticFontNote: String get() = reading.copticFontNote
+    val sizeSmall: String get() = reading.sizeSmall
+    val sizeDefault: String get() = reading.sizeDefault
+    val sizeLarge: String get() = reading.sizeLarge
+    val sizeExtraLarge: String get() = reading.sizeExtraLarge
+    val fontCountBadge: (Int) -> String get() = reading.fontCountBadge
+
+    // Gemini AI Read Aloud (TTS)
+    val readAloud: String get() = tts.readAloud
+    val listeningNow: String get() = tts.listeningNow
+    val generatingAudio: String get() = tts.generatingAudio
+    val paused: String get() = tts.paused
+    val play: String get() = tts.play
+    val pause: String get() = tts.pause
+    val stop: String get() = tts.stop
+    val previousPart: String get() = tts.previousPart
+    val nextPart: String get() = tts.nextPart
+    val speedLabel: String get() = tts.speedLabel
+    val engineTitle: String get() = tts.engineTitle
+    val engineGeminiAi: String get() = tts.engineGeminiAi
+    val engineDeviceTts: String get() = tts.engineDeviceTts
+    val voiceTitle: String get() = tts.voiceTitle
+    val voiceDescKore: String get() = tts.voiceDescKore
+    val voiceDescCharon: String get() = tts.voiceDescCharon
+    val voiceDescZephyr: String get() = tts.voiceDescZephyr
+    val voiceDescPuck: String get() = tts.voiceDescPuck
+    val voiceDescAoede: String get() = tts.voiceDescAoede
+    val voiceDescOrus: String get() = tts.voiceDescOrus
+    val partProgress: (Int, Int) -> String get() = tts.partProgress
+    val retryAudio: String get() = tts.retryAudio
+    val switchToDeviceVoice: String get() = tts.switchToDeviceVoice
+    val audioPlayerTitle: String get() = tts.audioPlayerTitle
+    val audioPlayerSubtitle: String get() = tts.audioPlayerSubtitle
+    val noAudioError: String get() = tts.noAudioError
+    val voiceFemale: String get() = tts.voiceFemale
+    val voiceMale: String get() = tts.voiceMale
+
+    fun voicePersonaDesc(voice: GeminiVoice): String = when (voice) {
+        GeminiVoice.KORE -> voiceDescKore
+        GeminiVoice.CHARON -> voiceDescCharon
+        GeminiVoice.ZEPHYR -> voiceDescZephyr
+        GeminiVoice.PUCK -> voiceDescPuck
+        GeminiVoice.AOEDE -> voiceDescAoede
+        GeminiVoice.ORUS -> voiceDescOrus
+    }
+
+    fun readingThemeLabel(theme: ReadingTheme): String = when (theme) {
+        ReadingTheme.DARK -> themeDark
+        ReadingTheme.AMOLED -> themeAmoled
+        ReadingTheme.SEPIA -> themeSepia
+        ReadingTheme.LIGHT -> themeLight
+    }
+
+    fun fontFamilyLabel(family: SummaryFontFamily): String = when (family) {
+        SummaryFontFamily.SANS -> fontSans
+        SummaryFontFamily.SERIF -> fontSerif
+        SummaryFontFamily.MONO -> fontMono
+    }
+
+    fun textAlignLabel(align: SummaryTextAlign): String = when (align) {
+        SummaryTextAlign.START -> alignStart
+        SummaryTextAlign.JUSTIFY -> alignJustify
+        SummaryTextAlign.CENTER -> alignCenter
+    }
+
     fun tabLabel(tab: AppTab): String = when (tab) {
         AppTab.SUMMARIZE -> tabSummarize
         AppTab.VIDEOS -> tabVideos
@@ -93,584 +845,123 @@ data class UiStrings(
         AppTab.LIBRARY -> tabLibrary
         AppTab.SETTINGS -> tabSettings
     }
+
+    fun providerName(type: AiProviderType): String = providers[type]?.name ?: type.displayNameAr
+    fun providerSubtitle(type: AiProviderType): String = providers[type]?.subtitle ?: type.subtitleAr
+    fun providerFreeHint(type: AiProviderType): String = providers[type]?.freeHint ?: type.freeHintAr
+
+    fun styleTitle(style: SummaryStyle): String = styles[style]?.title ?: style.titleAr
+    fun styleShortTitle(style: SummaryStyle): String = styles[style]?.shortTitle ?: style.shortTitleAr
+    fun styleDesc(style: SummaryStyle): String = styles[style]?.description ?: style.descriptionAr
+
+    fun lengthTitle(length: SummaryLength): String = when (length) {
+        SummaryLength.SHORT -> lengthShort
+        SummaryLength.MEDIUM -> lengthMedium
+        SummaryLength.DETAILED -> lengthDetailed
+    }
+
+    fun outputModeLabel(mode: OutputMode): String = when (mode) {
+        OutputMode.SUMMARIZE -> modeSummarize
+        OutputMode.BALANCED -> modeBalanced
+        OutputMode.EXPAND -> modeExpand
+    }
+
+    fun outputModeDesc(mode: OutputMode): String = when (mode) {
+        OutputMode.SUMMARIZE -> modeSummarizeDesc
+        OutputMode.BALANCED -> modeBalancedDesc
+        OutputMode.EXPAND -> modeExpandDesc
+    }
+
+    fun scopeModeTitle(mode: ScopeMode): String = when (mode) {
+        ScopeMode.FULL -> scopeAll
+        ScopeMode.CHAPTERS -> scopeChapters
+        ScopeMode.RANGE -> scopeRange
+    }
+
+    fun formatLabel(format: DocumentFormat): String = when (format) {
+        DocumentFormat.PDF -> "PDF"
+        DocumentFormat.EPUB -> "EPUB"
+        DocumentFormat.DOCX -> "DOCX"
+        DocumentFormat.TXT -> "TXT"
+        DocumentFormat.MD -> "Markdown"
+        DocumentFormat.IMAGE -> formatImage
+        DocumentFormat.TEXT_INPUT -> formatTextInput
+        DocumentFormat.VIDEO -> formatVideo
+        DocumentFormat.WEB -> formatWeb
+    }
+
+    fun pipelineStageLabel(stage: PipelineStage): String = when (stage) {
+        PipelineStage.IDLE -> ""
+        PipelineStage.EXTRACTING -> pipelineExtractStep
+        PipelineStage.CHUNKING -> pipelineChunkStep
+        PipelineStage.OCR_PROCESSING -> pipelineOcrStep
+        PipelineStage.SUMMARIZING_CHUNKS -> pipelineSummarizeStep
+        PipelineStage.MERGING -> pipelineMergeStep
+        PipelineStage.COMPLETED -> pipelineDoneStep
+        PipelineStage.ERROR -> pipelineErrorStep
+    }
+
+    fun targetUnitLabel(unit: TargetSizeUnit): String = when (unit) {
+        TargetSizeUnit.AUTO -> targetAuto
+        TargetSizeUnit.WORDS -> targetWords
+        TargetSizeUnit.CHARACTERS -> targetChars
+        TargetSizeUnit.PAGES -> targetPages
+        TargetSizeUnit.BULLET_COUNT -> targetBullets
+    }
+
+    fun targetUnitHint(unit: TargetSizeUnit): String = when (unit) {
+        TargetSizeUnit.AUTO -> ""
+        TargetSizeUnit.WORDS -> targetWordsHint
+        TargetSizeUnit.CHARACTERS -> targetCharsHint
+        TargetSizeUnit.PAGES -> targetPagesHint
+        TargetSizeUnit.BULLET_COUNT -> targetBulletsHint
+    }
+
+    fun targetUnitInputLabel(unit: TargetSizeUnit): String = when (unit) {
+        TargetSizeUnit.AUTO -> ""
+        TargetSizeUnit.WORDS -> targetWordsInput
+        TargetSizeUnit.CHARACTERS -> targetCharsInput
+        TargetSizeUnit.PAGES -> targetPagesInput
+        TargetSizeUnit.BULLET_COUNT -> targetBulletsInput
+    }
+
+    fun targetUnitNote(unit: TargetSizeUnit, style: SummaryStyle): String = when (unit) {
+        TargetSizeUnit.AUTO -> ""
+        TargetSizeUnit.PAGES -> targetPagesNote
+        TargetSizeUnit.BULLET_COUNT -> if (style == SummaryStyle.BULLET_POINTS) targetBulletsExactNote else targetBulletsListNote
+        TargetSizeUnit.WORDS -> targetWordsNote
+        TargetSizeUnit.CHARACTERS -> targetCharsNote
+    }
+
+    fun formatTargetBadge(unit: TargetSizeUnit, rawValue: String): String {
+        val n = rawValue.trim().toIntOrNull() ?: return ""
+        if (unit == TargetSizeUnit.AUTO || n <= 0) return ""
+        return when (unit) {
+            TargetSizeUnit.AUTO -> ""
+            TargetSizeUnit.WORDS -> targetBadgeWords(n)
+            TargetSizeUnit.CHARACTERS -> targetBadgeChars(n)
+            TargetSizeUnit.PAGES -> targetBadgePages(n)
+            TargetSizeUnit.BULLET_COUNT -> targetBadgeBullets(n)
+        }
+    }
+
+    fun sampleBookLabel(sampleId: String, fallback: String): String = when (sampleId) {
+        "sample_ai" -> sampleAiLabel
+        "sample_habits" -> sampleHabitsLabel
+        else -> fallback
+    }
 }
 
 val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.AR }
 val LocalAppStrings = staticCompositionLocalOf { stringsFor(AppLanguage.AR) }
 
 fun stringsFor(language: AppLanguage): UiStrings = when (language) {
-    AppLanguage.AR -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "لخّص الكتب والملفات والصور وفيديوهات يوتيوب وتيك توك وإنستغرام بسرعة ودقة عبر Map-Reduce.",
-        tabSummarize = "كتب",
-        tabVideos = "فيديو",
-        tabWeb = "مواقع",
-        tabLibrary = "المكتبة",
-        tabSettings = "إعدادات",
-        languageSectionTitle = "لغة التطبيق والملخصات",
-        languageHint = "يتغير اتجاه الواجهة ولغة التلخيص الناتجة فوراً.",
-        copy = "نسخ",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "صورة",
-        resummarize = "إعادة بشكل آخر",
-        exportedPdfOk = "تم تصدير ملف PDF بنجاح",
-        exportedPngOk = "تم حفظ الملخص كصورة PNG بنجاح",
-        exportedMdOk = "تم حفظ ملف Markdown بنجاح",
-        exportedTxtOk = "تم حفظ ملف TXT بنجاح",
-        exportFailed = "تعذر تصدير الملف",
-        copiedOk = "تم نسخ الملخص إلى الحافظة",
-        videosHeader = "تلخيص الفيديوهات",
-        videosSubtitle = "ابحث مباشرة أو الصق روابط YouTube و TikTok و Instagram و Facebook و X — يستخرج النص أو الصوت ويفرّغه تلقائياً.",
-        modeSearch = "بحث داخل التطبيق",
-        modeLinks = "روابط مباشرة",
-        searchPlaceholder = "ابحث عن فيديو مثل: تعلم البرمجة أو ملخص كتاب...",
-        searchButton = "بحث",
-        searchingLabel = "جارٍ البحث...",
-        linksPlaceholder = "الصق رابطاً واحداً أو عدة روابط (كل رابط في سطر)...",
-        addLinksButton = "إضافة للقائمة",
-        selectedQueueTitle = "الفيديوهات المحددة",
-        clearAll = "مسح الكل",
-        summarizeVideosCta = { n -> if (n == 1) "تلخيص الفيديو المحدد" else "تلخيص $n فيديوهات دفعة واحدة" },
-        noResultsYet = "اكتب كلمة بحث واضغط «بحث» لعرض النتائج واختيار فيديو أو أكثر.",
-        noResultsFound = "لم يُعثر على نتائج مطابقة. جرّب كلمات مختلفة أو الصق الرابط مباشرة.",
-        addVideoPrompt = "أضف فيديو واحداً على الأقل من البحث أو الروابط للبدء.",
-        openExternal = "فتح الفيديو",
-        webHeader = "تلخيص مواقع الويب",
-        webSubtitle = "ابحث في الويب أو الصق رابط موقع أو عدة مواقع لتلخيص المقالات والصفحات معاً.",
-        webSearchPlaceholder = "ابحث في الويب مثل: تاريخ الذكاء الاصطناعي أو مقال...",
-        webLinksPlaceholder = "الصق رابط موقع أو عدة روابط (كل رابط في سطر)...",
-        selectedWebTitle = "المواقع المحددة",
-        summarizeWebCta = { n -> if (n == 1) "تلخيص الموقع المحدد" else "تلخيص $n مواقع دفعة واحدة" },
-        noWebResultsYet = "اكتب كلمة بحث واضغط «بحث» لعرض المقالات والمواقع واختيار ما تريد تلخيصه.",
-        openSite = "فتح الموقع",
-        settingsTitle = "إعدادات مزودي الذكاء الاصطناعي",
-        settingsSubtitle = "تُحفظ المفاتيح محلياً على جهازك فقط.",
-        libraryTitle = "المكتبة المحفوظة",
-        libraryEmpty = "لا توجد ملخصات محفوظة بعد.",
-        uploadBookTitle = "ارفع كتاباً أو عدة كتب",
-        uploadAnotherBookTitle = "إضافة كتاب أو عدة كتب أخرى",
-        pickImagesLabel = "صور متعددة (OCR)",
-        pasteTextLabel = "لصق نص",
-        startSummarizeLabel = "ابدأ التلخيص الآن",
-        styleSectionTitle = "شكل وطريقة الإخراج",
-        outputModeTitle = "وضع الإخراج (تلخيص أو توسيع)",
-        modeSummarize = "تلخيص",
-        modeBalanced = "شامل",
-        modeExpand = "توسيع وتفصيل",
-        videoTimeRangeTitle = "نطاق الدقائق من الفيديو",
-        videoFull = "كامل الفيديو",
-        videoCustomMin = "دقائق محددة",
-        fromMin = "من دقيقة",
-        toMin = "إلى دقيقة",
-        chatButton = "محادثة مع المصادر",
-        chatTitle = "الدردشة مع الملخص والمصادر",
-        chatPlaceholder = "اسأل أي سؤال حول الملخص أو المصدر...",
-        chatEmptyHint = "يمكنك طرح أي سؤال وسأجيب بدقة بالاعتماد على الملخص والنص الأصلي للمصادر.",
-        chatGroundedFull = "مرتبط بالملخص + المصدر الأصلي",
-        chatGroundedSummaryOnly = "مرتبط بالملخص المحفوظ فقط",
-        chatThinking = "جارٍ صياغة الإجابة...",
-        chatClear = "مسح المحادثة",
-        chatSuggestion1 = "ما أهم 3 نقاط؟",
-        chatSuggestion2 = "اشرح بمثال عملي",
-        chatSuggestion3 = "ما الدليل من المصدر؟",
-        checkWordCounts = "معرفة عدد الكلمات",
-        checkingWordCounts = "جارٍ حساب الكلمات...",
-        extractedWordsLabel = { n -> "$n كلمة مستخرجة" },
-        totalExtractedWordsLabel = { n -> "الإجمالي: $n كلمة" }
-    )
-    AppLanguage.EN -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "Summarize books, documents, images (OCR), and YouTube, TikTok & Instagram videos with Map-Reduce.",
-        tabSummarize = "Books",
-        tabVideos = "Videos",
-        tabWeb = "Web",
-        tabLibrary = "Library",
-        tabSettings = "Settings",
-        languageSectionTitle = "App & Summary Language",
-        languageHint = "Updates interface direction and AI summary language immediately.",
-        copy = "Copy",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "Image",
-        resummarize = "Re-summarize",
-        exportedPdfOk = "PDF exported successfully",
-        exportedPngOk = "Summary saved as PNG image",
-        exportedMdOk = "Markdown file saved",
-        exportedTxtOk = "Text file saved",
-        exportFailed = "Failed to export file",
-        copiedOk = "Summary copied to clipboard",
-        videosHeader = "Video Summarizer",
-        videosSubtitle = "Search or paste YouTube, TikTok, Instagram, Facebook & X links — auto-extracts text or transcribes audio with AI.",
-        modeSearch = "In-app Search",
-        modeLinks = "Paste Links",
-        searchPlaceholder = "Search videos (e.g., AI explained, book summary...)",
-        searchButton = "Search",
-        searchingLabel = "Searching...",
-        linksPlaceholder = "Paste one or multiple video URLs (one per line)...",
-        addLinksButton = "Add to Queue",
-        selectedQueueTitle = "Selected Videos",
-        clearAll = "Clear All",
-        summarizeVideosCta = { n -> if (n == 1) "Summarize Selected Video" else "Summarize $n Videos Together" },
-        noResultsYet = "Type a query and press Search to browse and multi-select videos.",
-        noResultsFound = "No matching videos found. Try different keywords or paste links directly.",
-        addVideoPrompt = "Select or add at least one video to start.",
-        openExternal = "Open video",
-        webHeader = "Web Summarizer",
-        webSubtitle = "Search the web or paste one or multiple website URLs to summarize articles together.",
-        webSearchPlaceholder = "Search websites (e.g., quantum computing guide...)",
-        webLinksPlaceholder = "Paste one or multiple URLs (one per line)...",
-        selectedWebTitle = "Selected Websites",
-        summarizeWebCta = { n -> if (n == 1) "Summarize Selected Page" else "Summarize $n Pages Together" },
-        noWebResultsYet = "Enter a search query and press Search to browse and select websites.",
-        openSite = "Open site",
-        settingsTitle = "AI Provider Settings",
-        settingsSubtitle = "Keys are stored locally on your device only.",
-        libraryTitle = "Saved Library",
-        libraryEmpty = "No saved summaries yet.",
-        uploadBookTitle = "Upload one or more books",
-        uploadAnotherBookTitle = "Add more books or files",
-        pickImagesLabel = "Multi Images (OCR)",
-        pasteTextLabel = "Paste Text",
-        startSummarizeLabel = "Start Summarizing",
-        styleSectionTitle = "Output Style & Length",
-        outputModeTitle = "Output Mode (Summarize or Expand)",
-        modeSummarize = "Summarize",
-        modeBalanced = "Balanced",
-        modeExpand = "Expand",
-        videoTimeRangeTitle = "Video Time Range (Minutes)",
-        videoFull = "Full Video",
-        videoCustomMin = "Custom Minutes",
-        fromMin = "From min",
-        toMin = "To min",
-        chatButton = "Chat with Sources",
-        chatTitle = "Chat with Summary & Sources",
-        chatPlaceholder = "Ask a question about the summary or source...",
-        chatEmptyHint = "Ask anything and I will answer strictly grounded in both the summary and the extracted source text.",
-        chatGroundedFull = "Grounded in Summary + Source",
-        chatGroundedSummaryOnly = "Grounded in saved summary only",
-        chatThinking = "Generating answer...",
-        chatClear = "Clear chat",
-        chatSuggestion1 = "Top 3 takeaways?",
-        chatSuggestion2 = "Explain with an example",
-        chatSuggestion3 = "What does the source say?",
-        checkWordCounts = "Check word count",
-        checkingWordCounts = "Counting words...",
-        extractedWordsLabel = { n -> "$n words extracted" },
-        totalExtractedWordsLabel = { n -> "Total: $n words" }
-    )
-    AppLanguage.FR -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "Résumez livres, documents, images (OCR) et vidéos YouTube, TikTok et Instagram grâce à Map-Reduce.",
-        tabSummarize = "Livres",
-        tabVideos = "Vidéos",
-        tabWeb = "Web",
-        tabLibrary = "Biblio",
-        tabSettings = "Réglages",
-        languageSectionTitle = "Langue de l'app et des résumés",
-        languageHint = "Change immédiatement l'interface et la langue de synthèse.",
-        copy = "Copier",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "Image",
-        resummarize = "Refaire",
-        exportedPdfOk = "PDF exporté avec succès",
-        exportedPngOk = "Résumé enregistré en image PNG",
-        exportedMdOk = "Fichier Markdown enregistré",
-        exportedTxtOk = "Fichier TXT enregistré",
-        exportFailed = "Échec de l'export",
-        copiedOk = "Résumé copié",
-        videosHeader = "Résumé de vidéos",
-        videosSubtitle = "Recherchez ou collez des liens YouTube, TikTok et Instagram — transcription IA auto si sans sous-titres.",
-        modeSearch = "Recherche",
-        modeLinks = "Liens directs",
-        searchPlaceholder = "Rechercher une vidéo...",
-        searchButton = "Chercher",
-        searchingLabel = "Recherche...",
-        linksPlaceholder = "Collez un ou plusieurs liens (un par ligne)...",
-        addLinksButton = "Ajouter",
-        selectedQueueTitle = "Vidéos sélectionnées",
-        clearAll = "Tout effacer",
-        summarizeVideosCta = { n -> if (n == 1) "Résumer la vidéo" else "Résumer $n vidéos" },
-        noResultsYet = "Entrez un mot-clé puis appuyez sur Chercher.",
-        noResultsFound = "Aucun résultat trouvé. Essayez d'autres mots-clés ou collez un lien.",
-        addVideoPrompt = "Ajoutez au moins une vidéo pour commencer.",
-        openExternal = "Ouvrir",
-        webHeader = "Résumé de sites Web",
-        webSubtitle = "Recherchez sur le Web ou collez un ou plusieurs liens d'articles.",
-        webSearchPlaceholder = "Rechercher des sites web...",
-        webLinksPlaceholder = "Collez un ou plusieurs liens (un par ligne)...",
-        selectedWebTitle = "Sites sélectionnés",
-        summarizeWebCta = { n -> if (n == 1) "Résumer la page" else "Résumer $n pages" },
-        noWebResultsYet = "Entrez un mot-clé puis appuyez sur Chercher.",
-        openSite = "Ouvrir le site",
-        settingsTitle = "Paramètres IA",
-        settingsSubtitle = "Les clés restent stockées localement sur votre appareil.",
-        libraryTitle = "Bibliothèque",
-        libraryEmpty = "Aucun résumé enregistré.",
-        uploadBookTitle = "Importer un ou plusieurs livres",
-        uploadAnotherBookTitle = "Ajouter d'autres livres",
-        pickImagesLabel = "Images (OCR)",
-        pasteTextLabel = "Coller texte",
-        startSummarizeLabel = "Lancer le résumé",
-        styleSectionTitle = "Style et longueur",
-        outputModeTitle = "Mode (Résumer ou Développer)",
-        modeSummarize = "Résumer",
-        modeBalanced = "Complet",
-        modeExpand = "Développer",
-        videoTimeRangeTitle = "Plage de minutes",
-        videoFull = "Vidéo entière",
-        videoCustomMin = "Minutes précises",
-        fromMin = "De (min)",
-        toMin = "À (min)",
-        chatButton = "Discuter",
-        chatTitle = "Chat avec le résumé et les sources",
-        chatPlaceholder = "Posez une question sur les sources...",
-        chatEmptyHint = "Je réponds en m'appuyant strictement sur le résumé et le texte source extrait.",
-        chatGroundedFull = "Basé sur résumé + source",
-        chatGroundedSummaryOnly = "Basé sur le résumé seul",
-        chatThinking = "Rédaction...",
-        chatClear = "Effacer le chat",
-        chatSuggestion1 = "3 points clés ?",
-        chatSuggestion2 = "Explique avec un exemple",
-        chatSuggestion3 = "Preuve dans la source ?",
-        checkWordCounts = "Compter les mots",
-        checkingWordCounts = "Comptage...",
-        extractedWordsLabel = { n -> "$n mots extraits" },
-        totalExtractedWordsLabel = { n -> "Total : $n mots" }
-    )
-    AppLanguage.DE -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "Bücher, Dokumente, Bilder (OCR) sowie YouTube-, TikTok- und Instagram-Videos mit Map-Reduce zusammenfassen.",
-        tabSummarize = "Bücher",
-        tabVideos = "Videos",
-        tabWeb = "Web",
-        tabLibrary = "Archiv",
-        tabSettings = "Optionen",
-        languageSectionTitle = "App- & Zusammenfassungssprache",
-        languageHint = "Aktualisiert sofort die Oberfläche und die Ausgabesprache.",
-        copy = "Kopieren",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "Bild",
-        resummarize = "Neu erstellen",
-        exportedPdfOk = "PDF erfolgreich exportiert",
-        exportedPngOk = "Als PNG-Bild gespeichert",
-        exportedMdOk = "Markdown-Datei gespeichert",
-        exportedTxtOk = "Textdatei gespeichert",
-        exportFailed = "Export fehlgeschlagen",
-        copiedOk = "In die Zwischenablage kopiert",
-        videosHeader = "Video-Zusammenfassung",
-        videosSubtitle = "Suchen oder YouTube-, TikTok- & Instagram-Links einfügen — auto. KI-Transkription ohne Untertitel.",
-        modeSearch = "In-App-Suche",
-        modeLinks = "Links einfügen",
-        searchPlaceholder = "Videos suchen...",
-        searchButton = "Suchen",
-        searchingLabel = "Suche läuft...",
-        linksPlaceholder = "Einen oder mehrere Links einfügen (ein Link pro Zeile)...",
-        addLinksButton = "Hinzufügen",
-        selectedQueueTitle = "Ausgewählte Videos",
-        clearAll = "Alle löschen",
-        summarizeVideosCta = { n -> if (n == 1) "Video zusammenfassen" else "$n Videos zusammenfassen" },
-        noResultsYet = "Suchbegriff eingeben und Suchen tippen.",
-        noResultsFound = "Keine Videos gefunden. Andere Begriffe oder Direktlink nutzen.",
-        addVideoPrompt = "Mindestens ein Video hinzufügen.",
-        openExternal = "Öffnen",
-        webHeader = "Websites zusammenfassen",
-        webSubtitle = "Im Web suchen oder eine bzw. mehrere URLs einfügen.",
-        webSearchPlaceholder = "Websites suchen...",
-        webLinksPlaceholder = "Eine oder mehrere URLs einfügen (eine pro Zeile)...",
-        selectedWebTitle = "Ausgewählte Seiten",
-        summarizeWebCta = { n -> if (n == 1) "Seite zusammenfassen" else "$n Seiten zusammenfassen" },
-        noWebResultsYet = "Suchbegriff eingeben und Suchen tippen.",
-        openSite = "Seite öffnen",
-        settingsTitle = "KI-Einstellungen",
-        settingsSubtitle = "Schlüssel werden nur lokal gespeichert.",
-        libraryTitle = "Gespeicherte Bibliothek",
-        libraryEmpty = "Noch keine Zusammenfassungen.",
-        uploadBookTitle = "Ein oder mehrere Bücher laden",
-        uploadAnotherBookTitle = "Weitere Bücher hinzufügen",
-        pickImagesLabel = "Bilder (OCR)",
-        pasteTextLabel = "Text einfügen",
-        startSummarizeLabel = "Jetzt zusammenfassen",
-        styleSectionTitle = "Stil & Länge",
-        outputModeTitle = "Modus (Kürzen oder Erweitern)",
-        modeSummarize = "Kürzen",
-        modeBalanced = "Umfassend",
-        modeExpand = "Erweitern",
-        videoTimeRangeTitle = "Videobereich (Minuten)",
-        videoFull = "Ganzes Video",
-        videoCustomMin = "Minuten wählen",
-        fromMin = "Ab Min.",
-        toMin = "Bis Min.",
-        chatButton = "Chat",
-        chatTitle = "Chat mit Zusammenfassung & Quellen",
-        chatPlaceholder = "Frage zur Zusammenfassung stellen...",
-        chatEmptyHint = "Ich antworte ausschließlich auf Basis der Zusammenfassung und des extrahierten Quelltextes.",
-        chatGroundedFull = "Mit Zusammenfassung + Quelle",
-        chatGroundedSummaryOnly = "Nur gespeicherte Zusammenfassung",
-        chatThinking = "Antwort wird erstellt...",
-        chatClear = "Chat löschen",
-        chatSuggestion1 = "Die 3 wichtigsten Punkte?",
-        chatSuggestion2 = "Mit Beispiel erklären",
-        chatSuggestion3 = "Was steht in der Quelle?",
-        checkWordCounts = "Wörter zählen",
-        checkingWordCounts = "Zähle Wörter...",
-        extractedWordsLabel = { n -> "$n Wörter extrahiert" },
-        totalExtractedWordsLabel = { n -> "Gesamt: $n Wörter" }
-    )
-    AppLanguage.IT -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "Riassumi libri, documenti, immagini (OCR) e video YouTube, TikTok e Instagram con Map-Reduce.",
-        tabSummarize = "Libri",
-        tabVideos = "Video",
-        tabWeb = "Web",
-        tabLibrary = "Libreria",
-        tabSettings = "Opzioni",
-        languageSectionTitle = "Lingua dell'app e dei riassunti",
-        languageHint = "Aggiorna subito l'interfaccia e la lingua del riassunto.",
-        copy = "Copia",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "Immagine",
-        resummarize = "Rigenera",
-        exportedPdfOk = "PDF esportato con successo",
-        exportedPngOk = "Salvato come immagine PNG",
-        exportedMdOk = "File Markdown salvato",
-        exportedTxtOk = "File TXT salvato",
-        exportFailed = "Esportazione non riuscita",
-        copiedOk = "Riassunto copiato",
-        videosHeader = "Riassunto Video",
-        videosSubtitle = "Cerca o incolla link di YouTube, TikTok e Instagram — trascrizione IA auto se mancano i sottotitoli.",
-        modeSearch = "Cerca",
-        modeLinks = "Link diretti",
-        searchPlaceholder = "Cerca video...",
-        searchButton = "Cerca",
-        searchingLabel = "Ricerca...",
-        linksPlaceholder = "Incolla uno o più link (uno per riga)...",
-        addLinksButton = "Aggiungi",
-        selectedQueueTitle = "Video selezionati",
-        clearAll = "Cancella tutto",
-        summarizeVideosCta = { n -> if (n == 1) "Riassumi video" else "Riassumi $n video" },
-        noResultsYet = "Scrivi una query e premi Cerca.",
-        noResultsFound = "Nessun risultato trovato. Prova altre parole o incolla il link.",
-        addVideoPrompt = "Aggiungi almeno un video per iniziare.",
-        openExternal = "Apri",
-        webHeader = "Riassunto Siti Web",
-        webSubtitle = "Cerca sul Web o incolla uno o più URL di articoli.",
-        webSearchPlaceholder = "Cerca siti web...",
-        webLinksPlaceholder = "Incolla uno o più URL (uno per riga)...",
-        selectedWebTitle = "Siti selezionati",
-        summarizeWebCta = { n -> if (n == 1) "Riassumi pagina" else "Riassumi $n pagine" },
-        noWebResultsYet = "Scrivi una query e premi Cerca.",
-        openSite = "Apri sito",
-        settingsTitle = "Impostazioni IA",
-        settingsSubtitle = "Le chiavi restano solo sul dispositivo.",
-        libraryTitle = "Libreria salvata",
-        libraryEmpty = "Nessun riassunto salvato.",
-        uploadBookTitle = "Carica uno o più libri",
-        uploadAnotherBookTitle = "Aggiungi altri libri",
-        pickImagesLabel = "Immagini (OCR)",
-        pasteTextLabel = "Incolla testo",
-        startSummarizeLabel = "Inizia riassunto",
-        styleSectionTitle = "Stile e lunghezza",
-        outputModeTitle = "Modalità (Riassumi o Espandi)",
-        modeSummarize = "Riassumi",
-        modeBalanced = "Completo",
-        modeExpand = "Espandi",
-        videoTimeRangeTitle = "Intervallo minuti video",
-        videoFull = "Video intero",
-        videoCustomMin = "Minuti precisi",
-        fromMin = "Da min",
-        toMin = "A min",
-        chatButton = "Chat",
-        chatTitle = "Chat con riassunto e fonti",
-        chatPlaceholder = "Fai una domanda sulle fonti...",
-        chatEmptyHint = "Rispondo basandomi solo sul riassunto e sul testo originale estratto.",
-        chatGroundedFull = "Basato su riassunto + fonte",
-        chatGroundedSummaryOnly = "Solo riassunto salvato",
-        chatThinking = "Scrittura...",
-        chatClear = "Cancella chat",
-        chatSuggestion1 = "3 punti chiave?",
-        chatSuggestion2 = "Spiega con un esempio",
-        chatSuggestion3 = "Cosa dice la fonte?",
-        checkWordCounts = "Conta parole",
-        checkingWordCounts = "Conteggio...",
-        extractedWordsLabel = { n -> "$n parole estratte" },
-        totalExtractedWordsLabel = { n -> "Totale: $n parole" }
-    )
-    AppLanguage.ES -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "Resume libros, documentos, imágenes (OCR) y videos de YouTube, TikTok e Instagram con Map-Reduce.",
-        tabSummarize = "Libros",
-        tabVideos = "Videos",
-        tabWeb = "Web",
-        tabLibrary = "Biblio",
-        tabSettings = "Ajustes",
-        languageSectionTitle = "Idioma de la app y resúmenes",
-        languageHint = "Cambia al instante la interfaz y el idioma del resumen.",
-        copy = "Copiar",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "Imagen",
-        resummarize = "Rehacer",
-        exportedPdfOk = "PDF exportado correctamente",
-        exportedPngOk = "Resumen guardado como imagen PNG",
-        exportedMdOk = "Archivo Markdown guardado",
-        exportedTxtOk = "Archivo TXT guardado",
-        exportFailed = "Error al exportar",
-        copiedOk = "Resumen copiado",
-        videosHeader = "Resumir Videos",
-        videosSubtitle = "Busca o pega enlaces de YouTube, TikTok e Instagram — transcripción IA auto si no hay subtítulos.",
-        modeSearch = "Buscar",
-        modeLinks = "Enlaces directos",
-        searchPlaceholder = "Buscar videos...",
-        searchButton = "Buscar",
-        searchingLabel = "Buscando...",
-        linksPlaceholder = "Pega uno o varios enlaces (uno por línea)...",
-        addLinksButton = "Añadir",
-        selectedQueueTitle = "Videos seleccionados",
-        clearAll = "Borrar todo",
-        summarizeVideosCta = { n -> if (n == 1) "Resumir video" else "Resumir $n videos" },
-        noResultsYet = "Escribe un término y pulsa Buscar.",
-        noResultsFound = "No se encontraron resultados. Prueba otras palabras o pega el enlace.",
-        addVideoPrompt = "Añade al menos un video para empezar.",
-        openExternal = "Abrir",
-        webHeader = "Resumir Sitios Web",
-        webSubtitle = "Busca en la web o pega una o varias URLs de artículos.",
-        webSearchPlaceholder = "Buscar sitios web...",
-        webLinksPlaceholder = "Pega una o varias URLs (una por línea)...",
-        selectedWebTitle = "Sitios seleccionados",
-        summarizeWebCta = { n -> if (n == 1) "Resumir página" else "Resumir $n páginas" },
-        noWebResultsYet = "Escribe un término y pulsa Buscar.",
-        openSite = "Abrir sitio",
-        settingsTitle = "Ajustes de IA",
-        settingsSubtitle = "Las claves se guardan solo en tu dispositivo.",
-        libraryTitle = "Biblioteca guardada",
-        libraryEmpty = "Aún no hay resúmenes guardados.",
-        uploadBookTitle = "Sube uno o varios libros",
-        uploadAnotherBookTitle = "Añadir más libros",
-        pickImagesLabel = "Imágenes (OCR)",
-        pasteTextLabel = "Pegar texto",
-        startSummarizeLabel = "Empezar resumen",
-        styleSectionTitle = "Estilo y longitud",
-        outputModeTitle = "Modo (Resumir o Ampliar)",
-        modeSummarize = "Resumir",
-        modeBalanced = "Completo",
-        modeExpand = "Ampliar",
-        videoTimeRangeTitle = "Rango de minutos",
-        videoFull = "Video completo",
-        videoCustomMin = "Minutos exactos",
-        fromMin = "Desde min",
-        toMin = "Hasta min",
-        chatButton = "Chat",
-        chatTitle = "Chat con resumen y fuentes",
-        chatPlaceholder = "Pregunta sobre el resumen o la fuente...",
-        chatEmptyHint = "Respondo basándome estrictamente en el resumen y el texto original extraído.",
-        chatGroundedFull = "Resumen + fuente original",
-        chatGroundedSummaryOnly = "Solo resumen guardado",
-        chatThinking = "Generando respuesta...",
-        chatClear = "Borrar chat",
-        chatSuggestion1 = "¿3 puntos clave?",
-        chatSuggestion2 = "Explica con un ejemplo",
-        chatSuggestion3 = "¿Qué dice la fuente?",
-        checkWordCounts = "Contar palabras",
-        checkingWordCounts = "Contando...",
-        extractedWordsLabel = { n -> "$n palabras extraídas" },
-        totalExtractedWordsLabel = { n -> "Total: $n palabras" }
-    )
-    AppLanguage.NL -> UiStrings(
-        appName = "Artificial Summarizer",
-        heroTitle = "Artificial Summarizer",
-        heroSubtitle = "Vat boeken, documenten, afbeeldingen (OCR) en YouTube-, TikTok- & Instagram-video's samen met Map-Reduce.",
-        tabSummarize = "Boeken",
-        tabVideos = "Video's",
-        tabWeb = "Web",
-        tabLibrary = "Biblio",
-        tabSettings = "Opties",
-        languageSectionTitle = "App- & samenvattingstaal",
-        languageHint = "Past de interface en samenvattingstaal direct aan.",
-        copy = "Kopiëren",
-        exportMd = "MD",
-        exportTxt = "TXT",
-        exportPdf = "PDF",
-        exportImage = "Afbeelding",
-        resummarize = "Opnieuw",
-        exportedPdfOk = "PDF succesvol geëxporteerd",
-        exportedPngOk = "Opgeslagen als PNG-afbeelding",
-        exportedMdOk = "Markdown-bestand opgeslagen",
-        exportedTxtOk = "TXT-bestand opgeslagen",
-        exportFailed = "Exporteren mislukt",
-        copiedOk = "Gekopieerd naar klembord",
-        videosHeader = "Video's samenvatten",
-        videosSubtitle = "Zoek of plak YouTube-, TikTok- & Instagram-links — auto. AI-transcriptie zonder ondertitels.",
-        modeSearch = "Zoeken",
-        modeLinks = "Links plakken",
-        searchPlaceholder = "Zoek video's...",
-        searchButton = "Zoek",
-        searchingLabel = "Zoeken...",
-        linksPlaceholder = "Plak een of meerdere links (één per regel)...",
-        addLinksButton = "Toevoegen",
-        selectedQueueTitle = "Geselecteerde video's",
-        clearAll = "Alles wissen",
-        summarizeVideosCta = { n -> if (n == 1) "Video samenvatten" else "$n video's samenvatten" },
-        noResultsYet = "Typ een zoekterm en druk op Zoek.",
-        noResultsFound = "Geen resultaten gevonden. Probeer andere woorden of plak een link.",
-        addVideoPrompt = "Voeg minimaal één video toe om te beginnen.",
-        openExternal = "Openen",
-        webHeader = "Websites samenvatten",
-        webSubtitle = "Zoek op het web of plak een of meerdere URL's.",
-        webSearchPlaceholder = "Zoek websites...",
-        webLinksPlaceholder = "Plak een of meerdere URL's (één per regel)...",
-        selectedWebTitle = "Geselecteerde websites",
-        summarizeWebCta = { n -> if (n == 1) "Pagina samenvatten" else "$n pagina's samenvatten" },
-        noWebResultsYet = "Typ een zoekterm en druk op Zoek.",
-        openSite = "Site openen",
-        settingsTitle = "AI-instellingen",
-        settingsSubtitle = "Sleutels worden alleen lokaal opgeslagen.",
-        libraryTitle = "Opgeslagen bibliotheek",
-        libraryEmpty = "Nog geen samenvattingen opgeslagen.",
-        uploadBookTitle = "Upload een of meer boeken",
-        uploadAnotherBookTitle = "Meer boeken toevoegen",
-        pickImagesLabel = "Foto's (OCR)",
-        pasteTextLabel = "Tekst plakken",
-        startSummarizeLabel = "Start samenvatting",
-        styleSectionTitle = "Stijl en lengte",
-        outputModeTitle = "Modus (Samenvatten of Uitbreiden)",
-        modeSummarize = "Samenvatten",
-        modeBalanced = "Compleet",
-        modeExpand = "Uitbreiden",
-        videoTimeRangeTitle = "Videominuten bereik",
-        videoFull = "Hele video",
-        videoCustomMin = "Minuten kiezen",
-        fromMin = "Van min",
-        toMin = "Tot min",
-        chatButton = "Chat",
-        chatTitle = "Chat met samenvatting & bronnen",
-        chatPlaceholder = "Stel een vraag over de bron...",
-        chatEmptyHint = "Ik antwoord uitsluitend op basis van de samenvatting en de geëxtraheerde brontekst.",
-        chatGroundedFull = "Samenvatting + bron",
-        chatGroundedSummaryOnly = "Alleen opgeslagen samenvatting",
-        chatThinking = "Antwoord maken...",
-        chatClear = "Chat wissen",
-        chatSuggestion1 = "3 belangrijkste punten?",
-        chatSuggestion2 = "Leg uit met voorbeeld",
-        chatSuggestion3 = "Wat zegt de bron?",
-        checkWordCounts = "Woorden tellen",
-        checkingWordCounts = "Tellen...",
-        extractedWordsLabel = { n -> "$n woorden" },
-        totalExtractedWordsLabel = { n -> "Totaal: $n woorden" }
-    )
+    AppLanguage.AR -> stringsAr
+    AppLanguage.EN -> stringsEn
+    AppLanguage.FR -> stringsFr
+    AppLanguage.DE -> stringsDe
+    AppLanguage.IT -> stringsIt
+    AppLanguage.ES -> stringsEs
+    AppLanguage.NL -> stringsNl
+    AppLanguage.COP -> stringsCop
 }

@@ -99,7 +99,7 @@ fun OutputModeSelector(
             }
         }
         Text(
-            text = selectedMode.descAr,
+            text = strings.outputModeDesc(selectedMode),
             style = MaterialTheme.typography.labelSmall,
             color = if (selectedMode == OutputMode.EXPAND) {
                 MaterialTheme.colorScheme.secondary
@@ -167,7 +167,8 @@ fun TargetSizeSelector(
     modifier: Modifier = Modifier,
     tagPrefix: String = "target_size"
 ) {
-    val activeBadge = formatTargetSizeLabel(selectedUnit, valueText)
+    val strings = LocalAppStrings.current
+    val activeBadge = strings.formatTargetBadge(selectedUnit, valueText)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -189,7 +190,7 @@ fun TargetSizeSelector(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = "تخصيص حجم الملخص الدقيق",
+                    text = strings.targetSizeTitle,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -232,7 +233,7 @@ fun TargetSizeSelector(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text(unit.labelAr) },
+                    label = { Text(strings.targetUnitLabel(unit)) },
                     modifier = Modifier
                         .height(48.dp)
                         .testTag("${tagPrefix}_unit_${unit.name.lowercase()}"),
@@ -272,7 +273,7 @@ fun TargetSizeSelector(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "سريع:",
+                            text = strings.quickLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -284,8 +285,8 @@ fun TargetSizeSelector(
                                 label = {
                                     Text(
                                         text = when (selectedUnit) {
-                                            TargetSizeUnit.PAGES -> "$preset ص"
-                                            TargetSizeUnit.BULLET_COUNT -> "$preset نقطة"
+                                            TargetSizeUnit.PAGES -> "$preset ${strings.pagePresetSuffix}"
+                                            TargetSizeUnit.BULLET_COUNT -> "$preset ${strings.bulletPresetSuffix}"
                                             else -> preset
                                         }
                                     )
@@ -308,17 +309,9 @@ fun TargetSizeSelector(
                         onValueChange(raw.filter(Char::isDigit).take(6))
                     },
                     label = {
-                        Text(
-                            when (selectedUnit) {
-                                TargetSizeUnit.WORDS -> "عدد الكلمات المطلوب"
-                                TargetSizeUnit.CHARACTERS -> "عدد الحروف المطلوب"
-                                TargetSizeUnit.PAGES -> "عدد الصفحات المطلوب"
-                                TargetSizeUnit.BULLET_COUNT -> "عدد النقاط المطلوب"
-                                TargetSizeUnit.AUTO -> ""
-                            }
-                        )
+                        Text(strings.targetUnitInputLabel(selectedUnit))
                     },
-                    placeholder = { Text(selectedUnit.hintAr) },
+                    placeholder = { Text(strings.targetUnitHint(selectedUnit)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -330,7 +323,7 @@ fun TargetSizeSelector(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "مسح القيمة",
+                                    contentDescription = strings.clearValueDesc,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -346,21 +339,7 @@ fun TargetSizeSelector(
                 )
 
                 Text(
-                    text = when (selectedUnit) {
-                        TargetSizeUnit.PAGES ->
-                            "تُحسب الصفحة العربية بمتوسط ≈ 450 كلمة، ويتم التوسيع التلقائي على أقسام منظمة للوصول للعدد المطلوب."
-                        TargetSizeUnit.BULLET_COUNT ->
-                            if (selectedStyle == SummaryStyle.BULLET_POINTS) {
-                                "سيُلتزم بإخراج هذا العدد من النقاط المركزة بالضبط قدر الإمكان."
-                            } else {
-                                "سيتم تنسيق الأفكار الرئيسية في قائمة بعدد النقاط المحدد."
-                            }
-                        TargetSizeUnit.WORDS ->
-                            "سيستهدف الذكاء الاصطناعي هذا العدد من الكلمات تقريباً ويتجاوز خيار الطول العام أعلاه."
-                        TargetSizeUnit.CHARACTERS ->
-                            "سيستهدف الذكاء الاصطناعي هذا العدد من الحروف تقريباً (شاملة المسافات)."
-                        TargetSizeUnit.AUTO -> ""
-                    },
+                    text = strings.targetUnitNote(selectedUnit, selectedStyle),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -7,92 +7,160 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.AppFontOption
+import com.example.data.model.AppLanguage
 
-val CairoFontFamily = FontFamily(
-    Font(R.font.cairo, FontWeight.Normal),
-    Font(R.font.cairo, FontWeight.Medium),
-    Font(R.font.cairo, FontWeight.SemiBold),
-    Font(R.font.cairo, FontWeight.Bold)
+private fun singleStaticFamily(resId: Int): FontFamily = FontFamily(
+    Font(resId, FontWeight.Normal),
+    Font(resId, FontWeight.Medium),
+    Font(resId, FontWeight.SemiBold),
+    Font(resId, FontWeight.Bold)
 )
 
-val IbmPlexArabicFontFamily = FontFamily(
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
-    Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold)
-)
+// Arabic + Latin bundled Google Fonts (8 families)
+val IbmPlexArabicFontFamily = singleStaticFamily(R.font.ibm_plex_sans_arabic)
+val CairoFontFamily = singleStaticFamily(R.font.cairo)
+val AmiriFontFamily = singleStaticFamily(R.font.amiri)
+val TajawalFontFamily = singleStaticFamily(R.font.tajawal)
+val AlmaraiFontFamily = singleStaticFamily(R.font.almarai)
+val NotoKufiArabicFontFamily = singleStaticFamily(R.font.noto_kufi_arabic)
+val ReadexProFontFamily = singleStaticFamily(R.font.readex_pro)
+val ChangaFontFamily = singleStaticFamily(R.font.changa)
 
-val MulakhisTypography = Typography(
+// Latin Display, Serif, Modern & Monospace bundled Google Fonts (6 families)
+val PlayfairDisplayFontFamily = singleStaticFamily(R.font.playfair_display)
+val MerriweatherFontFamily = singleStaticFamily(R.font.merriweather)
+val NotoSerifFontFamily = singleStaticFamily(R.font.noto_serif)
+val OutfitFontFamily = singleStaticFamily(R.font.outfit)
+val SpaceGroteskFontFamily = singleStaticFamily(R.font.space_grotesk)
+val JetBrainsMonoFontFamily = singleStaticFamily(R.font.jetbrains_mono)
+
+// Authentic Coptic bundled Google Font (1 family)
+val CopticFontFamily = singleStaticFamily(R.font.noto_sans_coptic)
+
+/**
+ * Returns the exact typeface for preview swatches so users see each font authentically.
+ */
+fun resolveDirectFontFamily(option: AppFontOption): FontFamily = when (option) {
+    AppFontOption.IBM_PLEX_ARABIC -> IbmPlexArabicFontFamily
+    AppFontOption.CAIRO -> CairoFontFamily
+    AppFontOption.AMIRI -> AmiriFontFamily
+    AppFontOption.TAJAWAL -> TajawalFontFamily
+    AppFontOption.ALMARAI -> AlmaraiFontFamily
+    AppFontOption.NOTO_KUFI_ARABIC -> NotoKufiArabicFontFamily
+    AppFontOption.READEX_PRO -> ReadexProFontFamily
+    AppFontOption.CHANGA -> ChangaFontFamily
+    AppFontOption.PLAYFAIR_DISPLAY -> PlayfairDisplayFontFamily
+    AppFontOption.MERRIWEATHER -> MerriweatherFontFamily
+    AppFontOption.NOTO_SERIF -> NotoSerifFontFamily
+    AppFontOption.OUTFIT -> OutfitFontFamily
+    AppFontOption.SPACE_GROTESK -> SpaceGroteskFontFamily
+    AppFontOption.JETBRAINS_MONO -> JetBrainsMonoFontFamily
+    AppFontOption.NOTO_SANS_COPTIC -> CopticFontFamily
+}
+
+/**
+ * Resolves the active font while guaranteeing Coptic glyphs render sharply when Coptic UI is active.
+ */
+fun resolveFontFamily(option: AppFontOption, language: AppLanguage): FontFamily {
+    if (language == AppLanguage.COP) return CopticFontFamily
+    return resolveDirectFontFamily(option)
+}
+
+fun buildScaledTypography(
+    fontOption: AppFontOption,
+    language: AppLanguage,
+    fontScale: Float = 1.0f
+): Typography {
+    val s = fontScale.coerceIn(0.85f, 1.40f)
+    val bodyFamily = resolveFontFamily(fontOption, language)
+    val headingFamily = when {
+        language == AppLanguage.COP -> CopticFontFamily
+        fontOption == AppFontOption.IBM_PLEX_ARABIC -> CairoFontFamily
+        else -> bodyFamily
+    }
+    return buildTypography(headingFamily, bodyFamily, s)
+}
+
+private fun buildTypography(
+    heading: FontFamily,
+    body: FontFamily,
+    scale: Float = 1.0f
+) = Typography(
     displaySmall = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 36.sp
+        fontSize = (28f * scale).sp,
+        lineHeight = (36f * scale).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.Bold,
-        fontSize = 23.sp,
-        lineHeight = 31.sp
+        fontSize = (23f * scale).sp,
+        lineHeight = (31f * scale).sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
-        lineHeight = 27.sp
+        fontSize = (19f * scale).sp,
+        lineHeight = (27f * scale).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 25.sp
+        fontSize = (18f * scale).sp,
+        lineHeight = (25f * scale).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.5.sp,
-        lineHeight = 22.sp
+        fontSize = (15.5f * scale).sp,
+        lineHeight = (22f * scale).sp
     ),
     titleSmall = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.Medium,
-        fontSize = 13.5.sp,
-        lineHeight = 20.sp
+        fontSize = (13.5f * scale).sp,
+        lineHeight = (20f * scale).sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = body,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.5.sp,
-        lineHeight = 25.sp
+        fontSize = (15.5f * scale).sp,
+        lineHeight = (25f * scale).sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = body,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 22.sp
+        fontSize = (14f * scale).sp,
+        lineHeight = (22f * scale).sp
     ),
     bodySmall = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = body,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 18.sp
+        fontSize = (12f * scale).sp,
+        lineHeight = (18f * scale).sp
     ),
     labelLarge = TextStyle(
-        fontFamily = CairoFontFamily,
+        fontFamily = heading,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 19.sp
+        fontSize = (14f * scale).sp,
+        lineHeight = (19f * scale).sp
     ),
     labelMedium = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = body,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = (12f * scale).sp,
+        lineHeight = (16f * scale).sp
     ),
     labelSmall = TextStyle(
-        fontFamily = IbmPlexArabicFontFamily,
+        fontFamily = body,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 15.sp
+        fontSize = (11f * scale).sp,
+        lineHeight = (15f * scale).sp
     )
 )
+
+val MulakhisTypography = buildTypography(CairoFontFamily, IbmPlexArabicFontFamily, 1.0f)
+
+val CopticTypography = buildTypography(CopticFontFamily, CopticFontFamily, 1.0f)

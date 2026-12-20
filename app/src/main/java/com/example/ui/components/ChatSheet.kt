@@ -156,7 +156,7 @@ fun ChatBottomSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close",
+                        contentDescription = strings.close,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -309,7 +309,7 @@ fun ChatBottomSheet(
                     } else {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send"
+                            contentDescription = strings.send
                         )
                     }
                 }
@@ -384,7 +384,7 @@ private fun ChatBubble(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy",
+                                contentDescription = LocalAppStrings.current.copy,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )

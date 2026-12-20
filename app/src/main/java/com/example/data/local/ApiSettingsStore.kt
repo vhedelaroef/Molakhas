@@ -4,8 +4,16 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
+import com.example.data.model.AppFontOption
 import com.example.data.model.AppLanguage
+import com.example.data.model.GeminiVoice
 import com.example.data.model.ProviderConfig
+import com.example.data.model.ReadingTheme
+import com.example.data.model.SummaryFontFamily
+import com.example.data.model.SummaryFormatConfig
+import com.example.data.model.SummaryTextAlign
+import com.example.data.model.TtsEngine
+import com.example.data.model.TtsSettings
 
 class ApiSettingsStore(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(
@@ -40,13 +48,60 @@ class ApiSettingsStore(context: Context) {
             AppLanguage.valueOf(langCode ?: AppLanguage.AR.name)
         }.getOrDefault(AppLanguage.AR)
 
+        val readingTheme = runCatching {
+            ReadingTheme.valueOf(prefs.getString(KEY_READING_THEME, ReadingTheme.DARK.name) ?: ReadingTheme.DARK.name)
+        }.getOrDefault(ReadingTheme.DARK)
+        val fontFamily = runCatching {
+            SummaryFontFamily.valueOf(prefs.getString(KEY_SUMMARY_FONT_FAMILY, SummaryFontFamily.SANS.name) ?: SummaryFontFamily.SANS.name)
+        }.getOrDefault(SummaryFontFamily.SANS)
+        val savedFontOptionName = prefs.getString(KEY_FONT_OPTION, null)
+        val fontOption = if (savedFontOptionName != null) {
+            runCatching { AppFontOption.valueOf(savedFontOptionName) }.getOrDefault(AppFontOption.IBM_PLEX_ARABIC)
+        } else {
+            when (fontFamily) {
+                SummaryFontFamily.SANS -> AppFontOption.IBM_PLEX_ARABIC
+                SummaryFontFamily.SERIF -> AppFontOption.AMIRI
+                SummaryFontFamily.MONO -> AppFontOption.JETBRAINS_MONO
+            }
+        }
+        val textAlign = runCatching {
+            SummaryTextAlign.valueOf(prefs.getString(KEY_SUMMARY_TEXT_ALIGN, SummaryTextAlign.START.name) ?: SummaryTextAlign.START.name)
+        }.getOrDefault(SummaryTextAlign.START)
+
+        val formatConfig = SummaryFormatConfig(
+            readingTheme = readingTheme,
+            fontFamily = fontFamily,
+            fontOption = fontOption,
+            appFontScale = prefs.getFloat(KEY_APP_FONT_SCALE, 1.0f).coerceIn(0.85f, 1.40f),
+            lineSpacingMultiplier = prefs.getFloat(KEY_LINE_SPACING, 1.68f).coerceIn(1.35f, 2.2f),
+            paragraphSpacingDp = prefs.getInt(KEY_PARAGRAPH_SPACING, 10).coerceIn(6, 20),
+            textAlignment = textAlign,
+            contentPaddingDp = prefs.getInt(KEY_CONTENT_PADDING, 18).coerceIn(10, 28),
+            showSectionDividers = prefs.getBoolean(KEY_SECTION_DIVIDERS, false),
+            nightDimLevel = prefs.getFloat(KEY_NIGHT_DIM_LEVEL, 0f).coerceIn(0f, 0.45f)
+        )
+
+        val ttsEngine = runCatching {
+            TtsEngine.valueOf(prefs.getString(KEY_TTS_ENGINE, TtsEngine.GEMINI_AI.name) ?: TtsEngine.GEMINI_AI.name)
+        }.getOrDefault(TtsEngine.GEMINI_AI)
+        val ttsVoice = runCatching {
+            GeminiVoice.valueOf(prefs.getString(KEY_TTS_VOICE, GeminiVoice.KORE.name) ?: GeminiVoice.KORE.name)
+        }.getOrDefault(GeminiVoice.KORE)
+        val ttsSettings = TtsSettings(
+            engine = ttsEngine,
+            voice = ttsVoice,
+            speed = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.25f, 5.0f)
+        )
+
         return ApiSettings(
             activeProvider = activeProvider,
             configs = configs,
             maxChunkWords = prefs.getInt(KEY_MAX_CHUNK_WORDS, 2200).coerceIn(1000, 25000),
             delayBetweenRequestsSec = prefs.getInt(KEY_DELAY_SEC, 0).coerceIn(0, 30),
-            summaryFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 15.5f).coerceIn(13f, 22f),
-            appLanguage = appLanguage
+            summaryFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 15.5f).coerceIn(12f, 30f),
+            appLanguage = appLanguage,
+            formatConfig = formatConfig,
+            ttsSettings = ttsSettings
         )
     }
 
@@ -62,6 +117,19 @@ class ApiSettingsStore(context: Context) {
             putInt(KEY_DELAY_SEC, settings.delayBetweenRequestsSec)
             putFloat(KEY_FONT_SIZE, settings.summaryFontSizeSp)
             putString(KEY_APP_LANGUAGE, settings.appLanguage.name)
+            putString(KEY_READING_THEME, settings.formatConfig.readingTheme.name)
+            putString(KEY_SUMMARY_FONT_FAMILY, settings.formatConfig.fontOption.legacyFamily.name)
+            putString(KEY_FONT_OPTION, settings.formatConfig.fontOption.name)
+            putFloat(KEY_APP_FONT_SCALE, settings.formatConfig.appFontScale.coerceIn(0.85f, 1.40f))
+            putFloat(KEY_LINE_SPACING, settings.formatConfig.lineSpacingMultiplier)
+            putInt(KEY_PARAGRAPH_SPACING, settings.formatConfig.paragraphSpacingDp)
+            putString(KEY_SUMMARY_TEXT_ALIGN, settings.formatConfig.textAlignment.name)
+            putInt(KEY_CONTENT_PADDING, settings.formatConfig.contentPaddingDp)
+            putBoolean(KEY_SECTION_DIVIDERS, settings.formatConfig.showSectionDividers)
+            putFloat(KEY_NIGHT_DIM_LEVEL, settings.formatConfig.nightDimLevel)
+            putString(KEY_TTS_ENGINE, settings.ttsSettings.engine.name)
+            putString(KEY_TTS_VOICE, settings.ttsSettings.voice.name)
+            putFloat(KEY_TTS_SPEED, settings.ttsSettings.speed.coerceIn(0.25f, 5.0f))
             apply()
         }
     }
@@ -86,5 +154,18 @@ class ApiSettingsStore(context: Context) {
         private const val KEY_DELAY_SEC = "delay_between_requests_sec"
         private const val KEY_FONT_SIZE = "summary_font_size_sp"
         private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_READING_THEME = "reading_theme"
+        private const val KEY_SUMMARY_FONT_FAMILY = "summary_font_family"
+        private const val KEY_FONT_OPTION = "summary_font_option"
+        private const val KEY_APP_FONT_SCALE = "app_font_scale"
+        private const val KEY_LINE_SPACING = "summary_line_spacing"
+        private const val KEY_PARAGRAPH_SPACING = "summary_paragraph_spacing"
+        private const val KEY_SUMMARY_TEXT_ALIGN = "summary_text_align"
+        private const val KEY_CONTENT_PADDING = "summary_content_padding"
+        private const val KEY_SECTION_DIVIDERS = "summary_section_dividers"
+        private const val KEY_NIGHT_DIM_LEVEL = "summary_night_dim_level"
+        private const val KEY_TTS_ENGINE = "tts_engine"
+        private const val KEY_TTS_VOICE = "tts_voice"
+        private const val KEY_TTS_SPEED = "tts_speed"
     }
 }

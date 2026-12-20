@@ -14,19 +14,29 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import com.example.data.web.RawSearchResult
+import com.example.data.web.SearchEngineHelper
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ProtocolException
 import java.net.SocketTimeoutException
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 /**
+ * Paginated search response for video and social platforms.
+ */
+data class VideoSearchPage(
+    val results: List<VideoItem>,
+    val page: Int,
+    val hasNextPage: Boolean
+)
+
+/**
  * Real-network video search, caption extraction, audio stream extraction, and AI transcription
- * orchestrator for YouTube, TikTok, and Instagram.
+ * orchestrator for YouTube, TikTok, Instagram, Facebook, and X.
  */
 object VideoService {
 
@@ -70,22 +80,6 @@ object VideoService {
     private val TIKTOK_VIDEO_REGEX = Regex("""tiktok\.com/@[^/]+/video/(\d+)""", RegexOption.IGNORE_CASE)
     private val FB_ID_REGEX = Regex("""(?:facebook\.com/(?:reel|reels|watch/?\?v=|videos/|[^/]+/videos/|share/v/|share/r/|share/p/|[^/]+/posts/|permalink\.php\?story_fbid=)|fb\.watch/)([A-Za-z0-9_.-]+)""", RegexOption.IGNORE_CASE)
     private val X_STATUS_REGEX = Regex("""(?:x\.com|twitter\.com)/([^/\s?]+)/status/(\d+)""", RegexOption.IGNORE_CASE)
-    private val DDG_RESULT_REGEX = Regex(
-        """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val DDG_LITE_RESULT_REGEX = Regex(
-        """<a[^>]*class=['"]result-link['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val DDG_SNIPPET_REGEX = Regex(
-        """<(?:a|td)[^>]*class=['"]result[-_]snippet['"][^>]*>(.*?)</(?:a|td)>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val BING_RESULT_REGEX = Regex(
-        """<li[^>]*class="b_algo"[^>]*>.*?<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?(?:<p[^>]*>(.*?)</p>)?""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
     private val XML_TEXT_REGEX = Regex("""<text\s+start="([^"]+)"[^>]*>(.*?)</text>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val OG_META_TEMPLATE = """<meta[^>]+(?:property|name)=["']%s["'][^>]+content=["']([^"']*)["']"""
     private val OG_META_REV_TEMPLATE = """<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']%s["']"""
@@ -93,12 +87,36 @@ object VideoService {
     suspend fun search(
         platform: VideoPlatform,
         query: String,
-        languageCode: String = "en"
-    ): List<VideoItem> = withContext(Dispatchers.IO) {
+        languageCode: String = "en",
+        page: Int = 1
+    ): VideoSearchPage = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
-        when (platform) {
-            VideoPlatform.YOUTUBE -> searchYouTube(trimmed, languageCode)
+        val safePage = page.coerceAtLeast(1)
+        if (trimmed.isEmpty()) return@withContext VideoSearchPage(emptyList(), safePage, false)
+
+        val directItem = if (safePage == 1) {
+            SearchEngineHelper.detectDirectUrl(trimmed)?.let { directUrl ->
+                val detected = detectPlatform(directUrl)
+                if (detected == platform || detected == null) {
+                    extractUrlsFromText(directUrl, platform).firstOrNull()
+                } else {
+                    extractUrlsFromText(directUrl, detected).firstOrNull()
+                }
+            }
+        } else null
+
+        val rawPage = when (platform) {
+            VideoPlatform.YOUTUBE -> {
+                val all = searchYouTube(trimmed, languageCode)
+                val startIdx = (safePage - 1) * SearchEngineHelper.RESULTS_PER_PAGE
+                val sliced = if (startIdx < all.size) {
+                    all.subList(startIdx, minOf(all.size, startIdx + SearchEngineHelper.RESULTS_PER_PAGE)).toList()
+                } else {
+                    emptyList()
+                }
+                val hasNext = all.size > safePage * SearchEngineHelper.RESULTS_PER_PAGE
+                VideoSearchPage(results = sliced, page = safePage, hasNextPage = hasNext)
+            }
             VideoPlatform.TIKTOK -> searchWithFallbackQueries(
                 platform = VideoPlatform.TIKTOK,
                 queries = listOf(
@@ -109,7 +127,16 @@ object VideoService {
                 filter = { url ->
                     url.contains("tiktok.com/", ignoreCase = true) &&
                         (url.contains("/video/") || url.contains("vm.tiktok.com") || url.contains("vt.tiktok.com"))
-                }
+                },
+                fallbackFilter = { url ->
+                    val lower = url.lowercase()
+                    lower.contains("tiktok.com/") &&
+                        !lower.contains("/login") &&
+                        !lower.contains("/legal/") &&
+                        !lower.contains("/about")
+                },
+                page = safePage,
+                languageCode = languageCode
             )
             VideoPlatform.INSTAGRAM -> searchWithFallbackQueries(
                 platform = VideoPlatform.INSTAGRAM,
@@ -120,14 +147,13 @@ object VideoService {
                     "instagram reel $trimmed"
                 ),
                 filter = { url ->
-                    val lower = url.lowercase()
-                    lower.contains("instagram.com/") &&
-                        !lower.contains("/explore/") &&
-                        !lower.contains("/accounts/") &&
-                        !lower.contains("/legal/") &&
-                        !lower.contains("/about/") &&
-                        IG_CODE_REGEX.containsMatchIn(url)
-                }
+                    isValidInstagramPublicUrl(url) && IG_CODE_REGEX.containsMatchIn(url)
+                },
+                fallbackFilter = { url ->
+                    isValidInstagramPublicUrl(url)
+                },
+                page = safePage,
+                languageCode = languageCode
             )
             VideoPlatform.FACEBOOK -> searchWithFallbackQueries(
                 platform = VideoPlatform.FACEBOOK,
@@ -138,7 +164,18 @@ object VideoService {
                     "site:facebook.com $trimmed",
                     "facebook video $trimmed"
                 ),
-                filter = { url -> isValidFacebookContentUrl(url) }
+                filter = { url -> isValidFacebookContentUrl(url) },
+                fallbackFilter = { url ->
+                    val lower = url.lowercase()
+                    (lower.contains("facebook.com/") || lower.contains("fb.watch/")) &&
+                        !lower.contains("/login") &&
+                        !lower.contains("/help/") &&
+                        !lower.contains("/policies") &&
+                        !lower.contains("/privacy") &&
+                        !lower.contains("/terms")
+                },
+                page = safePage,
+                languageCode = languageCode
             )
             VideoPlatform.X -> searchWithFallbackQueries(
                 platform = VideoPlatform.X,
@@ -148,9 +185,37 @@ object VideoService {
                     "site:x.com $trimmed",
                     "site:twitter.com $trimmed"
                 ),
-                filter = { url -> X_STATUS_REGEX.containsMatchIn(url) }
+                filter = { url -> X_STATUS_REGEX.containsMatchIn(url) },
+                fallbackFilter = { url ->
+                    val lower = url.lowercase()
+                    (lower.contains("x.com/") || lower.contains("twitter.com/")) &&
+                        !lower.contains("/login") &&
+                        !lower.contains("/tos") &&
+                        !lower.contains("/privacy") &&
+                        !lower.contains("help.twitter.com") &&
+                        !lower.contains("help.x.com")
+                },
+                page = safePage,
+                languageCode = languageCode
             )
         }
+
+        if (directItem != null) {
+            val merged = buildList {
+                add(directItem)
+                rawPage.results.forEach { if (it.id != directItem.id || it.platform != directItem.platform) add(it) }
+            }
+            rawPage.copy(results = merged.take(SearchEngineHelper.RESULTS_PER_PAGE))
+        } else {
+            rawPage
+        }
+    }
+
+    private fun isValidInstagramPublicUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        if (!lower.contains("instagram.com/")) return false
+        val blocked = listOf("/login", "/accounts/", "/legal/", "/about/", "/explore/", "/privacy", "/terms", "/help.")
+        return blocked.none { lower.contains(it) }
     }
 
     private fun isValidFacebookContentUrl(url: String): Boolean {
@@ -321,7 +386,7 @@ object VideoService {
         val root = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return emptyList()
         val results = mutableListOf<VideoItem>()
         val seenIds = mutableSetOf<String>()
-        collectVideoRenderers(root, results, seenIds, limit = 20)
+        collectVideoRenderers(root, results, seenIds, limit = 40)
         return results
     }
 
@@ -1346,131 +1411,76 @@ object VideoService {
         }
     }
 
-    // --- Resilient Multi-Query / Multi-Engine Search (DDG HTML -> DDG Lite -> Bing HTML) ---
+    // --- Resilient Multi-Query / Multi-Engine Search (via SearchEngineHelper) ---
 
     private fun searchWithFallbackQueries(
         platform: VideoPlatform,
         queries: List<String>,
-        filter: (String) -> Boolean
-    ): List<VideoItem> {
+        filter: (String) -> Boolean,
+        fallbackFilter: ((String) -> Boolean)? = null,
+        page: Int = 1,
+        languageCode: String = "en"
+    ): VideoSearchPage {
+        val safePage = page.coerceAtLeast(1)
+        val acceptLang = if (languageCode == "ar") "ar,en-US;q=0.9,en;q=0.8" else "$languageCode,en-US;q=0.9,en;q=0.8"
         val collected = mutableListOf<VideoItem>()
+        val fallbackCollected = mutableListOf<VideoItem>()
         val seenIds = mutableSetOf<String>()
+        val seenFallbackIds = mutableSetOf<String>()
+        var hadFullRawPage = false
 
-        fun addItems(items: List<VideoItem>) {
+        fun addItems(target: MutableList<VideoItem>, seen: MutableSet<String>, items: List<VideoItem>) {
             for (item in items) {
-                if (seenIds.add(item.id)) {
-                    collected.add(item)
-                    if (collected.size >= 18) return
+                if (seen.add(item.id)) {
+                    target.add(item)
+                    if (target.size >= 16) return
                 }
             }
         }
 
         for (q in queries) {
-            if (collected.size >= 10) break
-            addItems(searchDuckDuckGoHtml(platform, q, filter))
-            if (collected.size < 4) {
-                addItems(searchDuckDuckGoLite(platform, q, filter))
-            }
-            if (collected.size < 3) {
-                addItems(searchBingHtml(platform, q, filter))
+            if (collected.size >= SearchEngineHelper.RESULTS_PER_PAGE) break
+            val raw: List<RawSearchResult> = SearchEngineHelper.searchPage(
+                query = q,
+                page = safePage,
+                acceptLang = acceptLang,
+                desiredCount = 15,
+                fetcher = { url, headers -> runCatching { fetchText(url, headers) }.getOrNull() }
+            )
+            if (raw.size >= 8) hadFullRawPage = true
+            addItems(collected, seenIds, buildSearchItems(platform, raw, filter))
+            if (fallbackFilter != null && collected.size < 4 && fallbackCollected.size < SearchEngineHelper.RESULTS_PER_PAGE) {
+                addItems(fallbackCollected, seenFallbackIds, buildSearchItems(platform, raw, fallbackFilter))
             }
         }
-        return collected
-    }
 
-    private fun searchDuckDuckGoHtml(
-        platform: VideoPlatform,
-        siteQuery: String,
-        filter: (String) -> Boolean
-    ): List<VideoItem> {
-        val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(siteQuery, "UTF-8")}"
-        val html = runCatching {
-            fetchText(
-                url,
-                mapOf(
-                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8",
-                    "Referer" to "https://duckduckgo.com/"
-                )
-            )
-        }.getOrNull() ?: return emptyList()
-        val links = DDG_RESULT_REGEX.findAll(html).toList()
-        val snippets = DDG_SNIPPET_REGEX.findAll(html).map {
-            decodeHtmlEntities(it.groupValues[1].replace(Regex("<[^>]+>"), "")).trim()
-        }.toList()
-
-        return buildSearchItems(platform, links.mapIndexed { idx, m ->
-            Triple(unwrapDuckDuckGoUrl(m.groupValues[1]), m.groupValues[2], snippets.getOrNull(idx).orEmpty())
-        }, filter)
-    }
-
-    private fun searchDuckDuckGoLite(
-        platform: VideoPlatform,
-        siteQuery: String,
-        filter: (String) -> Boolean
-    ): List<VideoItem> {
-        val url = "https://lite.duckduckgo.com/lite/?q=${URLEncoder.encode(siteQuery, "UTF-8")}"
-        val html = runCatching {
-            fetchText(
-                url,
-                mapOf(
-                    "Accept" to "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8"
-                )
-            )
-        }.getOrNull() ?: return emptyList()
-        val links = DDG_LITE_RESULT_REGEX.findAll(html).toList()
-        val snippets = DDG_SNIPPET_REGEX.findAll(html).map {
-            decodeHtmlEntities(it.groupValues[1].replace(Regex("<[^>]+>"), "")).trim()
-        }.toList()
-
-        return buildSearchItems(platform, links.mapIndexed { idx, m ->
-            Triple(unwrapDuckDuckGoUrl(m.groupValues[1]), m.groupValues[2], snippets.getOrNull(idx).orEmpty())
-        }, filter)
-    }
-
-    private fun searchBingHtml(
-        platform: VideoPlatform,
-        siteQuery: String,
-        filter: (String) -> Boolean
-    ): List<VideoItem> {
-        val url = "https://www.bing.com/search?q=${URLEncoder.encode(siteQuery, "UTF-8")}&count=15"
-        val html = runCatching {
-            fetchText(
-                url,
-                mapOf(
-                    "Accept" to "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language" to "ar,en-US;q=0.9,en;q=0.8"
-                )
-            )
-        }.getOrNull() ?: return emptyList()
-
-        val rawResults = BING_RESULT_REGEX.findAll(html).map { m ->
-            Triple(
-                decodeHtmlEntities(m.groupValues[1]),
-                m.groupValues[2],
-                decodeHtmlEntities(m.groupValues[3].replace(Regex("<[^>]+>"), "")).trim()
-            )
-        }.toList()
-        return buildSearchItems(platform, rawResults, filter)
+        val finalList = if (collected.isNotEmpty()) collected else fallbackCollected
+        val pageItems = finalList.take(SearchEngineHelper.RESULTS_PER_PAGE)
+        val hasNext = finalList.size > SearchEngineHelper.RESULTS_PER_PAGE ||
+            (pageItems.isNotEmpty() && (hadFullRawPage || pageItems.size >= 7))
+        return VideoSearchPage(
+            results = pageItems,
+            page = safePage,
+            hasNextPage = hasNext
+        )
     }
 
     private fun buildSearchItems(
         platform: VideoPlatform,
-        candidates: List<Triple<String, String, String>>,
+        candidates: List<RawSearchResult>,
         filter: (String) -> Boolean
     ): List<VideoItem> {
         val out = mutableListOf<VideoItem>()
         val seen = mutableSetOf<String>()
 
-        for ((rawTarget, rawTitle, snippet) in candidates) {
+        for (res in candidates) {
+            val rawTarget = res.url
             if (!filter(rawTarget)) continue
             val targetUrl = normalizeVideoUrl(platform, rawTarget)
             val id = buildStableId(platform, targetUrl)
             if (!seen.add(id)) continue
-            val title = decodeHtmlEntities(rawTitle.replace(Regex("<[^>]+>"), ""))
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            val title = SearchEngineHelper.stripTags(res.title)
+            val snippet = SearchEngineHelper.stripTags(res.snippet)
             val author = extractAuthorFromUrl(platform, targetUrl)
                 .ifBlank { extractAuthorFromSnippet(platform, title, snippet) }
             out.add(
@@ -1483,17 +1493,9 @@ object VideoService {
                     snippet = snippet
                 )
             )
-            if (out.size >= 15) break
+            if (out.size >= 16) break
         }
         return out
-    }
-
-    private fun unwrapDuckDuckGoUrl(href: String): String {
-        val uddg = Regex("""[?&]uddg=([^&]+)""").find(href)?.groupValues?.get(1)
-        if (!uddg.isNullOrBlank()) {
-            return runCatching { URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(href)
-        }
-        return if (href.startsWith("//")) "https:$href" else href
     }
 
     // --- Helpers ---

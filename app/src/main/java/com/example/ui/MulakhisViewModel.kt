@@ -8,6 +8,7 @@ import com.example.data.ai.AiChapterDetector
 import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.NetworkHelper
+import com.example.data.audio.SummaryTtsManager
 import com.example.data.local.ApiSettingsStore
 import com.example.data.local.MulakhisDatabase
 import com.example.data.local.SummaryEntity
@@ -20,15 +21,20 @@ import com.example.data.model.ChatMessage
 import com.example.data.model.ConnectionTestState
 import com.example.data.model.DocumentChunk
 import com.example.data.model.DocumentFormat
+import com.example.data.model.GeminiVoice
 import com.example.data.model.OutputMode
 import com.example.data.model.ParsedDocument
 import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
 import com.example.data.model.ProviderConfig
+import com.example.data.model.ReadingTheme
 import com.example.data.model.ScopeMode
+import com.example.data.model.SummaryFormatConfig
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
+import com.example.data.model.TtsEngine
+import com.example.data.model.TtsUiState
 import com.example.data.parser.DocumentParser
 import com.example.data.parser.SampleDocuments
 import com.example.data.parser.TextChunker
@@ -37,6 +43,7 @@ import com.example.data.video.VideoPlatform
 import com.example.data.video.VideoService
 import com.example.data.web.WebPageItem
 import com.example.data.web.WebService
+import com.example.ui.i18n.stringsFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +81,9 @@ data class MainUiState(
     val videoPlatform: VideoPlatform = VideoPlatform.YOUTUBE,
     val videoSearchQuery: String = "",
     val videoSearchResults: List<VideoItem> = emptyList(),
+    val videoSearchPage: Int = 1,
+    val videoMaxVisitedPage: Int = 1,
+    val videoHasNextPage: Boolean = false,
     val videoHasSearched: Boolean = false,
     val isSearchingVideos: Boolean = false,
     val videoLinksInput: String = "",
@@ -89,6 +99,9 @@ data class MainUiState(
     // Web summarization state (single or multiple websites)
     val webSearchQuery: String = "",
     val webSearchResults: List<WebPageItem> = emptyList(),
+    val webSearchPage: Int = 1,
+    val webMaxVisitedPage: Int = 1,
+    val webHasNextPage: Boolean = false,
     val webHasSearched: Boolean = false,
     val isSearchingWeb: Boolean = false,
     val webLinksInput: String = "",
@@ -122,11 +135,17 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     private val chapterDetector = AiChapterDetector(aiClient)
     private val summarizer = MapReduceSummarizer(aiClient)
     private val summaryDao = MulakhisDatabase.getInstance(application).summaryDao()
+    private val ttsManager = SummaryTtsManager(application)
 
     private val _uiState = MutableStateFlow(
         MainUiState(settings = settingsStore.load())
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+    val ttsState: StateFlow<TtsUiState> = ttsManager.state
+
+    init {
+        ttsManager.applySettings(_uiState.value.settings)
+    }
 
     val savedSummaries: StateFlow<List<SummaryEntity>> = summaryDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -136,6 +155,10 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     private var lastSummarizedDoc: ParsedDocument? = null
     private var lastSummarizedChunks: List<DocumentChunk> = emptyList()
     private var lastSummarizedScopeLabel: String = ""
+    private val videoPageCache = mutableMapOf<Int, Pair<List<VideoItem>, Boolean>>()
+    private var cachedVideoSearchKey: String = ""
+    private val webPageCache = mutableMapOf<Int, Pair<List<WebPageItem>, Boolean>>()
+    private var cachedWebSearchKey: String = ""
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab, activeResult = null) }
@@ -163,6 +186,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { state ->
             val updated = transform(state.settings)
             settingsStore.save(updated)
+            ttsManager.applySettings(updated)
             state.copy(settings = updated)
         }
     }
@@ -215,7 +239,45 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateFontSize(sp: Float) {
-        updateAndPersistSettings { it.copy(summaryFontSizeSp = sp.coerceIn(13f, 22f)) }
+        updateAndPersistSettings { it.copy(summaryFontSizeSp = sp.coerceIn(12f, 30f)) }
+    }
+
+    fun updateFormatConfig(config: SummaryFormatConfig) {
+        updateAndPersistSettings {
+            it.copy(
+                formatConfig = config.copy(
+                    appFontScale = config.appFontScale.coerceIn(0.85f, 1.40f),
+                    lineSpacingMultiplier = config.lineSpacingMultiplier.coerceIn(1.35f, 2.2f),
+                    paragraphSpacingDp = config.paragraphSpacingDp.coerceIn(6, 20),
+                    contentPaddingDp = config.contentPaddingDp.coerceIn(10, 28),
+                    nightDimLevel = config.nightDimLevel.coerceIn(0f, 0.45f)
+                )
+            )
+        }
+    }
+
+    fun resetFormatConfig() {
+        updateAndPersistSettings {
+            it.copy(
+                summaryFontSizeSp = 15.5f,
+                formatConfig = SummaryFormatConfig(readingTheme = it.formatConfig.readingTheme)
+            )
+        }
+        _uiState.update { state ->
+            state.copy(snackbarMessage = stringsFor(state.settings.appLanguage).formatResetSnack)
+        }
+    }
+
+    fun toggleNightReadingMode() {
+        updateAndPersistSettings { settings ->
+            val nextTheme = when (settings.formatConfig.readingTheme) {
+                ReadingTheme.DARK -> ReadingTheme.AMOLED
+                ReadingTheme.AMOLED -> ReadingTheme.SEPIA
+                ReadingTheme.SEPIA -> ReadingTheme.LIGHT
+                ReadingTheme.LIGHT -> ReadingTheme.DARK
+            }
+            settings.copy(formatConfig = settings.formatConfig.copy(readingTheme = nextTheme))
+        }
     }
 
     fun updateLanguage(language: AppLanguage) {
@@ -229,7 +291,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
             state.copy(
                 settings = state.settings.copy(configs = clearedConfigs),
                 connectionTestState = ConnectionTestState.Idle,
-                snackbarMessage = "تم مسح جميع المفاتيح المحفوظة محلياً."
+                snackbarMessage = stringsFor(state.settings.appLanguage).keysClearedSnack
             )
         }
     }
@@ -1065,7 +1127,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     chatInput = "",
                     chatError = null,
                     showChatSheet = false,
-                    snackbarMessage = "تم إنشاء الملخص وحفظه في المكتبة المحلية"
+                    snackbarMessage = stringsFor(it.settings.appLanguage).summarySavedSnack
                 )
             }
         } catch (ce: CancellationException) {
@@ -1117,7 +1179,8 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     chunksProcessed = entity.chunksProcessed,
                     createdAtMillis = entity.createdAtMillis,
                     usedMapReduce = entity.usedMapReduce,
-                    sourceContext = entity.sourceContext
+                    sourceContext = entity.sourceContext,
+                    isFavorite = entity.isFavorite
                 ),
                 chatMessages = emptyList(),
                 chatInput = "",
@@ -1129,13 +1192,60 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     fun closeActiveResult() {
         chatJob?.cancel()
+        ttsManager.stop()
         _uiState.update { it.copy(activeResult = null, showChatSheet = false, isChatStreaming = false) }
     }
 
     fun deleteSavedSummary(entity: SummaryEntity) {
         viewModelScope.launch {
             summaryDao.delete(entity)
-            _uiState.update { it.copy(snackbarMessage = "تم حذف الملخص من المكتبة") }
+            _uiState.update { state ->
+                val clearActive = if (state.activeResult?.localId == entity.id) null else state.activeResult
+                state.copy(
+                    activeResult = clearActive,
+                    snackbarMessage = stringsFor(state.settings.appLanguage).summaryDeletedSnack
+                )
+            }
+        }
+    }
+
+    fun toggleFavorite(entity: SummaryEntity) {
+        val nextFav = !entity.isFavorite
+        viewModelScope.launch {
+            summaryDao.setFavorite(entity.id, nextFav)
+            _uiState.update { state ->
+                val strings = stringsFor(state.settings.appLanguage)
+                val updatedActive = if (state.activeResult?.localId == entity.id) {
+                    state.activeResult.copy(isFavorite = nextFav)
+                } else {
+                    state.activeResult
+                }
+                state.copy(
+                    activeResult = updatedActive,
+                    snackbarMessage = if (nextFav) strings.addedToFavoritesSnack else strings.removedFromFavoritesSnack
+                )
+            }
+        }
+    }
+
+    fun toggleActiveResultFavorite() {
+        val active = _uiState.value.activeResult ?: return
+        val localId = active.localId ?: return
+        val nextFav = !active.isFavorite
+        viewModelScope.launch {
+            summaryDao.setFavorite(localId, nextFav)
+            _uiState.update { state ->
+                val strings = stringsFor(state.settings.appLanguage)
+                val updatedActive = if (state.activeResult?.localId == localId) {
+                    state.activeResult.copy(isFavorite = nextFav)
+                } else {
+                    state.activeResult
+                }
+                state.copy(
+                    activeResult = updatedActive,
+                    snackbarMessage = if (nextFav) strings.addedToFavoritesSnack else strings.removedFromFavoritesSnack
+                )
+            }
         }
     }
 
@@ -1283,10 +1393,15 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     // --- Video Search, Queue & Summarization (YouTube, TikTok, Instagram) ---
 
     fun selectVideoPlatform(platform: VideoPlatform) {
+        videoPageCache.clear()
+        cachedVideoSearchKey = ""
         _uiState.update {
             it.copy(
                 videoPlatform = platform,
                 videoSearchResults = emptyList(),
+                videoSearchPage = 1,
+                videoMaxVisitedPage = 1,
+                videoHasNextPage = false,
                 videoHasSearched = false,
                 videoError = null
             )
@@ -1327,35 +1442,87 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun searchVideos() {
+    fun searchVideos(page: Int = 1) {
         val state = _uiState.value
         val query = state.videoSearchQuery.trim()
         if (query.isEmpty()) return
         val platform = state.videoPlatform
         val langCode = state.settings.appLanguage.code
+        val safePage = page.coerceAtLeast(1)
+        val searchKey = "${platform.name}::${query.lowercase()}::$langCode"
+
+        val isNewQuery = searchKey != cachedVideoSearchKey
+        if (isNewQuery) {
+            videoPageCache.clear()
+            cachedVideoSearchKey = searchKey
+        }
+
+        // Fast instant switching for already visited pages
+        if (safePage != 1 && videoPageCache.containsKey(safePage)) {
+            val (cachedResults, cachedHasNext) = videoPageCache[safePage]!!
+            _uiState.update {
+                it.copy(
+                    videoSearchResults = cachedResults,
+                    videoSearchPage = safePage,
+                    videoHasNextPage = cachedHasNext,
+                    videoMaxVisitedPage = maxOf(it.videoMaxVisitedPage, safePage),
+                    videoError = null
+                )
+            }
+            return
+        }
 
         viewModelScope.launch {
             _uiState.update {
-                it.copy(isSearchingVideos = true, videoError = null, videoHasSearched = true)
+                it.copy(
+                    isSearchingVideos = true,
+                    videoError = null,
+                    videoHasSearched = true,
+                    videoSearchPage = safePage,
+                    videoMaxVisitedPage = if (isNewQuery) safePage else maxOf(it.videoMaxVisitedPage, safePage)
+                )
             }
             try {
-                val results = VideoService.search(platform, query, langCode)
+                val pageResult = VideoService.search(platform, query, langCode, safePage)
+                videoPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
                         isSearchingVideos = false,
-                        videoSearchResults = results
+                        videoSearchResults = pageResult.results,
+                        videoSearchPage = pageResult.page,
+                        videoHasNextPage = pageResult.hasNextPage,
+                        videoMaxVisitedPage = maxOf(it.videoMaxVisitedPage, pageResult.page)
                     )
                 }
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(isSearchingVideos = false) }
             } catch (e: Exception) {
+                val s = stringsFor(state.settings.appLanguage)
                 _uiState.update {
                     it.copy(
                         isSearchingVideos = false,
-                        videoError = "تعذر البحث في ${platform.displayName}: ${e.localizedMessage ?: "خطأ في الاتصال"}"
+                        videoError = "${s.noResultsFound} (${platform.displayName}): ${e.localizedMessage ?: ""}".trim()
                     )
                 }
             }
+        }
+    }
+
+    fun goToVideoSearchPage(page: Int) {
+        val safePage = page.coerceAtLeast(1)
+        val cached = videoPageCache[safePage]
+        if (cached != null) {
+            _uiState.update {
+                it.copy(
+                    videoSearchResults = cached.first,
+                    videoSearchPage = safePage,
+                    videoHasNextPage = cached.second,
+                    videoMaxVisitedPage = maxOf(it.videoMaxVisitedPage, safePage),
+                    videoError = null
+                )
+            }
+        } else {
+            searchVideos(page = safePage)
         }
     }
 
@@ -1695,25 +1862,83 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(webError = null) }
     }
 
-    fun searchWeb() {
-        val query = _uiState.value.webSearchQuery.trim()
+    fun searchWeb(page: Int = 1) {
+        val state = _uiState.value
+        val query = state.webSearchQuery.trim()
         if (query.isEmpty()) return
+        val safePage = page.coerceAtLeast(1)
+        val searchKey = query.lowercase()
+
+        if (searchKey != cachedWebSearchKey) {
+            webPageCache.clear()
+            cachedWebSearchKey = searchKey
+        }
+
+        if (safePage != 1 && webPageCache.containsKey(safePage)) {
+            val (cachedResults, cachedHasNext) = webPageCache[safePage]!!
+            _uiState.update {
+                it.copy(
+                    webSearchResults = cachedResults,
+                    webSearchPage = safePage,
+                    webHasNextPage = cachedHasNext,
+                    webMaxVisitedPage = maxOf(it.webMaxVisitedPage, safePage),
+                    webError = null
+                )
+            }
+            return
+        }
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isSearchingWeb = true, webError = null, webHasSearched = true) }
+            _uiState.update {
+                it.copy(
+                    isSearchingWeb = true,
+                    webError = null,
+                    webHasSearched = true,
+                    webSearchPage = safePage,
+                    webMaxVisitedPage = if (safePage == 1) maxOf(1, webPageCache.keys.maxOrNull() ?: 1) else maxOf(it.webMaxVisitedPage, safePage)
+                )
+            }
             try {
-                val results = WebService.search(query)
-                _uiState.update { it.copy(isSearchingWeb = false, webSearchResults = results) }
-            } catch (_: CancellationException) {
-                _uiState.update { it.copy(isSearchingWeb = false) }
-            } catch (e: Exception) {
+                val pageResult = WebService.search(query, safePage)
+                webPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
                         isSearchingWeb = false,
-                        webError = "تعذر البحث في الويب: ${e.localizedMessage ?: "خطأ في الاتصال"}"
+                        webSearchResults = pageResult.results,
+                        webSearchPage = pageResult.page,
+                        webHasNextPage = pageResult.hasNextPage,
+                        webMaxVisitedPage = maxOf(it.webMaxVisitedPage, pageResult.page)
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isSearchingWeb = false) }
+            } catch (e: Exception) {
+                val s = stringsFor(state.settings.appLanguage)
+                _uiState.update {
+                    it.copy(
+                        isSearchingWeb = false,
+                        webError = "${s.noResultsFound}: ${e.localizedMessage ?: ""}".trim()
                     )
                 }
             }
+        }
+    }
+
+    fun goToWebSearchPage(page: Int) {
+        val safePage = page.coerceAtLeast(1)
+        val cached = webPageCache[safePage]
+        if (cached != null) {
+            _uiState.update {
+                it.copy(
+                    webSearchResults = cached.first,
+                    webSearchPage = safePage,
+                    webHasNextPage = cached.second,
+                    webMaxVisitedPage = maxOf(it.webMaxVisitedPage, safePage),
+                    webError = null
+                )
+            }
+        } else {
+            searchWeb(page = safePage)
         }
     }
 
@@ -1931,5 +2156,67 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    // --- Gemini AI Read Aloud (TTS) Controls ---
+
+    fun startReadAloud(title: String, markdownContent: String) {
+        if (markdownContent.isBlank()) return
+        ttsManager.startReading(
+            title = title,
+            markdownContent = markdownContent,
+            settings = _uiState.value.settings
+        )
+    }
+
+    fun toggleReadAloudPlayPause() {
+        ttsManager.togglePlayPause()
+    }
+
+    fun stopReadAloud() {
+        ttsManager.stop()
+    }
+
+    fun nextReadAloudChunk() {
+        ttsManager.skipNext()
+    }
+
+    fun prevReadAloudChunk() {
+        ttsManager.skipPrevious()
+    }
+
+    fun seekReadAloudChunk(index: Int) {
+        ttsManager.seekToChunk(index)
+    }
+
+    fun retryReadAloud() {
+        ttsManager.retryCurrentChunk()
+    }
+
+    fun updateTtsSpeed(speed: Float) {
+        val safe = speed.coerceIn(0.25f, 5.0f)
+        updateAndPersistSettings { s ->
+            s.copy(ttsSettings = s.ttsSettings.copy(speed = safe))
+        }
+        ttsManager.updateSpeed(safe)
+    }
+
+    fun updateTtsVoice(voice: GeminiVoice) {
+        updateAndPersistSettings { s ->
+            s.copy(ttsSettings = s.ttsSettings.copy(voice = voice))
+        }
+        ttsManager.updateVoice(voice)
+    }
+
+    fun updateTtsEngine(engine: TtsEngine) {
+        updateAndPersistSettings { s ->
+            s.copy(ttsSettings = s.ttsSettings.copy(engine = engine))
+        }
+        ttsManager.updateEngine(engine)
+    }
+
+    override fun onCleared() {
+        ttsManager.release()
+        super.onCleared()
     }
 }

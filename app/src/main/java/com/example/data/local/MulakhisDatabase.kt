@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SummaryEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class MulakhisDatabase : RoomDatabase() {
@@ -19,6 +19,12 @@ abstract class MulakhisDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE summaries ADD COLUMN sourceContext TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE summaries ADD COLUMN isFavorite INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -32,7 +38,7 @@ abstract class MulakhisDatabase : RoomDatabase() {
                     MulakhisDatabase::class.java,
                     "mulakhis_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

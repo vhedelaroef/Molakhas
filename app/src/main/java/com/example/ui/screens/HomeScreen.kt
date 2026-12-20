@@ -305,13 +305,21 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = when {
-                            loadedDocuments.isEmpty() -> "ارفع كتاباً أو ملفاً للبدء"
-                            activeDocuments.isEmpty() -> "حدد كتاباً واحداً على الأقل"
-                            !settings.hasValidKeyOrLocal -> "اضبط مفتاح API للبدء"
-                            effectiveSelectedChunks.isEmpty() -> "حدد فصلاً أو شغّل OCR أولاً"
-                            activeDocuments.size >= 2 -> if (outputMode == OutputMode.EXPAND) "ابدأ توسيع ${activeDocuments.size} كتب معاً (${effectiveSelectedChunks.size} جزء)" else "ابدأ تلخيص ${activeDocuments.size} كتب معاً (${effectiveSelectedChunks.size} جزء)"
-                            effectiveSelectedChunks.size > 1 -> if (outputMode == OutputMode.EXPAND) "ابدأ التوسيع المرحلي (${effectiveSelectedChunks.size} أجزاء)" else "ابدأ التلخيص المرحلي (${effectiveSelectedChunks.size} أجزاء)"
-                            outputMode == OutputMode.EXPAND -> "ابدأ التوسيع والتفصيل الآن"
+                            loadedDocuments.isEmpty() -> strings.ctaUploadFirst
+                            activeDocuments.isEmpty() -> strings.ctaSelectBook
+                            !settings.hasValidKeyOrLocal -> strings.ctaSetApiKey
+                            effectiveSelectedChunks.isEmpty() -> strings.ctaSelectChapterOrOcr
+                            activeDocuments.size >= 2 -> if (outputMode == OutputMode.EXPAND) {
+                                strings.ctaExpandMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                            } else {
+                                strings.ctaSummarizeMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                            }
+                            effectiveSelectedChunks.size > 1 -> if (outputMode == OutputMode.EXPAND) {
+                                strings.ctaExpandParts(effectiveSelectedChunks.size)
+                            } else {
+                                strings.ctaSummarizeParts(effectiveSelectedChunks.size)
+                            }
+                            outputMode == OutputMode.EXPAND -> strings.ctaExpandNow
                             else -> strings.startSummarizeLabel
                         },
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -358,16 +366,17 @@ private fun HeroBannerCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // Scrim tuned for RTL Arabic text legibility on the start/right side
+            // Theme-aware scrim for crisp legibility in Dark, AMOLED, Sepia, and Light modes
+            val scrimBase = MaterialTheme.colorScheme.surfaceContainerLow
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                Color(0xFF0D1117).copy(alpha = 0.25f),
-                                Color(0xFF0D1117).copy(alpha = 0.80f),
-                                Color(0xFF0D1117).copy(alpha = 0.96f)
+                                scrimBase.copy(alpha = 0.25f),
+                                scrimBase.copy(alpha = 0.80f),
+                                scrimBase.copy(alpha = 0.96f)
                             )
                         )
                     )
@@ -411,9 +420,9 @@ private fun HeroBannerCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = when {
-                                    !settings.activeProvider.requiresApiKey -> "Gemini المدمج • بدون مفتاح"
-                                    settings.hasValidKeyOrLocal -> "${settings.activeProvider.displayNameAr} • جاهز"
-                                    else -> "أضف مفتاح API أو فعّل المدمج"
+                                    !settings.activeProvider.requiresApiKey -> "${strings.providerName(settings.activeProvider)} • ${strings.noKeyBadge}"
+                                    settings.hasValidKeyOrLocal -> "${strings.providerName(settings.activeProvider)} • ${strings.readyBadge}"
+                                    else -> strings.addKeyPromptBadge
                                 },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (settings.hasValidKeyOrLocal) {
@@ -568,7 +577,7 @@ private fun UploadActionsCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "يدعم PDF • EPUB • DOCX • TXT • MD (يمكن اختيار أكثر من كتاب)",
+                        text = strings.uploadFormatsHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -625,7 +634,7 @@ private fun UploadActionsCard(
         // Quick clearly-labeled demo books for instant preview testing (no upload required)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "أو جرّب فوراً بنموذج جاهز للمعاينة (بدون رفع ملف):",
+                text = strings.trySampleLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -648,7 +657,7 @@ private fun UploadActionsCard(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        label = { Text(sample.shortLabel, maxLines = 1) },
+                        label = { Text(strings.sampleBookLabel(sample.id, sample.shortLabel), maxLines = 1) },
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("load_sample_${sample.id}")
@@ -669,6 +678,7 @@ private fun LoadedDocumentsCard(
     onClearAll: () -> Unit,
     onRunOcrForDoc: (String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val activeCount = loadedDocuments.count { it.id in activeDocumentIds }
 
     Surface(
@@ -688,15 +698,15 @@ private fun LoadedDocumentsCard(
             ) {
                 Column {
                     Text(
-                        text = if (loadedDocuments.size == 1) "الكتاب المضاف" else "الكتب والمستندات المضافة",
+                        text = if (loadedDocuments.size == 1) strings.addedBookTitle else strings.addedBooksTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (loadedDocuments.size == 1) {
-                            "يمكنك إضافة كتب أخرى للدمج والمقارنة"
+                            strings.addMoreBooksHint
                         } else {
-                            "المحدد للتعامل: $activeCount من ${loadedDocuments.size}"
+                            strings.activeBooksCount(activeCount, loadedDocuments.size)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -707,7 +717,7 @@ private fun LoadedDocumentsCard(
                     enabled = enabled,
                     modifier = Modifier.testTag("clear_document_button")
                 ) {
-                    Text("مسح الكل", color = MaterialTheme.colorScheme.error)
+                    Text(strings.clearAll, color = MaterialTheme.colorScheme.error)
                 }
             }
 
@@ -772,8 +782,8 @@ private fun LoadedDocumentsCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${doc.format.labelAr} • ${DocumentParser.formatBytes(doc.fileSizeBytes)}" +
-                                        if (doc.hasTocFromFile) " • فهرس جاهز" else "",
+                                    text = "${strings.formatLabel(doc.format)} • ${DocumentParser.formatBytes(doc.fileSizeBytes)}" +
+                                        if (doc.hasTocFromFile) " • ${strings.tocReadyBadge}" else "",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -785,7 +795,7 @@ private fun LoadedDocumentsCard(
                             ) {
                                 Icon(
                                     Icons.Rounded.Close,
-                                    contentDescription = "إزالة ${doc.title}",
+                                    contentDescription = "${strings.remove} ${doc.title}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -799,14 +809,14 @@ private fun LoadedDocumentsCard(
                         ) {
                             if (doc.totalPages > 0) {
                                 MiniStatChip(
-                                    if (doc.format == DocumentFormat.IMAGE) "الصور" else "الصفحات",
+                                    if (doc.format == DocumentFormat.IMAGE) strings.statImages else strings.statPages,
                                     "${doc.totalPages}",
                                     Modifier.weight(1f)
                                 )
                             }
-                            MiniStatChip("الأجزاء", "${doc.chunks.size}", Modifier.weight(1f))
-                            MiniStatChip("الكلمات", formatCompactNumber(doc.totalWords), Modifier.weight(1f))
-                            MiniStatChip("≈ توكن", formatCompactNumber(doc.totalEstimatedTokens), Modifier.weight(1f))
+                            MiniStatChip(strings.statParts, "${doc.chunks.size}", Modifier.weight(1f))
+                            MiniStatChip(strings.statWords, formatCompactNumber(doc.totalWords), Modifier.weight(1f))
+                            MiniStatChip(strings.statTokens, formatCompactNumber(doc.totalEstimatedTokens), Modifier.weight(1f))
                         }
 
                         // OCR Report
@@ -823,7 +833,7 @@ private fun LoadedDocumentsCard(
                                 }
                             ) {
                                 Text(
-                                    text = "نتيجة OCR: نجح ${doc.ocrTotalAttempted - doc.ocrFailedCount} من ${doc.ocrTotalAttempted} • الفشل: $failPct%",
+                                    text = strings.ocrResultLabel(doc.ocrTotalAttempted - doc.ocrFailedCount, doc.ocrTotalAttempted, failPct),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                     color = if (isHighFail) {
                                         MaterialTheme.colorScheme.onErrorContainer
@@ -888,11 +898,11 @@ private fun LoadedDocumentsCard(
                                 Text(
                                     text = when {
                                         doc.format == DocumentFormat.IMAGE && doc.allSourceUris.size > 1 ->
-                                            "استخراج النص من ${doc.scannedPageIndices.size} صور (OCR)"
+                                            strings.ocrImagesBtn(doc.scannedPageIndices.size)
                                         doc.format == DocumentFormat.IMAGE ->
-                                            "استخراج النص من الصورة (OCR)"
+                                            strings.ocrSingleImageBtn
                                         else ->
-                                            "قراءة ${doc.scannedPageIndices.size} صفحة مصورة (OCR)"
+                                            strings.ocrPdfPagesBtn(doc.scannedPageIndices.size)
                                     },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -912,6 +922,7 @@ private fun MultiBookCombinedCard(
     effectiveChunks: List<DocumentChunk>,
     maxChunkWords: Int
 ) {
+    val strings = LocalAppStrings.current
     val totalWords = effectiveChunks.sumOf { it.wordCount }
     val totalTokens = effectiveChunks.sumOf { it.estimatedTokens }
     Surface(
@@ -925,12 +936,12 @@ private fun MultiBookCombinedCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "وضع الكتب المتعددة (${activeDocuments.size} كتب محددة)",
+                text = strings.multiBookModeTitle(activeDocuments.size),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "سيتم تلخيص أو مقارنة جميع الكتب المحددة معاً مع نسب كل فكرة إلى كتابها. لتحديد فصول أو صفحات معينة من كتاب واحد، أزل علامة الصح عن بقية الكتب.",
+                text = strings.multiBookModeDesc,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -940,7 +951,7 @@ private fun MultiBookCombinedCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "الإجمالي: ${effectiveChunks.size} جزء • ${formatCompactNumber(totalWords)} كلمة • ≈${formatCompactNumber(totalTokens)} توكن",
+                    text = strings.totalSummaryStats(effectiveChunks.size, formatCompactNumber(totalWords), formatCompactNumber(totalTokens)),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -949,7 +960,7 @@ private fun MultiBookCombinedCard(
                     color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
-                        text = if (effectiveChunks.size > 1 || totalWords > maxChunkWords) "Map-Reduce" else "طلب مباشر",
+                        text = if (effectiveChunks.size > 1 || totalWords > maxChunkWords) "Map-Reduce" else strings.directRequestBadge,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1006,6 +1017,7 @@ private fun ScopeSelectorCard(
     onSelectFirstN: (Int) -> Unit,
     onRangeChange: (String, String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val selectedWords = effectiveChunks.sumOf { it.wordCount }
     val selectedTokens = effectiveChunks.sumOf { it.estimatedTokens }
     val willMapReduce = effectiveChunks.size > 1 || selectedWords > maxChunkWords
@@ -1022,7 +1034,7 @@ private fun ScopeSelectorCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "نطاق التلخيص (عدد الصفحات أو الفصول)",
+                text = strings.scopeSectionTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -1045,7 +1057,7 @@ private fun ScopeSelectorCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("جارٍ تحديد الفصول بالذكاء الاصطناعي...")
+                    Text(strings.detectingChaptersBtn)
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
@@ -1054,7 +1066,7 @@ private fun ScopeSelectorCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("تحديد فصول الكتاب بالذكاء الاصطناعي")
+                    Text(strings.detectChaptersBtn)
                 }
             }
 
@@ -1069,7 +1081,7 @@ private fun ScopeSelectorCard(
                         ),
                         modifier = Modifier.testTag("scope_mode_${mode.name.lowercase()}")
                     ) {
-                        Text(mode.titleAr, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(strings.scopeModeTitle(mode), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -1085,16 +1097,16 @@ private fun ScopeSelectorCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "اختر الفصول أو الأجزاء (${selectedChunkIndices.size}/${document.chunks.size})",
+                            strings.pickChaptersCount(selectedChunkIndices.size, document.chunks.size),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row {
                             TextButton(onClick = onSelectAll) {
-                                Text("تحديد الكل", style = MaterialTheme.typography.labelMedium)
+                                Text(strings.selectAll, style = MaterialTheme.typography.labelMedium)
                             }
                             TextButton(onClick = onClearAll) {
-                                Text("إلغاء", style = MaterialTheme.typography.labelMedium)
+                                Text(strings.cancel, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -1103,7 +1115,7 @@ private fun ScopeSelectorCard(
                     if (document.chunks.size > 1) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                "تحديد سريع لأول عدة فصول:",
+                                strings.quickFirstChapters,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1119,7 +1131,7 @@ private fun ScopeSelectorCard(
                                         FilterChip(
                                             selected = isMatch,
                                             onClick = { onSelectFirstN(count) },
-                                            label = { Text("أول $count") },
+                                            label = { Text(strings.firstNLabel(count)) },
                                             modifier = Modifier
                                                 .height(48.dp)
                                                 .testTag("first_n_chapters_$count"),
@@ -1139,7 +1151,7 @@ private fun ScopeSelectorCard(
                                 OutlinedTextField(
                                     value = customChapterCount,
                                     onValueChange = { customChapterCount = it.filter(Char::isDigit).take(4) },
-                                    label = { Text("عدد فصول من البداية (حتى ${document.chunks.size})") },
+                                    label = { Text(strings.chapterCountFromStart(document.chunks.size)) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     shape = RoundedCornerShape(12.dp),
@@ -1158,7 +1170,7 @@ private fun ScopeSelectorCard(
                                         .testTag("apply_chapter_count_button"),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Text("تحديد")
+                                    Text(strings.apply)
                                 }
                             }
                         }
@@ -1199,10 +1211,10 @@ private fun ScopeSelectorCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val pageLabel = if (chunk.startPage != null && chunk.endPage != null) {
-                                        "ص ${chunk.startPage}–${chunk.endPage} • "
+                                        "${strings.pageShortPrefix} ${chunk.startPage}–${chunk.endPage} • "
                                     } else ""
                                     Text(
-                                        text = "${pageLabel}${chunk.wordCount} كلمة • ≈${chunk.estimatedTokens} توكن",
+                                        text = "${pageLabel}${chunk.wordCount} ${strings.wordsUnitShort} • ≈${chunk.estimatedTokens} ${strings.tokensUnitShort}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1234,9 +1246,9 @@ private fun ScopeSelectorCard(
                     ) {
                         Text(
                             text = if (isPdfPages) {
-                                "حدد نطاق الصفحات (من 1 إلى $maxNum)"
+                                strings.pageRangeHint(maxNum)
                             } else {
-                                "حدد نطاق الأجزاء/الفصول (من 1 إلى $maxNum)"
+                                strings.chunkRangeHint(maxNum)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1246,7 +1258,7 @@ private fun ScopeSelectorCard(
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
-                                text = if (isPdfPages) "$spanCount صفحة" else "$spanCount جزء",
+                                text = if (isPdfPages) strings.pageSpanBadge(spanCount) else strings.chunkSpanBadge(spanCount),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1263,7 +1275,7 @@ private fun ScopeSelectorCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "سريع:",
+                                text = strings.quickLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1273,7 +1285,7 @@ private fun ScopeSelectorCard(
                                     selected = selected,
                                     onClick = { onRangeChange("1", count.toString()) },
                                     label = {
-                                        Text(if (isPdfPages) "أول $count ص" else "أول $count")
+                                        Text(if (isPdfPages) strings.firstNPagesLabel(count) else strings.firstNLabel(count))
                                     },
                                     modifier = Modifier
                                         .height(48.dp)
@@ -1294,7 +1306,7 @@ private fun ScopeSelectorCard(
                         OutlinedTextField(
                             value = rangeStart,
                             onValueChange = { onRangeChange(it.filter(Char::isDigit).take(5), rangeEnd) },
-                            label = { Text(if (isPdfPages) "من صفحة" else "من جزء") },
+                            label = { Text(if (isPdfPages) strings.fromPageLabel else strings.fromChunkLabel) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -1305,7 +1317,7 @@ private fun ScopeSelectorCard(
                         OutlinedTextField(
                             value = rangeEnd,
                             onValueChange = { onRangeChange(rangeStart, it.filter(Char::isDigit).take(5)) },
-                            label = { Text(if (isPdfPages) "إلى صفحة" else "إلى جزء") },
+                            label = { Text(if (isPdfPages) strings.toPageLabel else strings.toChunkLabel) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -1325,7 +1337,7 @@ private fun ScopeSelectorCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "المحدد: ${effectiveChunks.size} جزء • ${formatCompactNumber(selectedWords)} كلمة • ≈${formatCompactNumber(selectedTokens)} توكن",
+                    text = strings.selectedSummaryStats(effectiveChunks.size, formatCompactNumber(selectedWords), formatCompactNumber(selectedTokens)),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1338,7 +1350,7 @@ private fun ScopeSelectorCard(
                     }
                 ) {
                     Text(
-                        text = if (willMapReduce) "Map-Reduce" else "طلب مباشر",
+                        text = if (willMapReduce) "Map-Reduce" else strings.directRequestBadge,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = if (willMapReduce) {
                             MaterialTheme.colorScheme.secondary
@@ -1411,7 +1423,7 @@ private fun StyleConfiguratorCard(
                                 modifier = Modifier.size(18.dp)
                             )
                         },
-                        label = { Text(style.shortTitleAr) },
+                        label = { Text(strings.styleShortTitle(style)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1425,7 +1437,7 @@ private fun StyleConfiguratorCard(
             }
 
             Text(
-                text = selectedStyle.descriptionAr,
+                text = strings.styleDesc(selectedStyle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1439,7 +1451,7 @@ private fun StyleConfiguratorCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (hasCustomTarget) "الطول (تلقائي):" else "الطول:",
+                    if (hasCustomTarget) strings.lengthAutoLabel else strings.lengthLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1453,7 +1465,7 @@ private fun StyleConfiguratorCard(
                             }
                             onLengthChange(length)
                         },
-                        label = { Text(length.titleAr) },
+                        label = { Text(strings.lengthTitle(length)) },
                         modifier = Modifier.height(48.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1480,8 +1492,8 @@ private fun StyleConfiguratorCard(
             OutlinedTextField(
                 value = customInstructions,
                 onValueChange = onCustomInstructionsChange,
-                label = { Text("تعليمات إضافية (اختياري)") },
-                placeholder = { Text("مثال: ركّز على التعريفات والتواريخ والأمثلة العملية فقط...") },
+                label = { Text(strings.customInstructionsLabel) },
+                placeholder = { Text(strings.customInstructionsPlaceholder) },
                 minLines = 2,
                 maxLines = 4,
                 shape = RoundedCornerShape(14.dp),
@@ -1503,6 +1515,7 @@ private fun ErrorAlertBanner(
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val context = androidx.compose.ui.platform.LocalContext.current
     var copied by remember(message) { mutableStateOf(false) }
 
@@ -1539,23 +1552,23 @@ private fun ErrorAlertBanner(
                 TextButton(
                     onClick = {
                         val cb = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        val report = "[مُلَخِّص v${com.example.BuildConfig.VERSION_NAME}]\n$message"
+                        val report = "[${strings.appName} v${com.example.BuildConfig.VERSION_NAME}]\n$message"
                         cb.setPrimaryClip(android.content.ClipData.newPlainText("Mulakhis Error", report))
                         copied = true
                     },
                     modifier = Modifier.testTag("copy_error_button")
                 ) {
                     Text(
-                        if (copied) "تم النسخ ✓" else "نسخ الخطأ",
+                        if (copied) strings.copiedShort else strings.copyError,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("إغلاق", color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(strings.close, color = MaterialTheme.colorScheme.onErrorContainer)
                 }
                 TextButton(onClick = onOpenSettings) {
                     Text(
-                        "إعدادات API",
+                        strings.apiSettings,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
@@ -1570,6 +1583,7 @@ private fun PasteTextDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
 
@@ -1577,14 +1591,14 @@ private fun PasteTextDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
-            Text("لصق نص للتلخيص المباشر", style = MaterialTheme.typography.titleLarge)
+            Text(strings.pasteDialogTitle, style = MaterialTheme.typography.titleLarge)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("عنوان (اختياري)") },
+                    label = { Text(strings.pasteDialogTitleField) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1592,8 +1606,8 @@ private fun PasteTextDialog(
                 OutlinedTextField(
                     value = body,
                     onValueChange = { body = it },
-                    label = { Text("النص أو المقال أو الفصل") },
-                    placeholder = { Text("الصق هنا أي نص عربي أو إنجليزي مهما كان طوله...") },
+                    label = { Text(strings.pasteDialogBodyField) },
+                    placeholder = { Text(strings.pasteDialogBodyPlaceholder) },
                     minLines = 5,
                     maxLines = 9,
                     shape = RoundedCornerShape(12.dp),
@@ -1609,11 +1623,11 @@ private fun PasteTextDialog(
                 enabled = body.isNotBlank(),
                 modifier = Modifier.testTag("paste_dialog_confirm_button")
             ) {
-                Text("تحليل وتقسيم")
+                Text(strings.pasteDialogConfirm)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
 }

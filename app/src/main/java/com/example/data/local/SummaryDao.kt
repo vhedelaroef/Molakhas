@@ -21,6 +21,9 @@ interface SummaryDao {
     @Delete
     suspend fun delete(entity: SummaryEntity)
 
+    @Query("UPDATE summaries SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, isFavorite: Boolean)
+
     @Query("DELETE FROM summaries WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

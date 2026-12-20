@@ -20,9 +20,16 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 /**
- * Real-network web search (DuckDuckGo HTML) and article text extractor for single or batch URLs.
+ * Real-network multi-engine web search (Bing, DuckDuckGo, Yahoo, Brave) with Google-style pagination
+ * and article text extraction for single or batch URLs.
  * Prefers semantic HTML extraction directly; falls back to public Jina Reader for JS-heavy pages.
  */
+data class WebSearchPage(
+    val results: List<WebPageItem>,
+    val page: Int,
+    val hasNextPage: Boolean
+)
+
 object WebService {
 
     private const val DESKTOP_UA =
@@ -56,52 +63,69 @@ object WebService {
 
     private val FULL_URL_REGEX = Regex("""https?://[^\s,;"'<>]+""", RegexOption.IGNORE_CASE)
     private val BARE_DOMAIN_REGEX = Regex("""^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s]*)?$""", RegexOption.IGNORE_CASE)
-    private val DDG_RESULT_REGEX = Regex(
-        """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val DDG_SNIPPET_REGEX = Regex(
-        """<a[^>]*class="result__snippet"[^>]*>(.*?)</a>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
 
-    suspend fun search(query: String): List<WebPageItem> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, page: Int = 1): WebSearchPage = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
-        val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(trimmed, "UTF-8")}"
-        val html = fetchText(url) ?: throw IOException("Unable to reach web search.")
-
-        val links = DDG_RESULT_REGEX.findAll(html).toList()
-        val snippets = DDG_SNIPPET_REGEX.findAll(html).map {
-            decodeHtmlEntities(it.groupValues[1].replace(Regex("<[^>]+>"), "")).trim()
-        }.toList()
+        val safePage = page.coerceAtLeast(1)
+        if (trimmed.isEmpty()) return@withContext WebSearchPage(emptyList(), safePage, false)
 
         val out = mutableListOf<WebPageItem>()
         val seen = mutableSetOf<String>()
 
-        links.forEachIndexed { idx, m ->
-            val targetUrl = unwrapDuckDuckGoUrl(m.groupValues[1])
-            if (!targetUrl.startsWith("http://", true) && !targetUrl.startsWith("https://", true)) {
-                return@forEachIndexed
+        fun addItem(item: WebPageItem) {
+            val clean = item.url.substringBefore('#').trim()
+            if (seen.add(clean.lowercase())) {
+                out.add(item.copy(url = clean))
             }
-            val cleanUrl = targetUrl.substringBefore('#')
-            if (!seen.add(cleanUrl)) return@forEachIndexed
-            val title = decodeHtmlEntities(m.groupValues[2].replace(Regex("<[^>]+>"), "")).trim()
-            val domain = extractDomain(cleanUrl)
-            val snippet = snippets.getOrNull(idx).orEmpty()
-            out.add(
+        }
+
+        // Prepend direct URL match on page 1 so pasting a site/article in search always works.
+        if (safePage == 1) {
+            SearchEngineHelper.detectDirectUrl(trimmed)?.let { directUrl ->
+                val domain = extractDomain(directUrl)
+                addItem(
+                    WebPageItem(
+                        id = directUrl.hashCode().toUInt().toString(16),
+                        title = domain.ifBlank { directUrl },
+                        url = directUrl,
+                        domain = domain,
+                        snippet = directUrl,
+                        faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
+                    )
+                )
+            }
+        }
+
+        val raw = SearchEngineHelper.searchPage(
+            query = trimmed,
+            page = safePage,
+            desiredCount = 14,
+            fetcher = { url, headers ->
+                runCatching { fetchText(url, headers) }.getOrNull()
+            }
+        )
+
+        raw.forEach { res ->
+            val domain = extractDomain(res.url)
+            addItem(
                 WebPageItem(
-                    id = cleanUrl.hashCode().toUInt().toString(16),
-                    title = title.ifBlank { domain },
-                    url = cleanUrl,
+                    id = res.url.hashCode().toUInt().toString(16),
+                    title = res.title.ifBlank { domain },
+                    url = res.url,
                     domain = domain,
-                    snippet = snippet,
+                    snippet = res.snippet,
                     faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
                 )
             )
-            if (out.size >= 18) return@withContext out
         }
-        out
+
+        val pageItems = out.take(SearchEngineHelper.RESULTS_PER_PAGE)
+        val hasNext = out.size > SearchEngineHelper.RESULTS_PER_PAGE || raw.size >= 7
+        WebSearchPage(
+            results = pageItems,
+            page = safePage,
+            hasNextPage = hasNext
+        )
     }
 
     fun extractUrlsFromText(rawText: String): List<WebPageItem> {
@@ -275,14 +299,6 @@ object WebService {
         val r2 = Regex("""<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']$escaped["']""", RegexOption.IGNORE_CASE)
         val raw = r1.find(html)?.groupValues?.get(1) ?: r2.find(html)?.groupValues?.get(1) ?: return null
         return decodeHtmlEntities(raw).trim()
-    }
-
-    private fun unwrapDuckDuckGoUrl(href: String): String {
-        val uddg = Regex("""[?&]uddg=([^&]+)""").find(href)?.groupValues?.get(1)
-        if (!uddg.isNullOrBlank()) {
-            return runCatching { URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(href)
-        }
-        return if (href.startsWith("//")) "https:$href" else href
     }
 
     private fun extractDomain(url: String): String = runCatching {

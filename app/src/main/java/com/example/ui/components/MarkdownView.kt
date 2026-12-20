@@ -31,11 +31,18 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AppFontOption
+import com.example.data.model.AppLanguage
+import com.example.data.model.SummaryFormatConfig
+import com.example.data.model.SummaryTextAlign
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.CairoFontFamily
-import com.example.ui.theme.IbmPlexArabicFontFamily
+import com.example.ui.theme.CopticFontFamily
+import com.example.ui.theme.resolveFontFamily
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
@@ -52,33 +59,60 @@ private sealed interface MdBlock {
 fun MarkdownView(
     markdown: String,
     fontSizeSp: Float = 15.5f,
+    formatConfig: SummaryFormatConfig = SummaryFormatConfig(),
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(markdown) { parseMarkdown(markdown) }
+    val language = LocalAppLanguage.current
     val primary = MaterialTheme.colorScheme.primary
     val secondary = MaterialTheme.colorScheme.secondary
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
 
+    val bodyFont = resolveFontFamily(formatConfig.fontOption, language)
+    val headingFont = when {
+        language == AppLanguage.COP -> CopticFontFamily
+        formatConfig.fontOption == AppFontOption.IBM_PLEX_ARABIC -> CairoFontFamily
+        else -> bodyFont
+    }
+    val bodyAlign = when (formatConfig.textAlignment) {
+        SummaryTextAlign.START -> TextAlign.Start
+        SummaryTextAlign.JUSTIFY -> TextAlign.Justify
+        SummaryTextAlign.CENTER -> TextAlign.Center
+    }
+    val lineHeightMult = formatConfig.lineSpacingMultiplier.coerceIn(1.3f, 2.25f)
+    val paragraphGap = formatConfig.paragraphSpacingDp.coerceIn(6, 20).dp
+
     SelectionContainer {
         Column(
             modifier = modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(paragraphGap)
         ) {
-            blocks.forEach { block ->
+            blocks.forEachIndexed { idx, block ->
                 when (block) {
                     is MdBlock.Heading -> {
+                        if (formatConfig.showSectionDividers && block.level <= 2 && idx > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
                         val size = when (block.level) {
                             1 -> (fontSizeSp + 6f).sp
                             2 -> (fontSizeSp + 3.5f).sp
                             else -> (fontSizeSp + 1.5f).sp
                         }
-                        Spacer(modifier = Modifier.height(if (block.level == 1) 8.dp else 4.dp))
+                        Spacer(modifier = Modifier.height(if (block.level == 1) 6.dp else 2.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (formatConfig.textAlignment == SummaryTextAlign.CENTER) {
+                                Arrangement.Center
+                            } else {
+                                Arrangement.Start
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (block.level <= 2) {
+                            if (block.level <= 2 && formatConfig.textAlignment != SummaryTextAlign.CENTER) {
                                 Box(
                                     modifier = Modifier
                                         .width(4.dp)
@@ -91,11 +125,16 @@ fun MarkdownView(
                             Text(
                                 text = parseInline(block.text, primary, onSurface),
                                 style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = CairoFontFamily,
+                                    fontFamily = headingFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = size,
                                     lineHeight = (size.value * 1.4f).sp
                                 ),
+                                textAlign = if (formatConfig.textAlignment == SummaryTextAlign.CENTER) {
+                                    TextAlign.Center
+                                } else {
+                                    TextAlign.Start
+                                },
                                 color = if (block.level == 1) primary else onSurface
                             )
                         }
@@ -119,10 +158,11 @@ fun MarkdownView(
                             Text(
                                 text = parseInline(block.text, primary, onSurface),
                                 style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontFamily = IbmPlexArabicFontFamily,
+                                    fontFamily = bodyFont,
                                     fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp * 1.65f).sp
+                                    lineHeight = (fontSizeSp * lineHeightMult).sp
                                 ),
+                                textAlign = bodyAlign,
                                 color = onSurface,
                                 modifier = Modifier.weight(1f)
                             )
@@ -151,10 +191,11 @@ fun MarkdownView(
                             Text(
                                 text = parseInline(block.text, primary, onSurface),
                                 style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontFamily = IbmPlexArabicFontFamily,
+                                    fontFamily = bodyFont,
                                     fontSize = fontSizeSp.sp,
-                                    lineHeight = (fontSizeSp * 1.65f).sp
+                                    lineHeight = (fontSizeSp * lineHeightMult).sp
                                 ),
+                                textAlign = bodyAlign,
                                 color = onSurface,
                                 modifier = Modifier.weight(1f)
                             )
@@ -184,10 +225,12 @@ fun MarkdownView(
                                 Text(
                                     text = parseInline(block.text, primary, onSurfaceVariant),
                                     style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontFamily = bodyFont,
                                         fontSize = (fontSizeSp - 0.5f).sp,
-                                        lineHeight = (fontSizeSp * 1.6f).sp,
+                                        lineHeight = (fontSizeSp * (lineHeightMult - 0.05f).coerceAtLeast(1.3f)).sp,
                                         fontStyle = FontStyle.Normal
                                     ),
+                                    textAlign = bodyAlign,
                                     color = onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -260,11 +303,12 @@ fun MarkdownView(
                                 Text(
                                     text = parseInline(block.text, primary, onSurface),
                                     style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontFamily = if (block.isQuestion) CairoFontFamily else IbmPlexArabicFontFamily,
+                                        fontFamily = if (block.isQuestion) headingFont else bodyFont,
                                         fontWeight = if (block.isQuestion) FontWeight.SemiBold else FontWeight.Normal,
                                         fontSize = fontSizeSp.sp,
-                                        lineHeight = (fontSizeSp * 1.62f).sp
+                                        lineHeight = (fontSizeSp * lineHeightMult).sp
                                     ),
+                                    textAlign = bodyAlign,
                                     color = onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -276,10 +320,11 @@ fun MarkdownView(
                         Text(
                             text = parseInline(block.text, primary, onSurface),
                             style = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = IbmPlexArabicFontFamily,
+                                fontFamily = bodyFont,
                                 fontSize = fontSizeSp.sp,
-                                lineHeight = (fontSizeSp * 1.7f).sp
+                                lineHeight = (fontSizeSp * lineHeightMult).sp
                             ),
+                            textAlign = bodyAlign,
                             color = onSurface,
                             modifier = Modifier.fillMaxWidth()
                         )

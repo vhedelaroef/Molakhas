@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -58,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -72,7 +75,10 @@ import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.AppLanguage
 import com.example.data.model.ConnectionTestState
+import com.example.data.model.SummaryFontFamily
+import com.example.data.model.SummaryFormatConfig
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.IbmPlexArabicFontFamily
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -87,6 +93,7 @@ fun SettingsContent(
     onUpdateMaxChunkWords: (Int) -> Unit,
     onUpdateDelaySeconds: (Int) -> Unit,
     onUpdateFontSize: (Float) -> Unit,
+    onUpdateFormatConfig: (SummaryFormatConfig) -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
     onTestConnection: () -> Unit,
     onClearAllKeys: () -> Unit,
@@ -124,7 +131,7 @@ fun SettingsContent(
             }
         }
 
-        // Language Picker Card (7 languages: AR, EN, FR, DE, IT, ES, NL)
+        // Language Picker Card (8 languages: AR, EN, FR, DE, IT, ES, NL, COP)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -185,6 +192,107 @@ fun SettingsContent(
             }
         }
 
+        // Appearance & Night Reading Mode Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.appearanceSectionTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                ReadingThemePickerRow(
+                    selectedTheme = settings.formatConfig.readingTheme,
+                    onSelectTheme = { theme ->
+                        onUpdateFormatConfig(settings.formatConfig.copy(readingTheme = theme))
+                    }
+                )
+
+                // Extra Night Dimmer
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Brightness4,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.nightDimLabel, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(
+                            text = if (settings.formatConfig.nightDimLevel < 0.02f) strings.nightDimOff
+                            else "${(settings.formatConfig.nightDimLevel * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.formatConfig.nightDimLevel,
+                        onValueChange = { level ->
+                            onUpdateFormatConfig(settings.formatConfig.copy(nightDimLevel = level.coerceIn(0f, 0.45f)))
+                        },
+                        valueRange = 0f..0.45f
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // App-Wide Text Size Scale (85% - 140%)
+                AppTextScaleControl(
+                    appFontScale = settings.formatConfig.appFontScale,
+                    onScaleChange = { scale ->
+                        onUpdateFormatConfig(settings.formatConfig.copy(appFontScale = scale))
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Summary Reading Font Size (12sp - 30sp)
+                SummaryFontSizeControl(
+                    fontSizeSp = settings.summaryFontSizeSp,
+                    onFontSizeChange = onUpdateFontSize
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // 15-Font Gallery Picker (Arabic, Latin, Coptic)
+                FontGalleryPicker(
+                    selectedFont = settings.formatConfig.fontOption,
+                    onSelectFont = { option ->
+                        onUpdateFormatConfig(
+                            settings.formatConfig.copy(
+                                fontOption = option,
+                                fontFamily = option.legacyFamily
+                            )
+                        )
+                    }
+                )
+            }
+        }
+
         // Live Firebase / App Check diagnostics card when Built-in Gemini is selected
         if (active == AiProviderType.BUILT_IN_GEMINI && firebaseReady) {
             Surface(
@@ -198,17 +306,17 @@ fun SettingsContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "تشخيص Firebase App Check",
+                        text = strings.appCheckDiagTitle,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "المشروع: ${appCheckDiag.projectId} • المزود: ${appCheckDiag.providerMode}",
+                        text = strings.appCheckProjectLine(appCheckDiag.projectId, appCheckDiag.providerMode),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "مفتاح reCAPTCHA: ${if (appCheckDiag.hasRecaptchaKey) "موجود ✓" else "مفقود ✕"} • الحزمة: ${appCheckDiag.packageName}",
+                        text = strings.appCheckRecaptchaLine(appCheckDiag.hasRecaptchaKey, appCheckDiag.packageName),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -230,10 +338,10 @@ fun SettingsContent(
                             diagScope.launch {
                                 val res = probeAppCheckToken(forceRefresh = true)
                                 appCheckProbeMsg = if (res.isSuccess) {
-                                    "✓ تم الحصول على رمز App Check صالح بنجاح."
+                                    strings.appCheckProbeOk
                                 } else {
-                                    val err = res.exceptionOrNull()?.localizedMessage ?: "خطأ غير معروف"
-                                    "✕ فشل إصدار الرمز: $err"
+                                    val err = res.exceptionOrNull()?.localizedMessage ?: "unknown error"
+                                    strings.appCheckProbeFail(err)
                                 }
                                 isProbingAppCheck = false
                             }
@@ -251,9 +359,9 @@ fun SettingsContent(
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("جارٍ فحص رمز App Check...")
+                            Text(strings.appCheckProbingBtn)
                         } else {
-                            Text("تجديد وفحص رمز App Check")
+                            Text(strings.appCheckProbeBtn)
                         }
                     }
                 }
@@ -263,7 +371,7 @@ fun SettingsContent(
         // Provider Selector Cards
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "اختر المزود النشط (بدون قيود داخل التطبيق)",
+                text = strings.selectProviderTitle,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -305,7 +413,7 @@ fun SettingsContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = provider.displayNameAr,
+                                    text = strings.providerName(provider),
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -323,7 +431,7 @@ fun SettingsContent(
                                         color = MaterialTheme.colorScheme.secondaryContainer
                                     ) {
                                         Text(
-                                            text = "OCR رؤية",
+                                            text = strings.visionBadge,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             maxLines = 1,
@@ -333,7 +441,7 @@ fun SettingsContent(
                                 }
                             }
                             Text(
-                                text = provider.subtitleAr,
+                                text = strings.providerSubtitle(provider),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -341,14 +449,14 @@ fun SettingsContent(
                         if (isBuiltInUnconfigured) {
                             Icon(
                                 imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = "Firebase غير مهيّأ في هذه النسخة",
+                                contentDescription = strings.firebaseNotReadyCd,
                                 tint = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.size(20.dp)
                             )
                         } else if (isReady) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = if (!provider.requiresApiKey) "جاهز بدون مفتاح" else "مفتاح محفوظ",
+                                contentDescription = if (!provider.requiresApiKey) strings.readyNoKeyCd else strings.keySavedCd,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -379,7 +487,7 @@ fun SettingsContent(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "هذا الـ APK مبني بدون ملف app/google-services.json، لذلك «Gemini المدمج» غير مهيّأ هنا. للعمل فوراً بدون Firebase انتقل إلى «Gemini API (مفتاح خاص)» أو أضف الملف/السر GOOGLE_SERVICES_JSON عند بناء الـ APK في GitHub.",
+                            text = strings.missingFirebaseBanner,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -396,7 +504,7 @@ fun SettingsContent(
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         )
                     ) {
-                        Text("التبديل إلى Gemini API (مفتاح خاص)")
+                        Text(strings.switchToGeminiApiBtn)
                     }
                 }
             }
@@ -421,7 +529,7 @@ fun SettingsContent(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = active.freeHintAr,
+                    text = strings.providerFreeHint(active),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
@@ -464,7 +572,7 @@ fun SettingsContent(
                     value = currentConfig.apiKey,
                     onValueChange = { onUpdateKey(active, it) },
                     label = {
-                        Text("مفتاح API (${active.displayNameAr})")
+                        Text(strings.apiKeyLabel(strings.providerName(active)))
                     },
                     placeholder = {
                         Text(
@@ -473,7 +581,7 @@ fun SettingsContent(
                                 AiProviderType.GEMINI -> "AIza..."
                                 AiProviderType.OPENROUTER -> "sk-or-v1-..."
                                 AiProviderType.DEEPSEEK -> "sk-..."
-                                AiProviderType.CUSTOM -> "اختياري للخوادم المحلية (Ollama)"
+                                AiProviderType.CUSTOM -> strings.customKeyPlaceholder
                             }
                         )
                     },
@@ -487,7 +595,7 @@ fun SettingsContent(
                         ) {
                             Icon(
                                 imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "إظهار أو إخفاء المفتاح",
+                                contentDescription = strings.toggleKeyVisibilityCd,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -510,7 +618,7 @@ fun SettingsContent(
             if (active.presetModels.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "موديلات مقترحة (اضغط للاختيار السريع)",
+                        text = strings.presetModelsTitle,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -548,7 +656,7 @@ fun SettingsContent(
                 OutlinedTextField(
                     value = currentConfig.modelName,
                     onValueChange = { onUpdateModel(active, it) },
-                    label = { Text("اسم الموديل (يدوي أو من المقترحات)") },
+                    label = { Text(strings.modelNameLabel) },
                     placeholder = { Text(active.defaultModel) },
                     leadingIcon = {
                         Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -587,11 +695,11 @@ fun SettingsContent(
                     color = MaterialTheme.colorScheme.onPrimary
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("جارٍ اختبار الاتصال...")
+                Text(strings.testingConnectionBtn)
             } else {
                 Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("اختبار الاتصال الآن")
+                Text(strings.testConnectionBtn)
             }
         }
 
@@ -623,7 +731,7 @@ fun SettingsContent(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
-                                    text = "زمن الاستجابة: ${connectionTestState.latencyMs} مللي ثانية",
+                                    text = strings.responseLatency(connectionTestState.latencyMs),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
                                 )
@@ -671,7 +779,7 @@ fun SettingsContent(
         // Performance & Map-Reduce Controls
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "ضبط المعالجة المرحلية والأداء الشخصي",
+                text = strings.perfSectionTitle,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -691,9 +799,9 @@ fun SettingsContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("حجم الجزء الأقصى (Map-Reduce)", style = MaterialTheme.typography.bodyMedium)
+                            Text(strings.maxChunkLabel, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "${settings.maxChunkWords} كلمة",
+                                "${settings.maxChunkWords} ${strings.wordsUnitShort}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -708,7 +816,7 @@ fun SettingsContent(
                             )
                         )
                         Text(
-                            "التطبيق لا يفرض أي حد على عدد الصفحات أو الفصول؛ الأجزاء الأكبر تعني طلبات أقل وسرعة أعلى.",
+                            strings.maxChunkDesc,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -722,9 +830,10 @@ fun SettingsContent(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("الانتظار الاختياري بين الأجزاء", style = MaterialTheme.typography.bodyMedium)
+                            Text(strings.delayLabel, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                if (settings.delayBetweenRequestsSec == 0) "بدون انتظار" else "${settings.delayBetweenRequestsSec} ثانية",
+                                if (settings.delayBetweenRequestsSec == 0) strings.delayNone
+                                else strings.delaySeconds(settings.delayBetweenRequestsSec),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary
                             )
@@ -740,7 +849,7 @@ fun SettingsContent(
                             )
                         )
                         Text(
-                            "اتركه على «بدون انتظار» لأقصى سرعة، وزِده فقط لو فرض خادم المزود نفسه حداً في الدقيقة (429).",
+                            strings.delayDesc,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -749,28 +858,10 @@ fun SettingsContent(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     // Reading font size
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("حجم خط قراءة الملخص", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "${settings.summaryFontSizeSp.toInt()} sp",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Slider(
-                            value = settings.summaryFontSizeSp.coerceIn(13f, 22f),
-                            onValueChange = onUpdateFontSize,
-                            valueRange = 13f..22f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary
-                            )
-                        )
-                    }
+                    SummaryFontSizeControl(
+                        fontSizeSp = settings.summaryFontSizeSp,
+                        onFontSizeChange = onUpdateFontSize
+                    )
                 }
             }
         }
@@ -789,7 +880,7 @@ fun SettingsContent(
             ) {
                 Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("مسح جميع المفاتيح المحفوظة محلياً")
+                Text(strings.clearKeysBtn)
             }
         } else {
             Surface(
@@ -805,19 +896,19 @@ fun SettingsContent(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "هل أنت متأكد من مسح المفاتيح؟",
+                        strings.confirmClearKeysTitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = { confirmClear = false }) {
-                        Text("إلغاء", color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(strings.cancel, color = MaterialTheme.colorScheme.onErrorContainer)
                     }
                     TextButton(onClick = {
                         onClearAllKeys()
                         confirmClear = false
                     }) {
-                        Text("نعم، امسح", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                        Text(strings.confirmClearKeysYes, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     }
                 }
             }

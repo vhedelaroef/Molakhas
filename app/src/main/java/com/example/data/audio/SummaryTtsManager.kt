@@ -665,22 +665,22 @@ class SummaryTtsManager(
 
     private fun applyDeviceLocale(tts: TextToSpeech, language: AppLanguage) {
         val locale = when (language) {
-            AppLanguage.AR -> Locale("ar", "EG")
+            AppLanguage.AR -> Locale.forLanguageTag("ar-EG")
             AppLanguage.EN -> Locale.US
             AppLanguage.FR -> Locale.FRANCE
             AppLanguage.DE -> Locale.GERMANY
             AppLanguage.IT -> Locale.ITALY
-            AppLanguage.ES -> Locale("es", "ES")
-            AppLanguage.NL -> Locale("nl", "NL")
-            AppLanguage.COP -> Locale("ar", "EG")
-            AppLanguage.TR -> Locale("tr", "TR")
-            AppLanguage.PT -> Locale("pt", "BR")
-            AppLanguage.RU -> Locale("ru", "RU")
-            AppLanguage.ID -> Locale("id", "ID")
+            AppLanguage.ES -> Locale.forLanguageTag("es-ES")
+            AppLanguage.NL -> Locale.forLanguageTag("nl-NL")
+            AppLanguage.COP -> Locale.forLanguageTag("ar-EG")
+            AppLanguage.TR -> Locale.forLanguageTag("tr-TR")
+            AppLanguage.PT -> Locale.forLanguageTag("pt-BR")
+            AppLanguage.RU -> Locale.forLanguageTag("ru-RU")
+            AppLanguage.ID -> Locale.forLanguageTag("id-ID")
             AppLanguage.ZH -> Locale.SIMPLIFIED_CHINESE
             AppLanguage.JA -> Locale.JAPAN
-            AppLanguage.HI -> Locale("hi", "IN")
-            AppLanguage.UR -> Locale("ur", "PK")
+            AppLanguage.HI -> Locale.forLanguageTag("hi-IN")
+            AppLanguage.UR -> Locale.forLanguageTag("ur-PK")
         }
         val res = tts.setLanguage(locale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {

@@ -13,11 +13,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ShortText
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatListNumbered
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.ShortText
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -350,8 +350,8 @@ fun TargetSizeSelector(
 
 private fun targetUnitIcon(unit: TargetSizeUnit): ImageVector = when (unit) {
     TargetSizeUnit.AUTO -> Icons.Rounded.AutoAwesome
-    TargetSizeUnit.WORDS -> Icons.Rounded.ShortText
+    TargetSizeUnit.WORDS -> Icons.AutoMirrored.Rounded.ShortText
     TargetSizeUnit.CHARACTERS -> Icons.Rounded.Tune
-    TargetSizeUnit.PAGES -> Icons.Rounded.MenuBook
+    TargetSizeUnit.PAGES -> Icons.AutoMirrored.Rounded.MenuBook
     TargetSizeUnit.BULLET_COUNT -> Icons.Rounded.FormatListNumbered
 }

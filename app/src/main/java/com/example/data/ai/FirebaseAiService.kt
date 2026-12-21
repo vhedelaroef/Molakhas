@@ -318,7 +318,7 @@ class FirebaseAiService(
             }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            val primaryNote = primaryError?.let { " | السبب الأول: ${buildCauseSummary(it)}" }.orEmpty()
+            val primaryNote = primaryError.let { " | السبب الأول: ${buildCauseSummary(it)}" }
             Log.e(TAG, "Fallback model ($FALLBACK_QUALITY_MODEL) timed out after ${fallbackTimeoutMs}ms$primaryNote", e)
             throw AiApiException(
                 "انتهت مهلة انتظار Gemini المدمج. جرّب تحديد نطاق أصغر أو التحقق من سرعة الإنترنت."

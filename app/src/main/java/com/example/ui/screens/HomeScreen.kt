@@ -39,7 +39,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Subject
+import androidx.compose.material.icons.automirrored.rounded.Subject
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -1634,7 +1634,7 @@ private fun PasteTextDialog(
 
 fun styleIcon(style: SummaryStyle): ImageVector = when (style) {
     SummaryStyle.BULLET_POINTS -> Icons.AutoMirrored.Rounded.FormatListBulleted
-    SummaryStyle.NARRATIVE -> Icons.Rounded.Subject
+    SummaryStyle.NARRATIVE -> Icons.AutoMirrored.Rounded.Subject
     SummaryStyle.DETAILED_BY_CHAPTER -> Icons.Rounded.Psychology
     SummaryStyle.MIND_MAP -> Icons.Rounded.AccountTree
     SummaryStyle.QA_REVIEW -> Icons.Rounded.Quiz

@@ -64,22 +64,24 @@ class CloudSummaryRepository(
             val photoUrl = user.photoUrl?.toString()?.take(512)?.takeIf { it.isNotBlank() }
 
             if (!existing.exists()) {
-                val createPayload = mapOf(
+                val createPayload = mutableMapOf<String, Any>(
                     "uid" to uid,
                     "displayName" to displayName,
                     "email" to email,
-                    "photoUrl" to photoUrl,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null } as Map<String, Any>
+                ).apply {
+                    if (photoUrl != null) put("photoUrl", photoUrl)
+                }
                 docRef.set(createPayload).await()
             } else {
-                val updatePayload = mapOf(
+                val updatePayload = mutableMapOf<String, Any>(
                     "displayName" to displayName,
                     "email" to email,
-                    "photoUrl" to photoUrl,
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null } as Map<String, Any>
+                ).apply {
+                    if (photoUrl != null) put("photoUrl", photoUrl)
+                }
                 docRef.update(updatePayload).await()
             }
             Result.success(Unit)

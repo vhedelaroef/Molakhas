@@ -60,7 +60,7 @@ class AuthSessionStore(context: Context) {
             .putString(KEY_PHOTO_URL, user.photoUrl?.toString().orEmpty())
             .putLong(KEY_LAST_SIGN_IN_AT, System.currentTimeMillis())
             .putBoolean(KEY_EXPLICIT_SIGN_OUT, false)
-            .commit()
+            .apply()
     }
 
     fun markExplicitSignOut() {
@@ -71,7 +71,7 @@ class AuthSessionStore(context: Context) {
             .remove(KEY_PHOTO_URL)
             .remove(KEY_LAST_SIGN_IN_AT)
             .putBoolean(KEY_EXPLICIT_SIGN_OUT, true)
-            .commit()
+            .apply()
     }
 
     companion object {

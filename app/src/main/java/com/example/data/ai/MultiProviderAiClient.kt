@@ -1178,7 +1178,7 @@ class MultiProviderAiClient(
             when {
                 obj.has("error") -> {
                     val err = obj.opt("error")
-                    if (err is JSONObject) err.optString("message", body) else err.toString()
+                    if (err is JSONObject) err.optString("message", body) else err?.toString() ?: body
                 }
                 obj.has("message") -> obj.optString("message")
                 else -> body

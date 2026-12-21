@@ -11,42 +11,96 @@ import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 private const val TAG = "AppCheckInit"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+private enum class ReleaseProviderChoice {
+    RECAPTCHA,
+    PLAY_INTEGRITY
+}
+
+@Volatile
+private var activeChoice: ReleaseProviderChoice? = null
+
+@Volatile
+private var triedFallbackInSession: Boolean = false
+
 /**
  * Release-only App Check installer (zero references to DebugAppCheckProviderFactory).
  *
- * - Uses PlayIntegrityAppCheckProviderFactory by default in Release builds (recommended for direct
- *   APK distribution via Telegram/WhatsApp/GitHub using Device Integrity + SHA-256 verification).
- * - Can still fall back to reCAPTCHA Enterprise only if explicitly built with USE_PLAY_INTEGRITY_APP_CHECK=false.
+ * - Defaults to RecaptchaAppCheckProviderFactory using the provisioned `recaptcha_site_key` resource
+ *   (works on sideloaded APKs without Google Play Console linkage or manual API keys).
+ * - Uses PlayIntegrityAppCheckProviderFactory when built with `USE_PLAY_INTEGRITY_APP_CHECK=true`.
+ * - Automatically supports one-shot runtime fallback between reCAPTCHA Enterprise <-> Play Integrity
+ *   if the initial release provider fails attestation/integrity verification on a device.
  */
 internal fun installPlatformAppCheckProvider(context: Context, intent: Intent?): String {
     val appCtx = context.applicationContext
+    triedFallbackInSession = false
+
     if (BuildConfig.USE_PLAY_INTEGRITY_APP_CHECK) {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-            PlayIntegrityAppCheckProviderFactory.getInstance()
-        )
-        Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed for release build.")
-        return "Play Integrity (إنتاج)"
+        return installPlayIntegrityProvider()
     }
 
+    val recaptchaMode = installRecaptchaProvider(appCtx)
+    if (recaptchaMode != null) {
+        return recaptchaMode
+    }
+
+    Log.w(TAG, "recaptcha_site_key missing/blank; falling back to PlayIntegrityAppCheckProviderFactory.")
+    return installPlayIntegrityProvider()
+}
+
+internal fun trySwitchReleaseAppCheckFallback(context: Context): String? {
+    if (triedFallbackInSession) return null
+    val appCtx = context.applicationContext
+    val current = activeChoice ?: return null
+    triedFallbackInSession = true
+
+    return when (current) {
+        ReleaseProviderChoice.RECAPTCHA -> {
+            Log.w(TAG, "Switching release App Check provider from reCAPTCHA Enterprise to Play Integrity...")
+            installPlayIntegrityProvider()
+        }
+        ReleaseProviderChoice.PLAY_INTEGRITY -> {
+            val switched = installRecaptchaProvider(appCtx)
+            if (switched != null) {
+                Log.w(TAG, "Switching release App Check provider from Play Integrity to reCAPTCHA Enterprise...")
+                switched
+            } else {
+                null
+            }
+        }
+    }
+}
+
+private fun installPlayIntegrityProvider(): String {
+    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+        PlayIntegrityAppCheckProviderFactory.getInstance()
+    )
+    activeChoice = ReleaseProviderChoice.PLAY_INTEGRITY
+    Log.d(TAG, "PlayIntegrityAppCheckProviderFactory installed for release build.")
+    return "Play Integrity (إنتاج)"
+}
+
+private fun installRecaptchaProvider(appCtx: Context): String? {
     val resId = appCtx.resources.getIdentifier(
         RECAPTCHA_SITE_KEY_RES,
         "string",
         appCtx.packageName
     )
-    if (resId != 0) {
-        val siteKey = appCtx.getString(resId)
-        if (siteKey.isNotBlank()) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-            )
-            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for release build.")
-            return "reCAPTCHA Enterprise (إنتاج)"
-        }
-        Log.e(TAG, "recaptcha_site_key resource string is blank.")
-    } else {
+    if (resId == 0) {
         Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+        return null
     }
-    return "غير مهيّأ (مفتاح reCAPTCHA مفقود)"
+    val siteKey = appCtx.getString(resId)
+    if (siteKey.isBlank()) {
+        Log.e(TAG, "recaptcha_site_key resource string is blank.")
+        return null
+    }
+    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+    )
+    activeChoice = ReleaseProviderChoice.RECAPTCHA
+    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for release build.")
+    return "reCAPTCHA Enterprise (إنتاج)"
 }
 
 internal fun readPlatformDebugSecret(context: Context): String? = null

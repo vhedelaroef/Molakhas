@@ -7,6 +7,7 @@ import com.example.data.model.OutputMode
 import com.example.data.model.PipelineProgress
 import com.example.data.model.PipelineStage
 import com.example.data.model.ResearchDepth
+import com.example.data.model.SourceTrustTier
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
@@ -14,8 +15,10 @@ import com.example.data.model.buildTargetSizeInstruction
 import com.example.data.model.formatTargetSizeLabel
 import com.example.data.model.resolveTargetMaxOutputTokens
 import com.example.data.web.SearchEngineHelper
+import com.example.data.web.SourceTrustClassifier
 import com.example.data.web.WebPageItem
 import com.example.data.web.WebService
+import com.example.ui.i18n.ResearchStrings
 import com.example.ui.i18n.stringsFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -34,7 +37,9 @@ data class ResearchSource(
     val domain: String,
     val snippet: String,
     val extractedText: String,
-    val wordCount: Int
+    val wordCount: Int,
+    val trustTier: SourceTrustTier = SourceTrustTier.GENERAL_WEB,
+    val sourceEngine: String = ""
 )
 
 /**
@@ -56,6 +61,7 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         targetSizeUnit: TargetSizeUnit = TargetSizeUnit.AUTO,
         targetSizeValue: String = "",
         outputMode: OutputMode = OutputMode.BALANCED,
+        strictVerifiedOnly: Boolean = false,
         onProgress: (PipelineProgress) -> Unit
     ): ActiveSummaryResult = coroutineScope {
         val cleanTopic = topic.trim()
@@ -89,7 +95,8 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         val plannedQueries = planSearchQueries(
             topic = searchSeedTopic,
             depth = depth,
-            settings = settings
+            settings = settings,
+            strictVerifiedOnly = strictVerifiedOnly
         )
 
         // Phase 2: Multi-query search discovery
@@ -106,7 +113,14 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
 
         val searchResponses = plannedQueries.map { q ->
             async {
-                runCatching { WebService.search(q, page = 1).results }.getOrDefault(emptyList())
+                runCatching {
+                    WebService.search(
+                        query = q,
+                        page = 1,
+                        preferredLangCode = settings.appLanguage.code,
+                        strictVerifiedOnly = strictVerifiedOnly
+                    ).results
+                }.getOrDefault(emptyList())
             }
         }.awaitAll()
 
@@ -172,14 +186,22 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                         fallbackText
                     }
                     val words = countWords(usableText)
+                    val resolvedUrl = fetched?.item?.url?.ifBlank { item.url } ?: item.url
+                    val resolvedTier = if (item.trustTier.isVerified) {
+                        item.trustTier
+                    } else {
+                        SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
+                    }
                     ResearchSource(
                         index = idx + 1,
                         title = fetched?.item?.title?.ifBlank { item.title } ?: item.title,
-                        url = fetched?.item?.url?.ifBlank { item.url } ?: item.url,
+                        url = resolvedUrl,
                         domain = fetched?.item?.domain?.ifBlank { item.domain } ?: item.domain,
                         snippet = item.snippet,
                         extractedText = usableText,
-                        wordCount = words
+                        wordCount = words,
+                        trustTier = resolvedTier,
+                        sourceEngine = item.sourceEngine
                     )
                 }
             }
@@ -190,6 +212,10 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                 appendLine("=== SOURCE [${src.index}] ===")
                 appendLine("Title: ${src.title}")
                 appendLine("Domain: ${src.domain}")
+                appendLine("Trust Tier: ${tierBadgeLabel(src.trustTier, s.research)}")
+                if (src.sourceEngine.isNotBlank()) {
+                    appendLine("Discovery Engine: ${src.sourceEngine}")
+                }
                 appendLine("URL: ${src.url}")
                 appendLine("Extracted Content:")
                 appendLine(src.extractedText)
@@ -253,7 +279,12 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             }
         ).trim()
 
-        val finalMarkdown = ensureReferencesSection(rawReport, fetchedPages, s.research.referencesHeading)
+        val finalMarkdown = ensureReferencesSection(
+            markdown = rawReport,
+            sources = fetchedPages,
+            referencesHeading = s.research.referencesHeading,
+            researchStrings = s.research
+        )
 
         onProgress(
             PipelineProgress(
@@ -300,13 +331,20 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
     private suspend fun planSearchQueries(
         topic: String,
         depth: ResearchDepth,
-        settings: ApiSettings
+        settings: ApiSettings,
+        strictVerifiedOnly: Boolean
     ): List<String> {
         val targetCount = depth.queryCount
+        val verifiedGuidance = if (strictVerifiedOnly) {
+            "Prioritize scholarly, peer-reviewed, .edu, .gov, and institutional reference phrasing."
+        } else {
+            "Cover authoritative encyclopedic/overview, empirical studies/data, official reports, and recent developments."
+        }
         val prompt = """
             Generate $targetCount complementary web search queries to thoroughly research the topic below.
-            Return ONLY a JSON array of short search strings (max 8 words each), covering overview/definitions, key data/evidence, and critical analysis/recent developments.
-            Match the language of the topic, and if the topic is non-English technical/scientific you may include 1 crisp English query to maximize authoritative sources.
+            Return ONLY a JSON array of short search strings (max 8 words each).
+            $verifiedGuidance
+            Match the language of the topic, and ALWAYS include at least 1 crisp English query (2 if depth has >= 4 queries) so academic indexes like OpenAlex, arXiv, PubMed, .edu, and .gov return primary evidence.
             Topic: "$topic"
         """.trimIndent()
 
@@ -315,7 +353,7 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                 settings = settings,
                 systemPrompt = "You are a search query strategist. Output ONLY a valid JSON array of strings.",
                 userPrompt = prompt,
-                maxOutputTokens = 350
+                maxOutputTokens = 400
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -323,7 +361,17 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             ""
         }
 
-        return parsePlannedQueries(aiResponse, topic, targetCount)
+        val parsed = parsePlannedQueries(aiResponse, topic, targetCount)
+        if (parsed.size >= targetCount) return parsed
+
+        val fallback = linkedSetOf<String>().apply {
+            addAll(parsed)
+            add("$topic research study")
+            add("$topic wikipedia overview")
+            add("$topic official report statistics")
+            add("$topic latest systematic review")
+        }
+        return fallback.take(targetCount)
     }
 
     internal fun parsePlannedQueries(
@@ -416,15 +464,25 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                 val cleanUrl = item.url.substringBefore('#').trim()
                 if (!SearchEngineHelper.isSafePublicUrl(cleanUrl)) return@forEachIndexed
                 val isNewsWrapper = cleanUrl.contains("news.google.com/rss/articles", ignoreCase = true)
-                val baseWeight = (if (qIdx == 0) 200 else 140) - (rIdx * 10) - (if (isNewsWrapper) 120 else 0) +
+                val tier = if (item.trustTier.isVerified) {
+                    item.trustTier
+                } else {
+                    SourceTrustClassifier.classify(cleanUrl, item.sourceEngine)
+                }
+                val baseWeight = (if (qIdx == 0) 200 else 150) +
+                    (tier.authorityBonus * 2) -
+                    (rIdx * 10) -
+                    (if (isNewsWrapper) 120 else 0) +
                     (if (item.snippet.length >= 50) 15 else 0)
                 val key = canonicalKey(cleanUrl)
                 val prev = candidates[key]
+                val enrichedItem = item.copy(url = cleanUrl, trustTier = tier)
                 if (prev == null) {
-                    candidates[key] = item.copy(url = cleanUrl) to baseWeight
+                    candidates[key] = enrichedItem to baseWeight
                 } else {
                     // Multi-query consensus bump
-                    candidates[key] = prev.first to (maxOf(prev.second, baseWeight) + 45)
+                    val betterItem = if (tier.authorityBonus > prev.first.trustTier.authorityBonus) enrichedItem else prev.first
+                    candidates[key] = betterItem to (maxOf(prev.second, baseWeight) + 45)
                 }
             }
         }
@@ -455,7 +513,8 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
     internal fun ensureReferencesSection(
         markdown: String,
         sources: List<ResearchSource>,
-        referencesHeading: String
+        referencesHeading: String,
+        researchStrings: ResearchStrings? = null
     ): String {
         if (sources.isEmpty()) return markdown
         val hasLinks = sources.any { markdown.contains(it.url, ignoreCase = true) }
@@ -468,10 +527,21 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             sources.forEach { src ->
                 val cleanTitle = src.title.replace("[", "(").replace("]", ")")
                 val domainNote = if (src.domain.isNotBlank()) " — *${src.domain}*" else ""
-                appendLine("- **[${src.index}]** [$cleanTitle](${src.url})$domainNote")
+                val badge = if (src.trustTier.isVerified) {
+                    " `[${tierBadgeLabel(src.trustTier, researchStrings)}]`"
+                } else ""
+                appendLine("- **[${src.index}]** [$cleanTitle](${src.url})$domainNote$badge")
             }
         }.trimEnd()
         return "$markdown\n\n$refsBlock"
+    }
+
+    private fun tierBadgeLabel(tier: SourceTrustTier, researchStrings: ResearchStrings?): String = when (tier) {
+        SourceTrustTier.VERIFIED_ACADEMIC -> researchStrings?.tierAcademic ?: "Academic"
+        SourceTrustTier.VERIFIED_OFFICIAL -> researchStrings?.tierOfficial ?: "Official"
+        SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> researchStrings?.tierReference ?: "Reference"
+        SourceTrustTier.REPUTABLE_MEDIA -> researchStrings?.tierTrusted ?: "Trusted Media"
+        SourceTrustTier.GENERAL_WEB -> researchStrings?.tierWeb ?: "Web"
     }
 
     private fun buildResearchSystemPrompt(

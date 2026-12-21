@@ -1,0 +1,71 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile stored under /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "Google account display name." },
+        "email": { "type": "string", "description": "Google account email address." },
+        "photoUrl": { "type": "string", "description": "Optional profile avatar URL." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "CloudSummary": {
+      "title": "CloudSummary",
+      "description": "User summary or Deep Research report synced under /users/{userId}/summaries/{summaryId}.",
+      "type": "object",
+      "properties": {
+        "documentTitle": { "type": "string" },
+        "formatLabel": { "type": "string" },
+        "scopeLabel": { "type": "string" },
+        "styleName": { "type": "string" },
+        "lengthName": { "type": "string" },
+        "customInstructions": { "type": "string" },
+        "providerLabel": { "type": "string" },
+        "modelName": { "type": "string" },
+        "markdownContent": { "type": "string" },
+        "sourceWords": { "type": "integer" },
+        "chunksProcessed": { "type": "integer" },
+        "usedMapReduce": { "type": "boolean" },
+        "createdAtMillis": { "type": "integer" },
+        "sourceContext": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "documentTitle",
+        "formatLabel",
+        "scopeLabel",
+        "styleName",
+        "lengthName",
+        "customInstructions",
+        "providerLabel",
+        "modelName",
+        "markdownContent",
+        "sourceWords",
+        "chunksProcessed",
+        "usedMapReduce",
+        "createdAtMillis",
+        "sourceContext",
+        "favorite",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document."
+    },
+    "/users/{userId}/summaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/CloudSummary" },
+      "description": "Owner-only synced summaries and deep research reports."
+    }
+  }
+}

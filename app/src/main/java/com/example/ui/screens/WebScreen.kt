@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +59,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,6 +85,7 @@ import com.example.data.model.ApiSettings
 import com.example.data.model.OutputMode
 import com.example.data.model.PipelineProgress
 import com.example.data.model.ResearchDepth
+import com.example.data.model.SourceTrustTier
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.web.WebPageItem
@@ -91,6 +94,7 @@ import com.example.ui.components.CompactOutputConfiguratorCard
 import com.example.ui.components.PipelineProgressCard
 import com.example.ui.components.SearchPaginationBar
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.ResearchStrings
 
 @Composable
 fun WebScreen(
@@ -116,6 +120,7 @@ fun WebScreen(
     isCheckingWordCounts: Boolean,
     researchTopic: String = "",
     researchDepth: ResearchDepth = ResearchDepth.STANDARD,
+    researchStrictVerified: Boolean = false,
     onSearchQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onSelectPage: (Int) -> Unit = {},
@@ -130,6 +135,7 @@ fun WebScreen(
     onSummarizeWeb: () -> Unit,
     onResearchTopicChange: (String) -> Unit = {},
     onResearchDepthChange: (ResearchDepth) -> Unit = {},
+    onResearchStrictVerifiedChange: (Boolean) -> Unit = {},
     onStartDeepResearch: () -> Unit = {},
     onCancelPipeline: () -> Unit,
     onOutputModeChange: (OutputMode) -> Unit,
@@ -708,6 +714,51 @@ fun WebScreen(
                                 }
                             }
 
+                            // Strict Verified Sources Only toggle
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (researchStrictVerified) MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onResearchStrictVerifiedChange(!researchStrictVerified) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = if (researchStrictVerified) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = strings.research.strictVerifiedToggle,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = strings.research.verifiedPriorityDesc,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = researchStrictVerified,
+                                        onCheckedChange = onResearchStrictVerifiedChange,
+                                        modifier = Modifier.testTag("research_strict_verified_switch")
+                                    )
+                                }
+                            }
+
                             Text(
                                 text = strings.research.focusHint,
                                 style = MaterialTheme.typography.bodySmall,
@@ -817,15 +868,44 @@ private fun WebResultCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = page.domain,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (page.trustTier.isVerified) {
+                            val tierLabel = resolveTrustTierLabel(page.trustTier, LocalAppStrings.current.research)
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = when (page.trustTier) {
+                                    SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.primaryContainer
+                                    SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.secondaryContainer
+                                    else -> MaterialTheme.colorScheme.tertiaryContainer
+                                }
+                            ) {
+                                Text(
+                                    text = tierLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = when (page.trustTier) {
+                                        SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        else -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = page.domain,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = page.url,
+                        text = if (page.sourceEngine.isNotBlank()) "${page.sourceEngine} • ${page.url}" else page.url,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -874,4 +954,12 @@ private fun WebResultCard(
             }
         }
     }
+}
+
+private fun resolveTrustTierLabel(tier: SourceTrustTier, research: ResearchStrings): String = when (tier) {
+    SourceTrustTier.VERIFIED_ACADEMIC -> research.tierAcademic
+    SourceTrustTier.VERIFIED_OFFICIAL -> research.tierOfficial
+    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> research.tierReference
+    SourceTrustTier.REPUTABLE_MEDIA -> research.tierTrusted
+    SourceTrustTier.GENERAL_WEB -> research.tierWeb
 }

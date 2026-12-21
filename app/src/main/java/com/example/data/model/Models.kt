@@ -13,7 +13,15 @@ enum class AppLanguage(
     IT("it", "Italiano", "Italian", false),
     ES("es", "Español", "Spanish", false),
     NL("nl", "Nederlands", "Dutch", false),
-    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false)
+    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false),
+    TR("tr", "Türkçe", "Turkish", false),
+    PT("pt", "Português", "Portuguese", false),
+    RU("ru", "Русский", "Russian", false),
+    ID("id", "Bahasa Indonesia", "Indonesian", false),
+    ZH("zh", "中文", "Simplified Chinese", false),
+    JA("ja", "日本語", "Japanese", false),
+    HI("hi", "हिन्दी", "Hindi", false),
+    UR("ur", "اردو", "Urdu", true)
 }
 
 enum class AppTab(val labelAr: String) {
@@ -564,7 +572,35 @@ data class ActiveSummaryResult(
 )
 
 enum class ResearchDepth(val sourceLimit: Int, val queryCount: Int) {
-    QUICK(sourceLimit = 4, queryCount = 2),
-    STANDARD(sourceLimit = 6, queryCount = 3),
-    DEEP(sourceLimit = 8, queryCount = 4)
+    QUICK(sourceLimit = 6, queryCount = 3),
+    STANDARD(sourceLimit = 10, queryCount = 4),
+    DEEP(sourceLimit = 15, queryCount = 6)
 }
+
+enum class SourceTrustTier(val authorityBonus: Int, val isVerified: Boolean) {
+    VERIFIED_ACADEMIC(110, true),
+    VERIFIED_OFFICIAL(95, true),
+    TRUSTED_ENCYCLOPEDIA(75, true),
+    REPUTABLE_MEDIA(45, true),
+    GENERAL_WEB(0, false)
+}
+
+data class AiChatSourceRef(
+    val index: Int,
+    val title: String,
+    val url: String,
+    val domain: String,
+    val snippet: String = "",
+    val trustTier: SourceTrustTier = SourceTrustTier.GENERAL_WEB
+)
+
+data class AiChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val isError: Boolean = false,
+    val usedWebSearch: Boolean = false,
+    val sources: List<AiChatSourceRef> = emptyList()
+)
+

@@ -93,3 +93,6 @@ internal fun hasPlatformHarnessToken(context: Context): Boolean {
             .getBoolean(HARNESS_TOKEN_FLAG, false)
     }.getOrDefault(false)
 }
+
+internal fun trySwitchReleaseAppCheckFallback(context: Context): String? = null
+

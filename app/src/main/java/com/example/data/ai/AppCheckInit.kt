@@ -114,3 +114,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
+
+fun trySwitchAppCheckFallbackProvider(context: Context): Boolean {
+    return runCatching {
+        val appCtx = context.applicationContext
+        if (FirebaseApp.getApps(appCtx).isEmpty()) return false
+        val newMode = trySwitchReleaseAppCheckFallback(appCtx) ?: return false
+        activeProviderMode = newMode
+        true
+    }.getOrDefault(false)
+}

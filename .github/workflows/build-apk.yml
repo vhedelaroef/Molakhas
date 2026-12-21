@@ -80,7 +80,7 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Build Signed Release APK (Play Integrity App Check)
+      - name: Build Signed Release APK (App Check enabled)
         id: release_build
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'debug' }}
         env:
@@ -88,7 +88,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          USE_PLAY_INTEGRITY_APP_CHECK: "true"
+          USE_PLAY_INTEGRITY_APP_CHECK: ${{ secrets.USE_PLAY_INTEGRITY_APP_CHECK || 'false' }}
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "built=false" >> "$GITHUB_OUTPUT"

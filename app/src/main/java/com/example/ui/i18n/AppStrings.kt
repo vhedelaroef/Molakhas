@@ -438,7 +438,61 @@ data class ResearchStrings(
     val resultFormatBadge: String,
     val referencesHeading: String,
     val emptyTopicError: String,
-    val noSourcesFoundError: String
+    val noSourcesFoundError: String,
+    val strictVerifiedToggle: String = "Verified Sources Only",
+    val verifiedPriorityDesc: String = "Prioritizes .edu, .gov, OpenAlex, arXiv, PubMed & Wikipedia",
+    val tierAcademic: String = "Academic",
+    val tierOfficial: String = "Official",
+    val tierReference: String = "Reference",
+    val tierTrusted: String = "Trusted Media",
+    val tierWeb: String = "Web"
+)
+
+data class AuthStrings(
+    val welcomeTitle: String = "Artificial Summarizer",
+    val welcomeSubtitle: String = "Your cloud-synced library for books, web research, videos, and Gemini AI conversations.",
+    val signInTab: String = "Sign In",
+    val signUpTab: String = "Create Account",
+    val signInDesc: String = "Sign in with Google to restore all your saved summaries and favorites.",
+    val signUpDesc: String = "Create a cloud vault instantly with Google so your summaries survive uninstalls or device switches.",
+    val continueWithGoogle: String = "Sign in with Google",
+    val createAccountWithGoogle: String = "Create account with Google",
+    val signingInLabel: String = "Signing in...",
+    val cloudBenefit1: String = "Automatic cloud backup across uninstalls & new phones",
+    val cloudBenefit2: String = "Instant Google One-Tap login — no passwords to lose",
+    val cloudBenefit3: String = "Favorites, full summaries & research citations synced",
+    val accountSectionTitle: String = "Account & Cloud Sync",
+    val cloudSyncedCount: (Int) -> String = { n -> "Synced • $n summaries backed up" },
+    val cloudSyncing: String = "Syncing with cloud...",
+    val cloudSyncNow: String = "Sync Now",
+    val signOut: String = "Sign Out",
+    val signOutConfirmTitle: String = "Sign out of Google account?",
+    val signOutConfirmBody: String = "Your summaries remain safely stored in your Google cloud account and can be restored anytime.",
+    val cloudProtectedBadge: String = "Cloud Backed Up",
+    val authFailedPrefix: String = "Google Sign-In failed",
+    val restoringSessionTitle: String = "Restoring your session...",
+    val restoringSessionSubtitle: String = "Loading your saved Google account and cloud library",
+    val restoringManualFallback: String = "Sign in manually",
+    val rememberedAccountLabel: (String) -> String = { acc -> "Saved account: $acc" }
+)
+
+data class AiChatStrings(
+    val assistantTitle: String = "Gemini AI Chat & Search",
+    val assistantSubtitle: String = "Converse naturally or enable live web search with verified citations",
+    val openAssistantFab: String = "AI Chat",
+    val webSearchToggleLabel: String = "Live Web Search",
+    val webSearchOnHint: String = "Answers are grounded in live search & verified academic/official sources",
+    val webSearchOffHint: String = "Direct Gemini conversation mode (no web search)",
+    val verifiedOnlyToggle: String = "Verified Only",
+    val searchingWebStatus: String = "Searching verified sources on the web...",
+    val sourcesUsedLabel: (Int) -> String = { n -> "Sources ($n)" },
+    val deepResearchTopicBtn: String = "Deep Research this topic",
+    val suggestion1: String = "Latest breakthroughs in solid-state batteries 2026",
+    val suggestion2: String = "Compare intermittent fasting scientific studies",
+    val suggestion3: String = "Explain quantum error correction clearly",
+    val suggestion4: String = "Build a 7-day focused deep work plan",
+    val inputPlaceholder: String = "Ask Gemini anything or search the web...",
+    val clearConversation: String = "New Chat"
 )
 
 data class UiStrings(
@@ -451,6 +505,8 @@ data class UiStrings(
     val reading: ReadingStrings,
     val tts: TtsStrings,
     val research: ResearchStrings,
+    val auth: AuthStrings = AuthStrings(),
+    val aiChat: AiChatStrings = AiChatStrings(),
     val providers: Map<AiProviderType, ProviderStrings>,
     val styles: Map<SummaryStyle, StyleStrings>,
     val formatImage: String,
@@ -991,4 +1047,12 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
     AppLanguage.ES -> stringsEs
     AppLanguage.NL -> stringsNl
     AppLanguage.COP -> stringsCop
+    AppLanguage.TR -> stringsTr
+    AppLanguage.PT -> stringsPt
+    AppLanguage.RU -> stringsRu
+    AppLanguage.ID -> stringsId
+    AppLanguage.ZH -> stringsZh
+    AppLanguage.JA -> stringsJa
+    AppLanguage.HI -> stringsHi
+    AppLanguage.UR -> stringsUr
 }

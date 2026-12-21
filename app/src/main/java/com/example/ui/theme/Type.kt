@@ -17,26 +17,26 @@ private fun singleStaticFamily(resId: Int): FontFamily = FontFamily(
     Font(resId, FontWeight.Bold)
 )
 
-// Arabic + Latin bundled Google Fonts (8 families)
-val IbmPlexArabicFontFamily = singleStaticFamily(R.font.ibm_plex_sans_arabic)
-val CairoFontFamily = singleStaticFamily(R.font.cairo)
-val AmiriFontFamily = singleStaticFamily(R.font.amiri)
-val TajawalFontFamily = singleStaticFamily(R.font.tajawal)
-val AlmaraiFontFamily = singleStaticFamily(R.font.almarai)
-val NotoKufiArabicFontFamily = singleStaticFamily(R.font.noto_kufi_arabic)
-val ReadexProFontFamily = singleStaticFamily(R.font.readex_pro)
-val ChangaFontFamily = singleStaticFamily(R.font.changa)
+// Arabic + Latin bundled Google Fonts (8 families, initialized lazily on demand)
+val IbmPlexArabicFontFamily by lazy { singleStaticFamily(R.font.ibm_plex_sans_arabic) }
+val CairoFontFamily by lazy { singleStaticFamily(R.font.cairo) }
+val AmiriFontFamily by lazy { singleStaticFamily(R.font.amiri) }
+val TajawalFontFamily by lazy { singleStaticFamily(R.font.tajawal) }
+val AlmaraiFontFamily by lazy { singleStaticFamily(R.font.almarai) }
+val NotoKufiArabicFontFamily by lazy { singleStaticFamily(R.font.noto_kufi_arabic) }
+val ReadexProFontFamily by lazy { singleStaticFamily(R.font.readex_pro) }
+val ChangaFontFamily by lazy { singleStaticFamily(R.font.changa) }
 
-// Latin Display, Serif, Modern & Monospace bundled Google Fonts (6 families)
-val PlayfairDisplayFontFamily = singleStaticFamily(R.font.playfair_display)
-val MerriweatherFontFamily = singleStaticFamily(R.font.merriweather)
-val NotoSerifFontFamily = singleStaticFamily(R.font.noto_serif)
-val OutfitFontFamily = singleStaticFamily(R.font.outfit)
-val SpaceGroteskFontFamily = singleStaticFamily(R.font.space_grotesk)
-val JetBrainsMonoFontFamily = singleStaticFamily(R.font.jetbrains_mono)
+// Latin Display, Serif, Modern & Monospace bundled Google Fonts (6 families, initialized lazily)
+val PlayfairDisplayFontFamily by lazy { singleStaticFamily(R.font.playfair_display) }
+val MerriweatherFontFamily by lazy { singleStaticFamily(R.font.merriweather) }
+val NotoSerifFontFamily by lazy { singleStaticFamily(R.font.noto_serif) }
+val OutfitFontFamily by lazy { singleStaticFamily(R.font.outfit) }
+val SpaceGroteskFontFamily by lazy { singleStaticFamily(R.font.space_grotesk) }
+val JetBrainsMonoFontFamily by lazy { singleStaticFamily(R.font.jetbrains_mono) }
 
-// Authentic Coptic bundled Google Font (1 family)
-val CopticFontFamily = singleStaticFamily(R.font.noto_sans_coptic)
+// Authentic Coptic bundled Google Font (1 family, initialized lazily)
+val CopticFontFamily by lazy { singleStaticFamily(R.font.noto_sans_coptic) }
 
 /**
  * Returns the exact typeface for preview swatches so users see each font authentically.

@@ -1,5 +1,6 @@
 package com.example.data.web
 
+import com.example.data.model.SourceTrustTier
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -11,7 +12,9 @@ import java.util.concurrent.TimeUnit
 data class RawSearchResult(
     val url: String,
     val title: String,
-    val snippet: String
+    val snippet: String,
+    val sourceEngine: String = "",
+    val trustTier: SourceTrustTier = SourceTrustTier.GENERAL_WEB
 )
 
 /**
@@ -155,15 +158,51 @@ object SearchEngineHelper {
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
-    private enum class EngineKind(val weightBonus: Int, val isNewsRss: Boolean) {
-        DDG_HTML(35, false),
-        BING_WEB(32, false),
-        YAHOO_WEB(26, false),
-        MOJEEK_WEB(24, false),
-        DDG_LITE(22, false),
-        WIKIPEDIA(18, false),
-        BING_NEWS(6, true),
-        GOOGLE_NEWS(2, true)
+    // Brave Search HTML regexes
+    private val BRAVE_BLOCK_SPLIT_REGEX = Regex(
+        """(?=<div\b[^>]*\bclass=["'][^"']*\bsnippet\b[^"']*["'])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BRAVE_LINK_REGEX = Regex(
+        """<a\b[^>]*\bhref=["'](https?://[^"']+)["'][^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val BRAVE_DESC_REGEX = Regex(
+        """<(?:div|p)\b[^>]*\bclass=["'][^"']*\bsnippet-description\b[^"']*["'][^>]*>(.*?)</(?:div|p)>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    // arXiv Atom XML regexes
+    private val ARXIV_ENTRY_REGEX = Regex(
+        """<entry>(.*?)</entry>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val ARXIV_ID_REGEX = Regex(
+        """<id[^>]*>(.*?)</id>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val ARXIV_SUMMARY_REGEX = Regex(
+        """<summary[^>]*>(.*?)</summary>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    private enum class EngineKind(
+        val weightBonus: Int,
+        val isNewsRss: Boolean,
+        val displayName: String
+    ) {
+        OPENALEX(36, false, "OpenAlex"),
+        ARXIV(32, false, "arXiv"),
+        CROSSREF(28, false, "Crossref"),
+        DDG_HTML(35, false, "DuckDuckGo"),
+        BRAVE_WEB(34, false, "Brave"),
+        BING_WEB(32, false, "Bing"),
+        YAHOO_WEB(26, false, "Yahoo"),
+        MOJEEK_WEB(24, false, "Mojeek"),
+        DDG_LITE(22, false, "DuckDuckGo Lite"),
+        WIKIPEDIA(24, false, "Wikipedia"),
+        BING_NEWS(6, true, "Bing News"),
+        GOOGLE_NEWS(2, true, "Google News")
     }
 
     private data class QueryProfile(
@@ -291,10 +330,13 @@ object SearchEngineHelper {
         page: Int,
         acceptLang: String = "ar,en-US;q=0.9,en;q=0.8",
         desiredCount: Int = 14,
+        preferredLangCode: String = "ar",
+        strictVerifiedOnly: Boolean = false,
         fetcher: (url: String, headers: Map<String, String>) -> String?
     ): List<RawSearchResult> {
         val safePage = page.coerceAtLeast(1)
         val profile = analyzeQuery(query)
+        val wikiLang = resolveWikiLang(profile.isArabic, preferredLangCode)
         val commonHeaders = mapOf(
             "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language" to if (profile.isArabic) "ar,en-US;q=0.85,en;q=0.7" else acceptLang
@@ -304,29 +346,44 @@ object SearchEngineHelper {
         val ddgHeaders = commonHeaders + ("Referer" to "https://duckduckgo.com/")
         tasks.add(EngineKind.DDG_HTML to { searchDuckDuckGoHtml(query, safePage, ddgHeaders, fetcher) })
         tasks.add(EngineKind.BING_WEB to { searchBing(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+        tasks.add(EngineKind.BRAVE_WEB to { searchBraveHtml(query, safePage, commonHeaders, fetcher) })
         tasks.add(EngineKind.YAHOO_WEB to { searchYahoo(query, safePage, commonHeaders, fetcher) })
         tasks.add(EngineKind.DDG_LITE to { searchDuckDuckGoLite(query, safePage, ddgHeaders, fetcher) })
         tasks.add(EngineKind.MOJEEK_WEB to { searchMojeek(query, safePage, commonHeaders, fetcher) })
 
         if (profile.requiredHost == null) {
-            val wikiLang = if (profile.isArabic) "ar" else "en"
             val wikiQuery = profile.keywords.joinToString(" ").ifBlank { query }
             tasks.add(EngineKind.WIKIPEDIA to {
-                searchWikipediaApi(wikiQuery, safePage, wikiLang, fetcher).take(2)
+                val primary = searchWikipediaApi(wikiQuery, safePage, wikiLang, fetcher).take(3)
+                if (wikiLang != "en" && safePage == 1 && !profile.isArabic) {
+                    (primary + searchWikipediaApi(wikiQuery, safePage, "en", fetcher).take(2)).distinctBy { it.url }
+                } else {
+                    primary
+                }
             })
+            val academicQuery = buildAcademicQuery(query, profile)
+            if (academicQuery.isNotBlank()) {
+                tasks.add(EngineKind.OPENALEX to { searchOpenAlex(academicQuery, safePage, fetcher) })
+                tasks.add(EngineKind.CROSSREF to { searchCrossref(academicQuery, safePage, fetcher) })
+                if (!profile.isArabic) {
+                    tasks.add(EngineKind.ARXIV to { searchArxiv(academicQuery, safePage, fetcher) })
+                }
+            }
             tasks.add(EngineKind.BING_NEWS to { searchBingNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
         }
-        tasks.add(EngineKind.GOOGLE_NEWS to { searchGoogleNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+        if (!strictVerifiedOnly || profile.isNewsIntent) {
+            tasks.add(EngineKind.GOOGLE_NEWS to { searchGoogleNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+        }
 
-        val executor = Executors.newFixedThreadPool(minOf(6, tasks.size.coerceAtLeast(1)))
+        val executor = Executors.newFixedThreadPool(minOf(8, tasks.size.coerceAtLeast(1)))
         val engineResults: List<Pair<EngineKind, List<RawSearchResult>>> = try {
             val futures: List<Pair<EngineKind, Future<List<RawSearchResult>>>> = tasks.map { (kind, task) ->
                 kind to executor.submit(Callable { runCatching { task() }.getOrDefault(emptyList()) })
             }
             val collected = mutableListOf<Pair<EngineKind, List<RawSearchResult>>>()
-            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(11)
+            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
             for ((kind, future) in futures) {
-                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).coerceIn(100L, 10_500L)
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).coerceIn(120L, 11_000L)
                 val items = runCatching {
                     future.get(remainingMs, TimeUnit.MILLISECONDS)
                 }.getOrElse {
@@ -351,32 +408,41 @@ object SearchEngineHelper {
                 }
                 if (isBlockedBotOrErrorPage(item.title, item.snippet)) return@forEachIndexed
 
+                val engineName = item.sourceEngine.ifBlank { kind.displayName }
+                val tier = SourceTrustClassifier.classify(normUrl, engineName)
+                if (strictVerifiedOnly && !tier.isVerified) return@forEachIndexed
+
                 val cleanedItem = item.copy(
                     url = normUrl,
                     title = stripTags(item.title),
-                    snippet = stripTags(item.snippet)
+                    snippet = stripTags(item.snippet),
+                    sourceEngine = engineName,
+                    trustTier = tier
                 )
                 if (cleanedItem.title.isBlank()) return@forEachIndexed
 
                 val relevance = scoreRelevance(profile, cleanedItem)
-                if (profile.keywords.isNotEmpty() && relevance <= 0) return@forEachIndexed
+                val isAuthoritativeDirect = kind == EngineKind.OPENALEX || kind == EngineKind.ARXIV || kind == EngineKind.CROSSREF
+                if (profile.keywords.isNotEmpty() && relevance <= 0 && !isAuthoritativeDirect) {
+                    return@forEachIndexed
+                }
+                val effectiveRelevance = if (relevance <= 0 && isAuthoritativeDirect) 1 else relevance
 
-                // Organic direct-URL boost over RSS redirect wrappers unless news intent
+                // Organic direct-URL + authoritative trust tier weighting
                 val isWrapperRss = kind == EngineKind.GOOGLE_NEWS && normUrl.contains("news.google.com/rss/articles", true)
                 val engineAdj = when {
-                    isWrapperRss && !profile.isNewsIntent -> -25
+                    isWrapperRss && !profile.isNewsIntent -> -35
                     kind.isNewsRss && profile.isNewsIntent -> 22
                     else -> kind.weightBonus
                 }
                 val positionAdj = -(idx.coerceAtMost(12) * 3)
-                val totalScore = relevance * 100 + engineAdj + positionAdj
+                val totalScore = effectiveRelevance * 120 + tier.authorityBonus + engineAdj + positionAdj
 
                 val key = canonicalUrlKey(normUrl)
                 val existing = scored[key]
                 if (existing == null) {
                     scored[key] = ScoredEntry(cleanedItem, totalScore, enginesMatched = 1)
                 } else {
-                    // Cross-engine consensus bonus when 2+ independent engines surface the same page
                     val mergedSnippet = if (cleanedItem.snippet.length > existing.item.snippet.length) {
                         cleanedItem.snippet
                     } else {
@@ -387,9 +453,14 @@ object SearchEngineHelper {
                     } else {
                         cleanedItem.title
                     }
+                    val betterTier = if (tier.authorityBonus > existing.item.trustTier.authorityBonus) tier else existing.item.trustTier
                     val boosted = maxOf(existing.score, totalScore) + 38
                     scored[key] = ScoredEntry(
-                        item = existing.item.copy(title = mergedTitle, snippet = mergedSnippet),
+                        item = existing.item.copy(
+                            title = mergedTitle,
+                            snippet = mergedSnippet,
+                            trustTier = betterTier
+                        ),
                         score = boosted,
                         enginesMatched = existing.enginesMatched + 1
                     )
@@ -422,6 +493,23 @@ object SearchEngineHelper {
             diversified.add(extra)
         }
         return diversified.take(targetTotal)
+    }
+
+    private fun resolveWikiLang(isArabic: Boolean, preferredLangCode: String): String {
+        if (isArabic) return "ar"
+        return when (preferredLangCode.lowercase()) {
+            "ar", "en", "fr", "de", "it", "es", "nl", "tr", "pt", "ru", "id", "zh", "ja", "hi", "ur" -> preferredLangCode.lowercase()
+            else -> "en"
+        }
+    }
+
+    private fun buildAcademicQuery(rawQuery: String, profile: QueryProfile): String {
+        val cleaned = SITE_OP_REGEX.replace(rawQuery, " ")
+            .replace("\"", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.length < 3) return ""
+        return cleaned.take(120)
     }
 
     private data class ScoredEntry(
@@ -964,10 +1052,181 @@ object SearchEngineHelper {
             if (title.isBlank()) continue
             val wikiUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
             val snippet = stripTags(obj.optString("snippet"))
-            out.add(RawSearchResult(wikiUrl, "$title — Wikipedia", snippet))
+            out.add(RawSearchResult(wikiUrl, "$title — Wikipedia", snippet, sourceEngine = "Wikipedia"))
         }
         out
     }.getOrDefault(emptyList())
+
+    private fun searchBraveHtml(
+        query: String,
+        page: Int,
+        headers: Map<String, String>,
+        fetcher: (String, Map<String, String>) -> String?
+    ): List<RawSearchResult> {
+        val offset = (page - 1).coerceAtLeast(0)
+        val offsetParam = if (offset > 0) "&offset=$offset" else ""
+        val url = "https://search.brave.com/search?q=${URLEncoder.encode(query, "UTF-8")}$offsetParam&source=web"
+        val html = runCatching { fetcher(url, headers) }.getOrNull() ?: return emptyList()
+        return parseBraveHtml(html)
+    }
+
+    internal fun parseBraveHtml(html: String): List<RawSearchResult> {
+        if (html.isBlank()) return emptyList()
+        val blocks = BRAVE_BLOCK_SPLIT_REGEX.split(html)
+        val out = mutableListOf<RawSearchResult>()
+        for (block in blocks) {
+            if (!block.contains("snippet", ignoreCase = true)) continue
+            val chunk = block.take(6500)
+            val linkMatch = BRAVE_LINK_REGEX.find(chunk) ?: continue
+            val targetUrl = unwrapRedirectUrl(linkMatch.groupValues[1])
+            if (isSearchEngineHost(targetUrl)) continue
+            val title = stripTags(linkMatch.groupValues[2])
+            val snippet = BRAVE_DESC_REGEX.find(chunk)?.groupValues?.get(1)?.let { stripTags(it) }.orEmpty()
+            if (targetUrl.startsWith("http", true) && title.length >= 3) {
+                out.add(RawSearchResult(targetUrl, title, snippet, sourceEngine = "Brave"))
+            }
+        }
+        return out
+    }
+
+    private fun searchOpenAlex(
+        query: String,
+        page: Int,
+        fetcher: (String, Map<String, String>) -> String?
+    ): List<RawSearchResult> {
+        val url = "https://api.openalex.org/works?search=${URLEncoder.encode(query, "UTF-8")}" +
+            "&page=$page&per-page=7&select=id,title,doi,primary_location,publication_year,abstract_inverted_index,cited_by_count"
+        val jsonStr = runCatching {
+            fetcher(url, mapOf("User-Agent" to WIKI_UA, "Accept" to "application/json"))
+        }.getOrNull() ?: return emptyList()
+        return parseOpenAlexJson(jsonStr)
+    }
+
+    internal fun parseOpenAlexJson(jsonStr: String): List<RawSearchResult> = runCatching {
+        val results = org.json.JSONObject(jsonStr).optJSONArray("results") ?: return emptyList()
+        val out = mutableListOf<RawSearchResult>()
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            val title = stripTags(obj.optString("title"))
+            if (title.isBlank()) continue
+            val primaryLoc = obj.optJSONObject("primary_location")
+            val landingUrl = primaryLoc?.optString("landing_page_url").orEmpty().trim()
+            val pdfUrl = primaryLoc?.optString("pdf_url").orEmpty().trim()
+            val doiUrl = obj.optString("doi").trim()
+            val targetUrl = listOf(landingUrl, pdfUrl, doiUrl)
+                .firstOrNull { it.startsWith("http", ignoreCase = true) } ?: continue
+            val year = obj.optInt("publication_year", 0)
+            val cites = obj.optInt("cited_by_count", 0)
+            val sourceName = primaryLoc?.optJSONObject("source")?.optString("display_name").orEmpty().trim()
+            val abstractText = reconstructOpenAlexAbstract(obj.optJSONObject("abstract_inverted_index"))
+            val snippet = buildString {
+                if (sourceName.isNotBlank()) append(sourceName)
+                if (year > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append(year)
+                }
+                if (cites > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("$cites citations")
+                }
+                if (abstractText.isNotBlank()) {
+                    if (isNotEmpty()) append(" — ")
+                    append(abstractText.take(220))
+                }
+            }
+            out.add(RawSearchResult(targetUrl, title, snippet, sourceEngine = "OpenAlex"))
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    private fun reconstructOpenAlexAbstract(inv: org.json.JSONObject?): String {
+        if (inv == null) return ""
+        val maxSlots = 70
+        val positioned = mutableListOf<Pair<Int, String>>()
+        val keys = inv.keys()
+        while (keys.hasNext()) {
+            val word = keys.next()
+            val positions = inv.optJSONArray(word) ?: continue
+            for (j in 0 until positions.length()) {
+                val pos = positions.optInt(j, -1)
+                if (pos in 0 until maxSlots) {
+                    positioned.add(pos to word)
+                }
+            }
+        }
+        if (positioned.isEmpty()) return ""
+        return positioned.sortedBy { it.first }.joinToString(" ") { it.second }
+    }
+
+    private fun searchCrossref(
+        query: String,
+        page: Int,
+        fetcher: (String, Map<String, String>) -> String?
+    ): List<RawSearchResult> {
+        val offset = (page - 1) * 6
+        val url = "https://api.crossref.org/works?query=${URLEncoder.encode(query, "UTF-8")}" +
+            "&rows=6&offset=$offset&select=DOI,title,URL,container-title,abstract"
+        val jsonStr = runCatching {
+            fetcher(url, mapOf("User-Agent" to WIKI_UA, "Accept" to "application/json"))
+        }.getOrNull() ?: return emptyList()
+        return parseCrossrefJson(jsonStr)
+    }
+
+    internal fun parseCrossrefJson(jsonStr: String): List<RawSearchResult> = runCatching {
+        val items = org.json.JSONObject(jsonStr)
+            .optJSONObject("message")
+            ?.optJSONArray("items") ?: return emptyList()
+        val out = mutableListOf<RawSearchResult>()
+        for (i in 0 until items.length()) {
+            val obj = items.optJSONObject(i) ?: continue
+            val titleArr = obj.optJSONArray("title")
+            val title = stripTags(titleArr?.optString(0).orEmpty())
+            if (title.isBlank()) continue
+            val url = obj.optString("URL").trim().ifBlank {
+                obj.optString("DOI").trim().takeIf { it.isNotBlank() }?.let { "https://doi.org/$it" }.orEmpty()
+            }
+            if (!url.startsWith("http", ignoreCase = true)) continue
+            val journal = stripTags(obj.optJSONArray("container-title")?.optString(0).orEmpty())
+            val rawAbs = stripTags(obj.optString("abstract"))
+            val snippet = buildString {
+                if (journal.isNotBlank()) append(journal)
+                if (rawAbs.isNotBlank()) {
+                    if (isNotEmpty()) append(" — ")
+                    append(rawAbs.take(220))
+                }
+            }.ifBlank { "DOI Peer-Reviewed Publication" }
+            out.add(RawSearchResult(url, title, snippet, sourceEngine = "Crossref"))
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    private fun searchArxiv(
+        query: String,
+        page: Int,
+        fetcher: (String, Map<String, String>) -> String?
+    ): List<RawSearchResult> {
+        val start = (page - 1) * 6
+        val url = "https://export.arxiv.org/api/query?search_query=all:${URLEncoder.encode(query, "UTF-8")}&start=$start&max_results=6"
+        val xml = runCatching {
+            fetcher(url, mapOf("User-Agent" to WIKI_UA, "Accept" to "application/atom+xml"))
+        }.getOrNull() ?: return emptyList()
+        return parseArxivXml(xml)
+    }
+
+    internal fun parseArxivXml(xml: String): List<RawSearchResult> {
+        if (xml.isBlank()) return emptyList()
+        val out = mutableListOf<RawSearchResult>()
+        ARXIV_ENTRY_REGEX.findAll(xml).forEach { m ->
+            val block = m.groupValues[1]
+            val title = stripTags(RSS_TITLE_REGEX.find(block)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }.orEmpty())
+            val entryUrl = stripTags(ARXIV_ID_REGEX.find(block)?.groupValues?.get(1).orEmpty())
+            val summary = stripTags(ARXIV_SUMMARY_REGEX.find(block)?.groupValues?.get(1).orEmpty()).take(240)
+            if (entryUrl.startsWith("http", true) && title.isNotBlank()) {
+                out.add(RawSearchResult(entryUrl, title, summary.ifBlank { "arXiv Research Preprint" }, sourceEngine = "arXiv"))
+            }
+        }
+        return out
+    }
 
     private fun isSearchEngineHost(url: String): Boolean {
         val host = extractNormalizedHost(url)

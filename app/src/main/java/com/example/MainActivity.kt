@@ -12,7 +12,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -50,8 +49,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -80,14 +82,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ai.configureAppCheck
+import com.example.data.cloud.CloudSummaryRepository
 import com.example.data.export.SummaryExporter
 import com.example.data.export.SummaryShareHelper
+import com.example.data.local.ApiSettingsStore
+import com.example.data.local.AuthSessionStore
 import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.AppTab
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.ui.MulakhisViewModel
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.SessionRestoringScreen
+import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.authStateFlow
+import com.example.ui.components.AiChatBotSheet
 import com.example.ui.components.AudioPlayerSheet
 import com.example.ui.components.ChatBottomSheet
 import com.example.ui.components.SettingsContent
@@ -99,58 +112,175 @@ import com.example.ui.screens.ResultScreen
 import com.example.ui.screens.VideosScreen
 import com.example.ui.screens.WebScreen
 import com.example.ui.theme.MulakhisTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: MulakhisViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Must run with launch intent before any UI, ViewModel, or Firebase AI operations.
+        // Must run with launch intent before any UI, ViewModel, or Firebase AI/Firestore operations.
         configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val readingTheme = state.settings.formatConfig.readingTheme
-            val isLightTheme = readingTheme.isLight
-            val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
-            LaunchedEffect(isLightTheme, isAmoled) {
-                val barStyle = if (isLightTheme) {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                }
-                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = isLightTheme && !isAmoled
+            val authFlow = remember { Firebase.auth.authStateFlow() }
+            val currentUser by authFlow.collectAsStateWithLifecycle(
+                initialValue = Firebase.auth.currentUser
+            )
+            val settingsStore = remember { ApiSettingsStore(applicationContext) }
+            val authSessionStore = remember { AuthSessionStore(applicationContext) }
+            val initialSavedSession = remember { authSessionStore.load() }
+            var isRestoringSession by remember {
+                mutableStateOf(
+                    Firebase.auth.currentUser == null && initialSavedSession.hasRestorableSession
+                )
+            }
+            val ioScope = androidx.compose.runtime.rememberCoroutineScope()
+            var loggedOutSettings by remember {
+                mutableStateOf(com.example.data.model.ApiSettings())
+            }
+
+            // Always persist valid FirebaseUser metadata to AuthSessionStore so subsequent launches remember the user.
+            LaunchedEffect(currentUser?.uid) {
+                val active = currentUser
+                if (active != null) {
+                    isRestoringSession = false
+                    withContext(Dispatchers.IO) {
+                        authSessionStore.saveSignedInUser(active)
+                    }
                 }
             }
-            MulakhisTheme(
-                language = state.settings.appLanguage,
-                readingTheme = readingTheme,
-                fontOption = state.settings.formatConfig.fontOption,
-                appFontScale = state.settings.formatConfig.appFontScale
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    MulakhisApp(viewModel = viewModel)
-                    val dimLevel = state.settings.formatConfig.nightDimLevel
-                    if (dimLevel > 0.01f) {
-                        val dimBase = if (isAmoled) {
-                            androidx.compose.ui.graphics.Color.Black
-                        } else {
-                            androidx.compose.ui.graphics.Color(0xFF140D04)
+
+            LaunchedEffect(Unit) {
+                val loaded = withContext(Dispatchers.IO) { settingsStore.load() }
+                loggedOutSettings = loaded
+                androidx.compose.runtime.withFrameNanos { }
+
+                if (Firebase.auth.currentUser == null) {
+                    if (initialSavedSession.hasRestorableSession) {
+                        // Give Firebase Auth disk persistence a brief window to emit the cached user before Credential Manager
+                        val hydratedUser = withTimeoutOrNull(750L) {
+                            authFlow.firstOrNull { it != null }
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(dimBase.copy(alpha = dimLevel))
+                        if (hydratedUser == null && !authSessionStore.wasExplicitlySignedOut()) {
+                            attemptAutoSignIn(this@MainActivity)
+                        }
+                    } else if (!initialSavedSession.explicitlySignedOut) {
+                        kotlinx.coroutines.delay(250)
+                        if (Firebase.auth.currentUser == null) {
+                            attemptAutoSignIn(this@MainActivity)
+                        }
+                    }
+                }
+                isRestoringSession = false
+            }
+
+            if (currentUser == null) {
+                val readingTheme = loggedOutSettings.formatConfig.readingTheme
+                val isLightTheme = readingTheme.isLight
+                val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
+                LaunchedEffect(isLightTheme, isAmoled) {
+                    val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = isLightTheme
+                    controller.isAppearanceLightNavigationBars = isLightTheme
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = isLightTheme && !isAmoled
+                    }
+                }
+                MulakhisTheme(
+                    language = loggedOutSettings.appLanguage,
+                    readingTheme = readingTheme,
+                    fontOption = loggedOutSettings.formatConfig.fontOption,
+                    appFontScale = loggedOutSettings.formatConfig.appFontScale
+                ) {
+                    if (isRestoringSession) {
+                        SessionRestoringScreen(
+                            savedDisplayName = initialSavedSession.displayName,
+                            savedEmail = initialSavedSession.email,
+                            onManualSignInFallback = { isRestoringSession = false }
                         )
+                    } else {
+                        AuthScreen(
+                            selectedLanguage = loggedOutSettings.appLanguage,
+                            onSelectLanguage = { newLang ->
+                                val updated = loggedOutSettings.copy(appLanguage = newLang)
+                                loggedOutSettings = updated
+                                ioScope.launch(Dispatchers.IO) {
+                                    settingsStore.save(updated)
+                                }
+                            },
+                            rememberedEmail = if (!initialSavedSession.explicitlySignedOut) initialSavedSession.email else ""
+                        )
+                    }
+                }
+            } else {
+                val activeUser = currentUser!!
+                key(activeUser.uid) {
+                    val viewModel: MulakhisViewModel = viewModel(
+                        key = activeUser.uid,
+                        factory = viewModelFactory {
+                            initializer {
+                                val db = FirebaseFirestore.getInstance(
+                                    applicationContext.getString(R.string.firestore_database_id)
+                                )
+                                MulakhisViewModel(
+                                    appContext = applicationContext,
+                                    cloudRepo = CloudSummaryRepository(db),
+                                    currentUserId = activeUser.uid
+                                )
+                            }
+                        }
+                    )
+                    val state by viewModel.uiState.collectAsStateWithLifecycle()
+                    LaunchedEffect(state.settings) {
+                        loggedOutSettings = state.settings
+                    }
+                    val readingTheme = state.settings.formatConfig.readingTheme
+                    val isLightTheme = readingTheme.isLight
+                    val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
+                    LaunchedEffect(isLightTheme, isAmoled) {
+                        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                        controller.isAppearanceLightStatusBars = isLightTheme
+                        controller.isAppearanceLightNavigationBars = isLightTheme
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            window.isNavigationBarContrastEnforced = isLightTheme && !isAmoled
+                        }
+                    }
+                    MulakhisTheme(
+                        language = state.settings.appLanguage,
+                        readingTheme = readingTheme,
+                        fontOption = state.settings.formatConfig.fontOption,
+                        appFontScale = state.settings.formatConfig.appFontScale
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            MulakhisApp(
+                                viewModel = viewModel,
+                                currentUser = activeUser
+                            )
+                            val dimLevel = state.settings.formatConfig.nightDimLevel
+                            if (dimLevel > 0.01f) {
+                                val dimBase = if (isAmoled) {
+                                    androidx.compose.ui.graphics.Color.Black
+                                } else {
+                                    androidx.compose.ui.graphics.Color(0xFF140D04)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(dimBase.copy(alpha = dimLevel))
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -160,10 +290,14 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MulakhisApp(viewModel: MulakhisViewModel) {
+private fun MulakhisApp(
+    viewModel: MulakhisViewModel,
+    currentUser: FirebaseUser
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedSummaries by viewModel.savedSummaries.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -302,6 +436,23 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            floatingActionButton = {
+                if (state.activeResult == null && state.activeTab != AppTab.SETTINGS) {
+                    ExtendedFloatingActionButton(
+                        onClick = { viewModel.openAiChat() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.SmartToy,
+                                contentDescription = strings.aiChat.openAssistantFab
+                            )
+                        },
+                        text = { Text(strings.aiChat.openAssistantFab) },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.testTag("open_ai_chat_fab")
+                    )
+                }
+            },
             bottomBar = {
                 if (!useRail && state.activeResult == null) {
                     Column {
@@ -606,6 +757,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             isCheckingWordCounts = state.isCheckingWebWords,
                             researchTopic = state.researchTopic,
                             researchDepth = state.researchDepth,
+                            researchStrictVerified = state.researchStrictVerified,
                             onSearchQueryChange = { viewModel.updateWebSearchQuery(it) },
                             onSearch = { viewModel.searchWeb(page = 1) },
                             onSelectPage = { viewModel.goToWebSearchPage(it) },
@@ -620,6 +772,7 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                             onSummarizeWeb = { viewModel.summarizeSelectedWebPages() },
                             onResearchTopicChange = { viewModel.updateResearchTopic(it) },
                             onResearchDepthChange = { viewModel.setResearchDepth(it) },
+                            onResearchStrictVerifiedChange = { viewModel.setResearchStrictVerified(it) },
                             onStartDeepResearch = { viewModel.startDeepResearch() },
                             onCancelPipeline = { viewModel.cancelActiveJob() },
                             onOutputModeChange = { viewModel.setOutputMode(it) },
@@ -681,6 +834,11 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                                     onUpdateLanguage = { viewModel.updateLanguage(it) },
                                     onTestConnection = { viewModel.testConnection() },
                                     onClearAllKeys = { viewModel.clearAllApiKeys() },
+                                    userEmail = currentUser.email,
+                                    userDisplayName = currentUser.displayName,
+                                    cloudSyncState = cloudSyncState,
+                                    onSyncCloudNow = { viewModel.syncCloudNow() },
+                                    onSignOut = { viewModel.signOut(context) },
                                     showHeader = true,
                                     modifier = Modifier
                                         .widthIn(max = 720.dp)
@@ -720,6 +878,11 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                 onUpdateLanguage = { viewModel.updateLanguage(it) },
                 onTestConnection = { viewModel.testConnection() },
                 onClearAllKeys = { viewModel.clearAllApiKeys() },
+                userEmail = currentUser.email,
+                userDisplayName = currentUser.displayName,
+                cloudSyncState = cloudSyncState,
+                onSyncCloudNow = { viewModel.syncCloudNow() },
+                onSignOut = { viewModel.signOut(context) },
                 showHeader = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -728,6 +891,33 @@ private fun MulakhisApp(viewModel: MulakhisViewModel) {
                     .padding(bottom = 32.dp)
             )
         }
+    }
+
+    // Standalone Gemini AI Chatbot Sheet (Talk + Live Web Search)
+    if (state.showAiChatSheet) {
+        AiChatBotSheet(
+            messages = state.aiChatMessages,
+            inputText = state.aiChatInput,
+            webSearchEnabled = state.aiChatWebSearch,
+            verifiedOnly = state.aiChatVerifiedOnly,
+            isBusy = state.isAiChatBusy,
+            statusText = state.aiChatStatusText,
+            fontSizeSp = state.settings.summaryFontSizeSp,
+            onInputChange = { viewModel.updateAiChatInput(it) },
+            onToggleWebSearch = { viewModel.toggleAiChatWebSearch(it) },
+            onToggleVerifiedOnly = { viewModel.toggleAiChatVerifiedOnly(it) },
+            onSend = { prompt -> viewModel.sendAiChatMessage(prompt) },
+            onCopyMessage = { msgText ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Gemini AI Chat", msgText))
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(strings.copiedOk)
+                }
+            },
+            onClearChat = { viewModel.clearAiChat() },
+            onDeepResearchTopic = { topic -> viewModel.deepResearchFromChat(topic) },
+            onDismiss = { viewModel.closeAiChat() }
+        )
     }
 
     // Grounded Chat Sheet (with Summary & Extracted Sources)

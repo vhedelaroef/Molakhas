@@ -21,5 +21,6 @@ data class SummaryEntity(
     val usedMapReduce: Boolean,
     val createdAtMillis: Long,
     val sourceContext: String = "",
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val cloudId: String = ""
 )

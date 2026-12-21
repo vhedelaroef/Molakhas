@@ -3,13 +3,20 @@ package com.example
 import com.example.data.ai.DeepResearchEngine
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.ResearchSource
+import com.example.data.model.SourceTrustTier
 import com.example.data.web.SearchEngineHelper
+import com.example.data.web.SourceTrustClassifier
 import com.example.data.web.WebPageItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class SearchQualityTest {
 
     @Test
@@ -188,10 +195,177 @@ class SearchQualityTest {
 
         val reportWithoutUrls = "# Summary\nSolid-state batteries boost density [1]."
         val sources = listOf(
-            ResearchSource(1, "Nature Energy Review", "https://nature.com/articles/123", "nature.com", "sn", "body", 100)
+            ResearchSource(
+                index = 1,
+                title = "Nature Energy Review",
+                url = "https://nature.com/articles/123",
+                domain = "nature.com",
+                snippet = "sn",
+                extractedText = "body",
+                wordCount = 100,
+                trustTier = SourceTrustTier.VERIFIED_ACADEMIC,
+                sourceEngine = "OpenAlex"
+            )
         )
         val withRefs = engine.ensureReferencesSection(reportWithoutUrls, sources, "References")
         assertTrue(withRefs.contains("## References"))
         assertTrue(withRefs.contains("[Nature Energy Review](https://nature.com/articles/123)"))
+        assertTrue(withRefs.contains("[Academic]"))
+    }
+
+    @Test
+    fun openalex_crossref_arxiv_and_brave_parsers_extract_scholarly_and_web_results() {
+        val openAlexJson = """
+            {
+              "results": [
+                {
+                  "id": "https://openalex.org/W123",
+                  "title": "Large Language Models in Clinical Diagnosis",
+                  "doi": "https://doi.org/10.1038/s41591-025-0001",
+                  "publication_year": 2025,
+                  "cited_by_count": 42,
+                  "primary_location": {
+                    "landing_page_url": "https://nature.com/articles/llm-clinical",
+                    "source": { "display_name": "Nature Medicine" }
+                  },
+                  "abstract_inverted_index": {
+                    "Clinical": [0],
+                    "evaluations": [1],
+                    "confirm": [2],
+                    "diagnostic": [3],
+                    "accuracy": [4]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val openAlex = SearchEngineHelper.parseOpenAlexJson(openAlexJson)
+        assertEquals(1, openAlex.size)
+        assertEquals("https://nature.com/articles/llm-clinical", openAlex[0].url)
+        assertEquals("OpenAlex", openAlex[0].sourceEngine)
+        assertTrue(openAlex[0].snippet.contains("Nature Medicine"))
+        assertTrue(openAlex[0].snippet.contains("Clinical evaluations confirm diagnostic accuracy"))
+
+        val crossrefJson = """
+            {
+              "message": {
+                "items": [
+                  {
+                    "DOI": "10.1109/TPAMI.2025.100",
+                    "URL": "https://ieeexplore.ieee.org/document/100",
+                    "title": ["Efficient Sparse Transformers"],
+                    "container-title": ["IEEE TPAMI"],
+                    "abstract": "<jats:p>We propose linear complexity attention layers.</jats:p>"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val crossref = SearchEngineHelper.parseCrossrefJson(crossrefJson)
+        assertEquals(1, crossref.size)
+        assertEquals("https://ieeexplore.ieee.org/document/100", crossref[0].url)
+        assertEquals("Crossref", crossref[0].sourceEngine)
+        assertTrue(crossref[0].snippet.contains("IEEE TPAMI"))
+        assertTrue(crossref[0].snippet.contains("linear complexity attention"))
+
+        val arxivXml = """
+            <feed>
+              <entry>
+                <id>http://arxiv.org/abs/2501.01234v1</id>
+                <title>Reasoning in Multimodal Models</title>
+                <summary>A systematic evaluation of multimodal reasoning chains.</summary>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val arxiv = SearchEngineHelper.parseArxivXml(arxivXml)
+        assertEquals(1, arxiv.size)
+        assertEquals("http://arxiv.org/abs/2501.01234v1", arxiv[0].url)
+        assertEquals("arXiv", arxiv[0].sourceEngine)
+
+        val braveHtml = """
+            <div class="snippet" data-pos="0">
+              <a href="https://stanford.edu/ai-report">Annual AI Index Report</a>
+              <div class="snippet-description">Comprehensive empirical tracking of AI capabilities.</div>
+            </div>
+        """.trimIndent()
+        val brave = SearchEngineHelper.parseBraveHtml(braveHtml)
+        assertEquals(1, brave.size)
+        assertEquals("https://stanford.edu/ai-report", brave[0].url)
+        assertEquals("Brave", brave[0].sourceEngine)
+    }
+
+    @Test
+    fun source_trust_classifier_assigns_expected_verified_tiers() {
+        assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, SourceTrustClassifier.classify("https://cs.stanford.edu/papers/1"))
+        assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, SourceTrustClassifier.classify("https://arxiv.org/abs/2401.0001"))
+        assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, SourceTrustClassifier.classify("https://example.org/p", "OpenAlex"))
+        assertEquals(SourceTrustTier.VERIFIED_OFFICIAL, SourceTrustClassifier.classify("https://www.nih.gov/research"))
+        assertEquals(SourceTrustTier.VERIFIED_OFFICIAL, SourceTrustClassifier.classify("https://www.who.int/news-room"))
+        assertEquals(SourceTrustTier.TRUSTED_ENCYCLOPEDIA, SourceTrustClassifier.classify("https://en.wikipedia.org/wiki/Kotlin"))
+        assertEquals(SourceTrustTier.REPUTABLE_MEDIA, SourceTrustClassifier.classify("https://www.reuters.com/technology/ai"))
+        assertEquals(SourceTrustTier.GENERAL_WEB, SourceTrustClassifier.classify("https://random-blog.example.com/post"))
+    }
+
+    @Test
+    fun strict_verified_only_filters_unverified_domains_while_keeping_verified_sources() {
+        val html = """
+            <ul class="results-standard">
+              <li>
+                <a class="title" href="https://random-blog.example.com/quantum-tips">Quantum Computing Notes</a>
+                <p class="s">Casual quantum computing overview on a personal blog.</p>
+              </li>
+              <li>
+                <a class="title" href="https://mit.edu/quantum-computing-overview">Quantum Computing Research Overview</a>
+                <p class="s">Peer-reviewed quantum computing foundations and fault tolerance.</p>
+              </li>
+              <li>
+                <a class="title" href="https://www.reuters.com/science/quantum-computing-2025">Quantum Computing Breakthroughs</a>
+                <p class="s">Verified reporting on quantum computing hardware advances.</p>
+              </li>
+            </ul>
+        """.trimIndent()
+
+        val verified = SearchEngineHelper.searchPage(
+            query = "quantum computing",
+            page = 1,
+            strictVerifiedOnly = true,
+            fetcher = { url, _ ->
+                if (url.contains("mojeek.com")) html else ""
+            }
+        )
+
+        assertEquals(2, verified.size)
+        assertTrue(verified.all { it.trustTier.isVerified })
+        assertFalse(verified.any { it.url.contains("random-blog.example.com") })
+    }
+
+    @Test
+    fun deep_research_ranks_verified_academic_sources_above_generic_web() {
+        val engine = DeepResearchEngine(MultiProviderAiClient())
+        val mixedResults = listOf(
+            WebPageItem(
+                id = "generic",
+                title = "AI Safety Blog Post",
+                url = "https://generic-site.example.com/safety",
+                domain = "generic-site.example.com",
+                snippet = "Informal discussion about AI safety guidelines and alignment.",
+                trustTier = SourceTrustTier.GENERAL_WEB,
+                sourceEngine = "Mojeek"
+            ),
+            WebPageItem(
+                id = "academic",
+                title = "Formal Verification of AI Systems",
+                url = "https://arxiv.org/abs/2502.11111",
+                domain = "arxiv.org",
+                snippet = "Formal empirical evaluation of safety constraints in neural models.",
+                trustTier = SourceTrustTier.VERIFIED_ACADEMIC,
+                sourceEngine = "arXiv"
+            )
+        )
+
+        val selected = engine.selectTopResearchCandidates(null, listOf(mixedResults), maxSources = 2)
+        assertEquals(2, selected.size)
+        assertEquals("https://arxiv.org/abs/2502.11111", selected[0].url)
+        assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, selected[0].trustTier)
     }
 }

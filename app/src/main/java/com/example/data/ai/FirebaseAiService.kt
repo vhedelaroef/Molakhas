@@ -160,23 +160,39 @@ class FirebaseAiService(
     private fun isAppCheckFailure(e: Throwable): Boolean {
         val lower = buildCauseSummary(e).lowercase()
         return "app check" in lower || "recaptcha" in lower || "attestation" in lower ||
-            ("403" in lower && ("token" in lower || "permission" in lower || "denied" in lower))
+            "integrity" in lower || "attest" in lower ||
+            ("403" in lower && ("token" in lower || "permission" in lower || "denied" in lower || "forbidden" in lower))
     }
 
-    private suspend fun <T> withAppCheckRetry(block: suspend () -> T): T {
+    private suspend fun <T> withAppCheckRetry(
+        forceBypassCooldown: Boolean = false,
+        block: suspend () -> T
+    ): T {
         ensureFirebaseInitialized()
+        if (forceBypassCooldown) {
+            lastAttestationFailAtMs = 0L
+        }
         val now = System.currentTimeMillis()
-        // If attestation just failed with 403 (e.g., sideloaded APK), skip stalling 8s probing again on every page.
-        val inAttestationCooldown = lastAttestationFailAtMs > 0L &&
+        // If attestation just failed with 403 (e.g., sideloaded debug APK), skip stalling 8s probing again on every page.
+        val inAttestationCooldown = !forceBypassCooldown && lastAttestationFailAtMs > 0L &&
             (now - lastAttestationFailAtMs) < ATTESTATION_FAIL_COOLDOWN_MS
         if (!inAttestationCooldown && (lastTokenWarmupOkAtMs == 0L || now - lastTokenWarmupOkAtMs > 15 * 60_000L)) {
-            val warm = probeAppCheckToken(forceRefresh = false, timeoutMs = 6_000L)
+            val warm = probeAppCheckToken(forceRefresh = forceBypassCooldown, timeoutMs = 6_000L)
             if (warm.isSuccess) {
                 lastTokenWarmupOkAtMs = System.currentTimeMillis()
                 lastAttestationFailAtMs = 0L
             } else {
                 val msg = warm.exceptionOrNull()?.message.orEmpty().lowercase()
-                if ("403" in msg || "attestation" in msg) {
+                val switched = appContext?.let { trySwitchAppCheckFallbackProvider(it) } == true
+                if (switched) {
+                    val retriedWarm = probeAppCheckToken(forceRefresh = true, timeoutMs = 7_000L)
+                    if (retriedWarm.isSuccess) {
+                        lastTokenWarmupOkAtMs = System.currentTimeMillis()
+                        lastAttestationFailAtMs = 0L
+                    } else {
+                        lastAttestationFailAtMs = System.currentTimeMillis()
+                    }
+                } else if ("403" in msg || "attestation" in msg || "integrity" in msg) {
                     lastAttestationFailAtMs = System.currentTimeMillis()
                 }
                 Log.w(TAG, "Initial App Check warm-up failed: ${warm.exceptionOrNull()?.message}")
@@ -191,12 +207,15 @@ class FirebaseAiService(
             throw e
         } catch (e: Exception) {
             if (!isAppCheckFailure(e)) throw e
-            if (inAttestationCooldown) {
+            val switchedProvider = appContext?.let { trySwitchAppCheckFallbackProvider(it) } == true
+            if (switchedProvider) {
+                lastAttestationFailAtMs = 0L
+            } else if (inAttestationCooldown) {
                 lastAttestationFailAtMs = System.currentTimeMillis()
                 throw e
             }
-            Log.w(TAG, "App Check error detected; forcing one token refresh and retrying once: ${buildCauseSummary(e)}")
-            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 7_000L)
+            Log.w(TAG, "App Check error detected; forcing token refresh (switched=$switchedProvider) and retrying once: ${buildCauseSummary(e)}")
+            val refresh = probeAppCheckToken(forceRefresh = true, timeoutMs = 8_000L)
             if (refresh.isFailure) {
                 lastAttestationFailAtMs = System.currentTimeMillis()
                 val refreshErr = refresh.exceptionOrNull()
@@ -211,7 +230,7 @@ class FirebaseAiService(
 
     suspend fun testConnection(): String {
         try {
-            return withAppCheckRetry {
+            return withAppCheckRetry(forceBypassCooldown = true) {
                 try {
                     val primary = createModel(
                         modelName = PRIMARY_FAST_MODEL,

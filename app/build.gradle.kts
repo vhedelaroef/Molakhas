@@ -19,7 +19,7 @@ android {
     versionCode = 10
     versionName = "3.9"
 
-    val usePlayIntegrity = System.getenv("USE_PLAY_INTEGRITY_APP_CHECK")?.lowercase() != "false"
+    val usePlayIntegrity = System.getenv("USE_PLAY_INTEGRITY_APP_CHECK")?.lowercase() == "true"
     buildConfigField("boolean", "USE_PLAY_INTEGRITY_APP_CHECK", usePlayIntegrity.toString())
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -122,15 +122,12 @@ dependencies {
   // implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+  implementation(libs.firebase.firestore)
 
-  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-  // Sign-In via Credential Manager:
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  implementation(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   releaseImplementation(libs.firebase.appcheck.recaptcha)
   releaseImplementation(libs.firebase.appcheck.playintegrity)
   debugImplementation(libs.firebase.appcheck.debug)

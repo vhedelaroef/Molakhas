@@ -1,0 +1,156 @@
+package com.example.data.cloud
+
+import android.content.Context
+import com.example.R
+import com.example.data.local.SummaryEntity
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+sealed interface CloudSyncState {
+    data object Idle : CloudSyncState
+    data object Syncing : CloudSyncState
+    data class Synced(val count: Int, val lastSyncedAtMillis: Long) : CloudSyncState
+    data class Error(val message: String) : CloudSyncState
+}
+
+class CloudSummaryRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireSignedInUid(expectedUserId: String): String {
+        val uid = auth.currentUser?.uid
+            ?: error("User must be signed in with Google before accessing cloud summaries.")
+        check(uid == expectedUserId) { "Signed-in user changed; refusing cross-user Firestore operation." }
+        return uid
+    }
+
+    fun observeCloudSummaries(userId: String): Flow<List<CloudSummary>> =
+        db.collection("users")
+            .document(userId)
+            .collection("summaries")
+            .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    CloudSummary::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+
+    suspend fun upsertUserProfile(user: FirebaseUser): Result<Unit> =
+        try {
+            val uid = requireSignedInUid(user.uid)
+            val docRef = db.collection("users").document(uid)
+            val existing = docRef.get().await()
+            val displayName = user.displayName?.trim().orEmpty().take(120)
+            val email = user.email?.trim().orEmpty().take(256)
+            val photoUrl = user.photoUrl?.toString()?.take(512)?.takeIf { it.isNotBlank() }
+
+            if (!existing.exists()) {
+                val createPayload = mapOf(
+                    "uid" to uid,
+                    "displayName" to displayName,
+                    "email" to email,
+                    "photoUrl" to photoUrl,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                docRef.set(createPayload).await()
+            } else {
+                val updatePayload = mapOf(
+                    "displayName" to displayName,
+                    "email" to email,
+                    "photoUrl" to photoUrl,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                docRef.update(updatePayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${user.uid}")
+            Result.failure(e)
+        }
+
+    suspend fun upsertSummary(userId: String, entity: SummaryEntity): Result<String> =
+        try {
+            val uid = requireSignedInUid(userId)
+            val docId = CloudSummary.deterministicCloudId(entity)
+            val docRef = db.collection("users")
+                .document(uid)
+                .collection("summaries")
+                .document(docId)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                docRef.set(CloudSummary.toCreateMap(entity)).await()
+            } else {
+                docRef.update(CloudSummary.toUpdateMap(entity)).await()
+            }
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val docId = CloudSummary.deterministicCloudId(entity)
+            handleFirestoreError(e, OperationType.WRITE, "users/$userId/summaries/$docId")
+            Result.failure(e)
+        }
+
+    suspend fun updateFavorite(userId: String, docId: String, favorite: Boolean): Result<Unit> =
+        try {
+            val uid = requireSignedInUid(userId)
+            require(docId.isNotBlank()) { "Summary cloudId must not be blank for update" }
+            db.collection("users")
+                .document(uid)
+                .collection("summaries")
+                .document(docId)
+                .update(
+                    mapOf(
+                        "favorite" to favorite,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$userId/summaries/$docId")
+            Result.failure(e)
+        }
+
+    suspend fun deleteSummary(userId: String, docId: String): Result<Unit> =
+        try {
+            val uid = requireSignedInUid(userId)
+            require(docId.isNotBlank()) { "Summary cloudId must not be blank for delete" }
+            db.collection("users")
+                .document(uid)
+                .collection("summaries")
+                .document(docId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$userId/summaries/$docId")
+            Result.failure(e)
+        }
+}

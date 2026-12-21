@@ -428,14 +428,14 @@ class MultiProviderAiClient(
         val sys = "You are a precise verbatim speech-to-text transcriber. Transcribe all spoken words accurately with approximate timestamps [MM:SS] every ~30 seconds. Do not summarize or invent words.$rangeHint"
         val usr = "Transcribe all spoken speech from this media track verbatim with periodic [MM:SS] timestamps in its original spoken language (user language: $languageName).$rangeHint"
 
-        val isLargePayload = audioBytes.size > SAFE_INLINE_AUDIO_BYTES
+        val isLargePayload = audioBytes.size > (SAFE_INLINE_AUDIO_BYTES + 3 * 1024 * 1024)
         val gemKey = if (settings.activeProvider == AiProviderType.GEMINI) {
             settings.effectiveApiKey
         } else {
             settings.configs[AiProviderType.GEMINI]?.apiKey?.trim().orEmpty()
         }
 
-        // Large audio (>14MB up to 120MB): use Gemini Files API resumable upload (bypasses inline 20MB limit!)
+        // Large audio (>17MB up to 64MB): use Gemini Files API resumable upload when a key exists, or pass through
         if (isLargePayload) {
             if (gemKey.isNotEmpty()) {
                 val fbSettings = settings.copy(activeProvider = AiProviderType.GEMINI)
@@ -450,8 +450,7 @@ class MultiProviderAiClient(
                 )
             }
             throw AiApiException(
-                "حجم الصوت (${audioBytes.size / (1024 * 1024)} MB) أكبر من حد الإرسال المباشر (14 MB).\n" +
-                    "لتفريغ الملفات الصوتية الكبيرة حتى 64 MB: أضف مفتاح «Gemini API» الشخصي في الإعدادات (يستخدم Gemini Files API تلقائياً). أما فيديوهات YouTube فستحاول الآن عبر الرابط المباشر بدون حد حجم.",
+                "حجم الصوت (${audioBytes.size / (1024 * 1024)} MB) أكبر من حد الإرسال المباشر (17 MB)؛ جرّب تحديد نطاق دقائق أصغر (مثلاً من 0 إلى 15 دقيقة).",
                 isContextLimit = true
             )
         }

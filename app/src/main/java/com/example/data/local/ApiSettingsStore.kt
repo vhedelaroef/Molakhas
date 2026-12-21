@@ -27,12 +27,6 @@ class ApiSettingsStore(context: Context) {
             AiProviderType.valueOf(activeProviderName ?: AiProviderType.BUILT_IN_GEMINI.name)
         }.getOrDefault(AiProviderType.BUILT_IN_GEMINI)
 
-        // If user previously failed with an empty manual Gemini key, switch smoothly to built-in keyless Gemini.
-        val savedGeminiKey = prefs.getString(keyApiKey(AiProviderType.GEMINI), "").orEmpty()
-        if (activeProvider == AiProviderType.GEMINI && savedGeminiKey.isBlank()) {
-            activeProvider = AiProviderType.BUILT_IN_GEMINI
-        }
-
         val configs = AiProviderType.entries.associateWith { provider ->
             ProviderConfig(
                 apiKey = prefs.getString(keyApiKey(provider), "") ?: "",
@@ -41,6 +35,16 @@ class ApiSettingsStore(context: Context) {
                 baseUrl = prefs.getString(keyBaseUrl(provider), provider.defaultBaseUrl)
                     ?.ifBlank { provider.defaultBaseUrl } ?: provider.defaultBaseUrl
             )
+        }
+
+        // Never leave the app blocked asking for a manual key if the selected provider has no key configured.
+        val activeCfg = configs[activeProvider]
+        val isLocalCustom = activeProvider == AiProviderType.CUSTOM && activeCfg != null &&
+            (activeCfg.baseUrl.contains("localhost") ||
+                activeCfg.baseUrl.contains("127.0.0.1") ||
+                activeCfg.baseUrl.contains("10.0.2.2"))
+        if (activeProvider.requiresApiKey && !isLocalCustom && activeCfg?.apiKey.isNullOrBlank()) {
+            activeProvider = AiProviderType.BUILT_IN_GEMINI
         }
 
         val langCode = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.AR.name)

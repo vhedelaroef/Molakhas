@@ -1,19 +1,24 @@
 package com.example.ui
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.AiChatBotService
 import com.example.data.ai.AiChapterDetector
 import com.example.data.ai.DeepResearchEngine
 import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.NetworkHelper
 import com.example.data.audio.SummaryTtsManager
+import com.example.data.cloud.CloudSummary
+import com.example.data.cloud.CloudSummaryRepository
+import com.example.data.cloud.CloudSyncState
 import com.example.data.local.ApiSettingsStore
 import com.example.data.local.MulakhisDatabase
 import com.example.data.local.SummaryEntity
 import com.example.data.model.ActiveSummaryResult
+import com.example.data.model.AiChatMessage
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.AppLanguage
@@ -45,24 +50,22 @@ import com.example.data.video.VideoPlatform
 import com.example.data.video.VideoService
 import com.example.data.web.WebPageItem
 import com.example.data.web.WebService
+import com.example.ui.auth.signOutWithGoogle
 import com.example.ui.i18n.stringsFor
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class MainUiState(
     val activeTab: AppTab = AppTab.SUMMARIZE,
@@ -123,12 +126,21 @@ data class MainUiState(
     // Deep Research state
     val researchTopic: String = "",
     val researchDepth: ResearchDepth = ResearchDepth.STANDARD,
+    val researchStrictVerified: Boolean = false,
     // Grounded Chat with Summary & Sources
     val showChatSheet: Boolean = false,
     val chatMessages: List<ChatMessage> = emptyList(),
     val chatInput: String = "",
     val isChatStreaming: Boolean = false,
-    val chatError: String? = null
+    val chatError: String? = null,
+    // Standalone Google Gemini AI Chatbot with Live Web Search
+    val showAiChatSheet: Boolean = false,
+    val aiChatMessages: List<AiChatMessage> = emptyList(),
+    val aiChatInput: String = "",
+    val aiChatWebSearch: Boolean = true,
+    val aiChatVerifiedOnly: Boolean = false,
+    val isAiChatBusy: Boolean = false,
+    val aiChatStatusText: String = ""
 ) {
     val activeDocuments: List<ParsedDocument>
         get() = loadedDocuments.filter { it.id in activeDocumentIds }
@@ -137,28 +149,41 @@ data class MainUiState(
         get() = activeDocuments.singleOrNull()
 }
 
-class MulakhisViewModel(application: Application) : AndroidViewModel(application) {
+class MulakhisViewModel(
+    private val appContext: Context,
+    private val cloudRepo: CloudSummaryRepository,
+    private val currentUserId: String
+) : ViewModel() {
 
-    private val settingsStore = ApiSettingsStore(application)
-    private val parser = DocumentParser(application)
+    private val settingsStore = ApiSettingsStore(appContext)
+    private val parser = DocumentParser(appContext)
     private val aiClient = MultiProviderAiClient(
-        appContext = application,
-        networkStatusProvider = { NetworkHelper.checkStatus(application) }
+        appContext = appContext,
+        networkStatusProvider = { NetworkHelper.checkStatus(appContext) }
     )
     private val chapterDetector = AiChapterDetector(aiClient)
     private val summarizer = MapReduceSummarizer(aiClient)
     private val deepResearchEngine = DeepResearchEngine(aiClient)
-    private val summaryDao = MulakhisDatabase.getInstance(application).summaryDao()
-    private val ttsManager = SummaryTtsManager(application)
+    private val aiChatBotService = AiChatBotService(aiClient)
+    private val summaryDao = MulakhisDatabase.getInstance(appContext).summaryDao()
+    private val ttsManager = SummaryTtsManager(appContext)
 
-    private val _uiState = MutableStateFlow(
-        MainUiState(settings = settingsStore.load())
-    )
+    private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
     val ttsState: StateFlow<TtsUiState> = ttsManager.state
 
+    private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Idle)
+    val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
+
     init {
-        ttsManager.applySettings(_uiState.value.settings)
+        viewModelScope.launch {
+            val loadedSettings = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                settingsStore.load()
+            }
+            _uiState.update { it.copy(settings = loadedSettings) }
+            ttsManager.applySettings(loadedSettings)
+        }
+        startCloudSync()
     }
 
     val savedSummaries: StateFlow<List<SummaryEntity>> = summaryDao.observeAll()
@@ -166,6 +191,7 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
 
     private var activeJob: Job? = null
     private var chatJob: Job? = null
+    private var aiChatBotJob: Job? = null
     private var lastSummarizedDoc: ParsedDocument? = null
     private var lastSummarizedChunks: List<DocumentChunk> = emptyList()
     private var lastSummarizedScopeLabel: String = ""
@@ -173,6 +199,112 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     private var cachedVideoSearchKey: String = ""
     private val webPageCache = mutableMapOf<Int, Pair<List<WebPageItem>, Boolean>>()
     private var cachedWebSearchKey: String = ""
+
+    private fun startCloudSync() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            cloudRepo.observeCloudSummaries(currentUserId)
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    _cloudSyncState.value = CloudSyncState.Error(e.localizedMessage ?: "Cloud sync error")
+                }
+                .collect { cloudItems ->
+                    mergeCloudSummariesIntoLocal(cloudItems)
+                    _cloudSyncState.value = CloudSyncState.Synced(
+                        count = cloudItems.size,
+                        lastSyncedAtMillis = System.currentTimeMillis()
+                    )
+                }
+        }
+        syncCloudNow()
+    }
+
+    fun syncCloudNow() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            _cloudSyncState.value = CloudSyncState.Syncing
+            Firebase.auth.currentUser?.let { user ->
+                cloudRepo.upsertUserProfile(user)
+            }
+            val locals = summaryDao.getAllOnce()
+            var uploadedOrVerified = 0
+            var lastError: String? = null
+            for (local in locals) {
+                if (local.cloudId.isBlank()) {
+                    val res = cloudRepo.upsertSummary(currentUserId, local)
+                    res.onSuccess { docId ->
+                        summaryDao.setCloudId(local.id, docId)
+                        uploadedOrVerified++
+                    }.onFailure { err ->
+                        lastError = err.localizedMessage
+                    }
+                } else {
+                    uploadedOrVerified++
+                }
+            }
+            val totalAfter = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
+            if (lastError != null && totalAfter == 0) {
+                _cloudSyncState.value = CloudSyncState.Error(lastError!!)
+            } else {
+                _cloudSyncState.value = CloudSyncState.Synced(
+                    count = totalAfter,
+                    lastSyncedAtMillis = System.currentTimeMillis()
+                )
+            }
+        }
+    }
+
+    private suspend fun mergeCloudSummariesIntoLocal(cloudItems: List<CloudSummary>) {
+        if (cloudItems.isEmpty()) return
+        val unlinkedLocals = summaryDao.getAllOnce().filter { it.cloudId.isBlank() }
+        for (cloud in cloudItems) {
+            if (cloud.id.isBlank()) continue
+            val existingByCloudId = summaryDao.getByCloudId(cloud.id)
+            if (existingByCloudId != null) {
+                if (existingByCloudId.isFavorite != cloud.favorite ||
+                    existingByCloudId.markdownContent != cloud.markdownContent
+                ) {
+                    summaryDao.insert(cloud.toLocalEntity(existingLocalId = existingByCloudId.id))
+                }
+            } else {
+                val matchingUnlinked = unlinkedLocals.firstOrNull {
+                    it.createdAtMillis == cloud.createdAtMillis &&
+                        it.documentTitle.equals(cloud.documentTitle, ignoreCase = true)
+                }
+                if (matchingUnlinked != null) {
+                    summaryDao.insert(cloud.toLocalEntity(existingLocalId = matchingUnlinked.id))
+                } else {
+                    summaryDao.insert(cloud.toLocalEntity(existingLocalId = 0L))
+                }
+            }
+        }
+    }
+
+    private fun pushSummaryToCloudAsync(localId: Long, entity: SummaryEntity) {
+        viewModelScope.launch {
+            cloudRepo.upsertSummary(currentUserId, entity).onSuccess { docId ->
+                summaryDao.setCloudId(localId, docId)
+                val syncedCount = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
+                _cloudSyncState.value = CloudSyncState.Synced(syncedCount, System.currentTimeMillis())
+            }
+        }
+    }
+
+    fun signOut(context: Context) {
+        activeJob?.cancel()
+        chatJob?.cancel()
+        aiChatBotJob?.cancel()
+        ttsManager.stop()
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                // Remove cloud-synced records from local cache on explicit sign-out for clean multi-account separation
+                runCatching {
+                    summaryDao.getAllOnce()
+                        .filter { it.cloudId.isNotBlank() }
+                        .forEach { summaryDao.delete(it) }
+                }
+                signOutWithGoogle(context)
+            }
+        }
+    }
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab, activeResult = null) }
@@ -1154,24 +1286,24 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 }
             )
 
-            val savedId = summaryDao.insert(
-                SummaryEntity(
-                    documentTitle = result.documentTitle,
-                    formatLabel = result.formatLabel,
-                    scopeLabel = result.scopeLabel,
-                    styleName = result.style.name,
-                    lengthName = result.length.name,
-                    customInstructions = result.customInstructions,
-                    providerLabel = result.providerLabel,
-                    modelName = result.modelName,
-                    markdownContent = result.markdownContent,
-                    sourceWords = result.sourceWords,
-                    chunksProcessed = result.chunksProcessed,
-                    usedMapReduce = result.usedMapReduce,
-                    createdAtMillis = result.createdAtMillis,
-                    sourceContext = result.sourceContext
-                )
+            val newEntity = SummaryEntity(
+                documentTitle = result.documentTitle,
+                formatLabel = result.formatLabel,
+                scopeLabel = result.scopeLabel,
+                styleName = result.style.name,
+                lengthName = result.length.name,
+                customInstructions = result.customInstructions,
+                providerLabel = result.providerLabel,
+                modelName = result.modelName,
+                markdownContent = result.markdownContent,
+                sourceWords = result.sourceWords,
+                chunksProcessed = result.chunksProcessed,
+                usedMapReduce = result.usedMapReduce,
+                createdAtMillis = result.createdAtMillis,
+                sourceContext = result.sourceContext
             )
+            val savedId = summaryDao.insert(newEntity)
+            pushSummaryToCloudAsync(savedId, newEntity.copy(id = savedId))
 
             chatJob?.cancel()
             _uiState.update {
@@ -1255,6 +1387,9 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
     fun deleteSavedSummary(entity: SummaryEntity) {
         viewModelScope.launch {
             summaryDao.delete(entity)
+            if (entity.cloudId.isNotBlank()) {
+                cloudRepo.deleteSummary(currentUserId, entity.cloudId)
+            }
             _uiState.update { state ->
                 val clearActive = if (state.activeResult?.localId == entity.id) null else state.activeResult
                 state.copy(
@@ -1269,6 +1404,11 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         val nextFav = !entity.isFavorite
         viewModelScope.launch {
             summaryDao.setFavorite(entity.id, nextFav)
+            if (entity.cloudId.isNotBlank()) {
+                cloudRepo.updateFavorite(currentUserId, entity.cloudId, nextFav)
+            } else {
+                pushSummaryToCloudAsync(entity.id, entity.copy(isFavorite = nextFav))
+            }
             _uiState.update { state ->
                 val strings = stringsFor(state.settings.appLanguage)
                 val updatedActive = if (state.activeResult?.localId == entity.id) {
@@ -1290,6 +1430,14 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         val nextFav = !active.isFavorite
         viewModelScope.launch {
             summaryDao.setFavorite(localId, nextFav)
+            val entity = summaryDao.getById(localId)
+            if (entity != null) {
+                if (entity.cloudId.isNotBlank()) {
+                    cloudRepo.updateFavorite(currentUserId, entity.cloudId, nextFav)
+                } else {
+                    pushSummaryToCloudAsync(localId, entity.copy(isFavorite = nextFav))
+                }
+            }
             _uiState.update { state ->
                 val strings = stringsFor(state.settings.appLanguage)
                 val updatedActive = if (state.activeResult?.localId == localId) {
@@ -1923,7 +2071,9 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         val query = state.webSearchQuery.trim()
         if (query.isEmpty()) return
         val safePage = page.coerceAtLeast(1)
-        val searchKey = query.lowercase()
+        val langCode = state.settings.appLanguage.code
+        val strictVerified = state.researchStrictVerified
+        val searchKey = "${query.lowercase()}::$langCode::$strictVerified"
 
         if (searchKey != cachedWebSearchKey) {
             webPageCache.clear()
@@ -1955,7 +2105,12 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             try {
-                val pageResult = WebService.search(query, safePage)
+                val pageResult = WebService.search(
+                    query = query,
+                    page = safePage,
+                    preferredLangCode = langCode,
+                    strictVerifiedOnly = strictVerified
+                )
                 webPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
@@ -2224,6 +2379,10 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(researchDepth = depth) }
     }
 
+    fun setResearchStrictVerified(enabled: Boolean) {
+        _uiState.update { it.copy(researchStrictVerified = enabled) }
+    }
+
     fun startDeepResearch() {
         val state = _uiState.value
         val s = stringsFor(state.settings.appLanguage)
@@ -2264,29 +2423,30 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                     targetSizeUnit = state.targetSizeUnit,
                     targetSizeValue = state.targetSizeValue.trim(),
                     outputMode = if (state.outputMode == OutputMode.SUMMARIZE) OutputMode.BALANCED else state.outputMode,
+                    strictVerifiedOnly = state.researchStrictVerified,
                     onProgress = { prog ->
                         _uiState.update { st -> st.copy(pipelineProgress = prog) }
                     }
                 )
 
-                val savedId = summaryDao.insert(
-                    SummaryEntity(
-                        documentTitle = result.documentTitle,
-                        formatLabel = result.formatLabel,
-                        scopeLabel = result.scopeLabel,
-                        styleName = result.style.name,
-                        lengthName = result.length.name,
-                        customInstructions = result.customInstructions,
-                        providerLabel = result.providerLabel,
-                        modelName = result.modelName,
-                        markdownContent = result.markdownContent,
-                        sourceWords = result.sourceWords,
-                        chunksProcessed = result.chunksProcessed,
-                        usedMapReduce = result.usedMapReduce,
-                        createdAtMillis = result.createdAtMillis,
-                        sourceContext = result.sourceContext
-                    )
+                val researchEntity = SummaryEntity(
+                    documentTitle = result.documentTitle,
+                    formatLabel = result.formatLabel,
+                    scopeLabel = result.scopeLabel,
+                    styleName = result.style.name,
+                    lengthName = result.length.name,
+                    customInstructions = result.customInstructions,
+                    providerLabel = result.providerLabel,
+                    modelName = result.modelName,
+                    markdownContent = result.markdownContent,
+                    sourceWords = result.sourceWords,
+                    chunksProcessed = result.chunksProcessed,
+                    usedMapReduce = result.usedMapReduce,
+                    createdAtMillis = result.createdAtMillis,
+                    sourceContext = result.sourceContext
                 )
+                val savedId = summaryDao.insert(researchEntity)
+                pushSummaryToCloudAsync(savedId, researchEntity.copy(id = savedId))
 
                 chatJob?.cancel()
                 _uiState.update {
@@ -2309,6 +2469,160 @@ class MulakhisViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         pipelineProgress = PipelineProgress(),
                         webError = e.localizedMessage ?: s.research.noSourcesFoundError
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Standalone Gemini AI Chatbot with Live Web Search ---
+
+    fun openAiChat() {
+        _uiState.update { it.copy(showAiChatSheet = true) }
+    }
+
+    fun closeAiChat() {
+        _uiState.update { it.copy(showAiChatSheet = false) }
+    }
+
+    fun updateAiChatInput(text: String) {
+        _uiState.update { it.copy(aiChatInput = text) }
+    }
+
+    fun toggleAiChatWebSearch(enabled: Boolean) {
+        _uiState.update { it.copy(aiChatWebSearch = enabled) }
+    }
+
+    fun toggleAiChatVerifiedOnly(enabled: Boolean) {
+        _uiState.update { it.copy(aiChatVerifiedOnly = enabled) }
+    }
+
+    fun clearAiChat() {
+        aiChatBotJob?.cancel()
+        _uiState.update {
+            it.copy(
+                aiChatMessages = emptyList(),
+                aiChatInput = "",
+                isAiChatBusy = false,
+                aiChatStatusText = ""
+            )
+        }
+    }
+
+    fun deepResearchFromChat(topic: String) {
+        val clean = topic.trim()
+        if (clean.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                showAiChatSheet = false,
+                activeTab = AppTab.WEB,
+                researchTopic = clean
+            )
+        }
+        startDeepResearch()
+    }
+
+    fun sendAiChatMessage(overridePrompt: String? = null) {
+        val state = _uiState.value
+        val userText = (overridePrompt ?: state.aiChatInput).trim()
+        if (userText.isEmpty() || state.isAiChatBusy) return
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update { it.copy(showSettingsSheet = true) }
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val userMsg = AiChatMessage(
+            id = "bot_u_$now",
+            isUser = true,
+            text = userText,
+            timestampMillis = now
+        )
+        val assistantId = "bot_a_${now + 1}"
+        val historySnapshot = state.aiChatMessages
+        val webEnabled = state.aiChatWebSearch
+        val verifiedOnly = state.aiChatVerifiedOnly
+
+        _uiState.update {
+            it.copy(
+                aiChatMessages = it.aiChatMessages + userMsg,
+                aiChatInput = if (overridePrompt == null) "" else it.aiChatInput,
+                isAiChatBusy = true,
+                aiChatStatusText = ""
+            )
+        }
+
+        aiChatBotJob?.cancel()
+        aiChatBotJob = viewModelScope.launch {
+            try {
+                val (reply, sources) = aiChatBotService.sendMessage(
+                    userMessage = userText,
+                    history = historySnapshot,
+                    webSearchEnabled = webEnabled,
+                    verifiedOnly = verifiedOnly,
+                    settings = settings,
+                    onStatus = { status ->
+                        _uiState.update { st -> st.copy(aiChatStatusText = status) }
+                    },
+                    onStreamDelta = { partial ->
+                        _uiState.update { st ->
+                            val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
+                            val updatedMsg = AiChatMessage(
+                                id = assistantId,
+                                isUser = false,
+                                text = partial,
+                                timestampMillis = System.currentTimeMillis(),
+                                usedWebSearch = webEnabled
+                            )
+                            val updatedList = if (existingIdx >= 0) {
+                                st.aiChatMessages.toMutableList().apply { set(existingIdx, updatedMsg) }
+                            } else {
+                                st.aiChatMessages + updatedMsg
+                            }
+                            st.copy(aiChatMessages = updatedList)
+                        }
+                    }
+                )
+
+                _uiState.update { st ->
+                    val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
+                    val finalMsg = AiChatMessage(
+                        id = assistantId,
+                        isUser = false,
+                        text = reply,
+                        timestampMillis = System.currentTimeMillis(),
+                        usedWebSearch = webEnabled && sources.isNotEmpty(),
+                        sources = sources
+                    )
+                    val updatedList = if (existingIdx >= 0) {
+                        st.aiChatMessages.toMutableList().apply { set(existingIdx, finalMsg) }
+                    } else {
+                        st.aiChatMessages + finalMsg
+                    }
+                    st.copy(
+                        aiChatMessages = updatedList,
+                        isAiChatBusy = false,
+                        aiChatStatusText = ""
+                    )
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isAiChatBusy = false, aiChatStatusText = "") }
+                throw ce
+            } catch (e: Exception) {
+                val errText = e.message ?: "Unable to send message right now."
+                _uiState.update { st ->
+                    val filtered = st.aiChatMessages.filterNot { it.id == assistantId }
+                    st.copy(
+                        aiChatMessages = filtered + AiChatMessage(
+                            id = assistantId,
+                            isUser = false,
+                            text = errText,
+                            timestampMillis = System.currentTimeMillis(),
+                            isError = true
+                        ),
+                        isAiChatBusy = false,
+                        aiChatStatusText = ""
                     )
                 }
             }

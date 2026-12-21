@@ -434,13 +434,13 @@ internal val stringsEn = UiStrings(
         topicLabel = "Research Topic or Question",
         topicPlaceholder = "e.g. Impact of solid-state batteries on EVs, or compare Rust vs Go...",
         depthLabel = "Research Depth",
-        depthQuick = "Quick (4 sources)",
-        depthStandard = "Standard (6 sources)",
-        depthDeep = "Deep (8 sources)",
-        focusHint = "Generates an evidence-backed report with clickable inline citations and a full References section.",
+        depthQuick = "Quick (6 sources)",
+        depthStandard = "Standard (10 sources)",
+        depthDeep = "Deep (15 sources)",
+        focusHint = "Generates an evidence-backed report prioritizing verified sources with clickable citations and saved automatically to your library.",
         startCta = "Start Deep Research",
         phasePlanningTitle = "Planning complementary search queries...",
-        phaseSearchingTitle = "Searching web sources across engines...",
+        phaseSearchingTitle = "Searching verified & academic sources...",
         phaseReadingTitle = "Reading full source pages concurrently...",
         phaseSynthesizingTitle = "Synthesizing cited research report...",
         completedStatus = "Deep Research completed",
@@ -450,6 +450,15 @@ internal val stringsEn = UiStrings(
         resultFormatBadge = "Deep Research",
         referencesHeading = "References",
         emptyTopicError = "Enter a research topic or question first.",
-        noSourcesFoundError = "Could not find enough relevant web sources for this topic. Try refining your keywords."
-    )
+        noSourcesFoundError = "Could not find enough relevant web sources for this topic. Try refining your keywords.",
+        strictVerifiedToggle = "Verified Sources Only",
+        verifiedPriorityDesc = "Prioritizes .edu, .gov, OpenAlex, arXiv, PubMed & Wikipedia",
+        tierAcademic = "Academic",
+        tierOfficial = "Official",
+        tierReference = "Reference",
+        tierTrusted = "Trusted Media",
+        tierWeb = "Web"
+    ),
+    auth = AuthStrings(),
+    aiChat = AiChatStrings()
 )

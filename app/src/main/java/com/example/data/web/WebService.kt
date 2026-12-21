@@ -74,7 +74,12 @@ object WebService {
     private val FULL_URL_REGEX = Regex("""https?://[^\s,;"'<>]+""", RegexOption.IGNORE_CASE)
     private val BARE_DOMAIN_REGEX = Regex("""^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s]*)?$""", RegexOption.IGNORE_CASE)
 
-    suspend fun search(query: String, page: Int = 1): WebSearchPage = withContext(Dispatchers.IO) {
+    suspend fun search(
+        query: String,
+        page: Int = 1,
+        preferredLangCode: String = "ar",
+        strictVerifiedOnly: Boolean = false
+    ): WebSearchPage = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         val safePage = page.coerceAtLeast(1)
         if (trimmed.isEmpty()) return@withContext WebSearchPage(emptyList(), safePage, false)
@@ -100,7 +105,9 @@ object WebService {
                         url = directUrl,
                         domain = domain,
                         snippet = directUrl,
-                        faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
+                        faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else "",
+                        trustTier = SourceTrustClassifier.classify(directUrl, "Direct"),
+                        sourceEngine = "Direct"
                     )
                 )
             }
@@ -110,6 +117,8 @@ object WebService {
             query = trimmed,
             page = safePage,
             desiredCount = 14,
+            preferredLangCode = preferredLangCode,
+            strictVerifiedOnly = strictVerifiedOnly,
             fetcher = { url, headers ->
                 runCatching { fetchSearchText(url, headers) }.getOrNull()
             }
@@ -124,7 +133,9 @@ object WebService {
                     url = res.url,
                     domain = domain,
                     snippet = res.snippet,
-                    faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
+                    faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else "",
+                    trustTier = res.trustTier,
+                    sourceEngine = res.sourceEngine
                 )
             )
         }
@@ -168,7 +179,8 @@ object WebService {
                 title = domain.ifBlank { u.take(45) },
                 url = u,
                 domain = domain,
-                faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else ""
+                faviconUrl = if (domain.isNotBlank()) "https://www.google.com/s2/favicons?sz=64&domain=$domain" else "",
+                trustTier = SourceTrustClassifier.classify(u)
             )
         }
     }

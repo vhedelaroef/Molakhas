@@ -1,0 +1,227 @@
+package com.example.data.ai
+
+import com.example.data.model.AiChatMessage
+import com.example.data.model.AiChatSourceRef
+import com.example.data.model.ApiSettings
+import com.example.data.model.SourceTrustTier
+import com.example.data.web.SourceTrustClassifier
+import com.example.data.web.WebPageItem
+import com.example.data.web.WebService
+import com.example.ui.i18n.stringsFor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+/**
+ * Interactive Google Gemini AI Chatbot with optional Live Web Search & Verified-Source Grounding.
+ * Supports natural conversation as well as multi-engine search -> concurrent page extraction -> cited Markdown replies.
+ */
+class AiChatBotService(private val aiClient: MultiProviderAiClient) {
+
+    suspend fun sendMessage(
+        userMessage: String,
+        history: List<AiChatMessage>,
+        webSearchEnabled: Boolean,
+        verifiedOnly: Boolean,
+        settings: ApiSettings,
+        onStatus: (String) -> Unit = {},
+        onStreamDelta: (String) -> Unit = {}
+    ): Pair<String, List<AiChatSourceRef>> = coroutineScope {
+        val cleanMsg = userMessage.trim()
+        val s = stringsFor(settings.appLanguage)
+
+        val priorHistory = history
+            .filter { !it.isError && it.text.isNotBlank() }
+            .takeLast(12)
+            .map { it.isUser to it.text }
+
+        if (!webSearchEnabled) {
+            val sysPrompt = """
+                You are an intelligent, helpful, accurate AI assistant inside Artificial Summarizer.
+                Always respond naturally and clearly in ${settings.appLanguage.aiLanguageName}.
+                Format structured answers using clean Markdown (headings, bullet lists, bold key terms) when helpful.
+                Be honest if something is uncertain or requires live verification (suggest enabling Live Web Search if asked about breaking real-time events).
+            """.trimIndent()
+
+            val reply = aiClient.chatWithContext(
+                settings = settings,
+                systemPrompt = sysPrompt,
+                history = priorHistory,
+                userMessage = cleanMsg,
+                maxOutputTokens = 4096,
+                onStreamDelta = onStreamDelta
+            )
+            return@coroutineScope reply to emptyList()
+        }
+
+        // Live Web Search Grounding flow
+        onStatus(s.aiChat.searchingWebStatus)
+        val searchQuery = buildSearchQueryFromMessage(cleanMsg, history)
+
+        var candidates: List<WebPageItem> = runCatching {
+            WebService.search(
+                query = searchQuery,
+                page = 1,
+                preferredLangCode = settings.appLanguage.code,
+                strictVerifiedOnly = verifiedOnly
+            ).results
+        }.getOrDefault(emptyList())
+
+        // If strict verified filter returned empty, fall back gracefully to standard multi-engine ranking (still sorted by trust)
+        if (candidates.isEmpty() && verifiedOnly) {
+            candidates = runCatching {
+                WebService.search(
+                    query = searchQuery,
+                    page = 1,
+                    preferredLangCode = settings.appLanguage.code,
+                    strictVerifiedOnly = false
+                ).results
+            }.getOrDefault(emptyList())
+        }
+
+        val topCandidates = selectTopChatSources(candidates, limit = 5)
+
+        if (topCandidates.isEmpty()) {
+            val fallbackSys = """
+                You are an intelligent AI assistant. Web search returned no reachable pages for this query.
+                Always reply in ${settings.appLanguage.aiLanguageName}.
+                Clearly inform the user if live sources couldn't be retrieved, and provide your best verified general knowledge concisely.
+            """.trimIndent()
+            val reply = aiClient.chatWithContext(
+                settings = settings,
+                systemPrompt = fallbackSys,
+                history = priorHistory,
+                userMessage = cleanMsg,
+                maxOutputTokens = 3072,
+                onStreamDelta = onStreamDelta
+            )
+            return@coroutineScope reply to emptyList()
+        }
+
+        // Concurrent extraction of top candidate pages
+        val semaphore = Semaphore(4)
+        val extractedList = topCandidates.mapIndexed { idx, item ->
+            async {
+                semaphore.withPermit {
+                    val fetched = try {
+                        WebService.fetchWebPageContent(item)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val resolvedTitle = fetched?.item?.title?.ifBlank { item.title } ?: item.title
+                    val resolvedUrl = fetched?.item?.url?.ifBlank { item.url } ?: item.url
+                    val resolvedDomain = fetched?.item?.domain?.ifBlank { item.domain } ?: item.domain
+                    val resolvedTier = if (item.trustTier.isVerified) {
+                        item.trustTier
+                    } else {
+                        SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
+                    }
+                    val body = fetched?.extractedText?.trim().orEmpty()
+                    val usableContent = if (body.length >= 100) {
+                        body.take(6500)
+                    } else {
+                        item.snippet.ifBlank { resolvedTitle }
+                    }
+                    Triple(
+                        AiChatSourceRef(
+                            index = idx + 1,
+                            title = resolvedTitle,
+                            url = resolvedUrl,
+                            domain = resolvedDomain,
+                            snippet = item.snippet,
+                            trustTier = resolvedTier
+                        ),
+                        usableContent,
+                        resolvedTier.name
+                    )
+                }
+            }
+        }.awaitAll()
+
+        val sourceRefs = extractedList.map { it.first }
+        onStatus(s.aiChat.sourcesUsedLabel(sourceRefs.size))
+
+        val dossier = buildString {
+            extractedList.forEach { (ref, content, tierName) ->
+                appendLine("=== WEB SOURCE [${ref.index}] ===")
+                appendLine("Title: ${ref.title}")
+                appendLine("Domain: ${ref.domain} (Trust: $tierName)")
+                appendLine("URL: ${ref.url}")
+                appendLine("Content:")
+                appendLine(content)
+                appendLine()
+            }
+        }.trim()
+
+        val groundedSystemPrompt = """
+            You are an expert Google Gemini research & conversation assistant with access to live web sources.
+            Always reply in ${settings.appLanguage.aiLanguageName}.
+            Rules:
+            - Synthesize clear, direct, factual Markdown answers grounded in the numbered live web sources below.
+            - Cite sources inline right after factual claims using bracket notation like [1] or [2][3].
+            - Prefer higher-authority verified sources (VERIFIED_ACADEMIC, VERIFIED_OFFICIAL, TRUSTED_ENCYCLOPEDIA) when comparing conflicting information.
+            - Never invent URLs, statistics, or citations not present in the sources below.
+            - Keep answers crisp and well-organized with short sections or bullets.
+
+            === LIVE WEB SOURCES ===
+            $dossier
+        """.trimIndent()
+
+        val reply = aiClient.chatWithContext(
+            settings = settings,
+            systemPrompt = groundedSystemPrompt,
+            history = priorHistory,
+            userMessage = cleanMsg,
+            maxOutputTokens = 4096,
+            onStreamDelta = onStreamDelta
+        )
+
+        reply to sourceRefs
+    }
+
+    private fun buildSearchQueryFromMessage(
+        message: String,
+        history: List<AiChatMessage>
+    ): String {
+        val trimmed = message.replace(Regex("\\s+"), " ").trim()
+        if (trimmed.length >= 12) return trimmed.take(140)
+        // For short follow-ups like "more details?" or "لماذا؟", blend previous user question context
+        val prevUserTopic = history.lastOrNull { it.isUser && it.text.isNotBlank() }?.text
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(60)
+        return if (!prevUserTopic.isNullOrBlank()) {
+            "$prevUserTopic $trimmed".take(140)
+        } else {
+            trimmed.take(140)
+        }
+    }
+
+    private fun selectTopChatSources(
+        results: List<WebPageItem>,
+        limit: Int
+    ): List<WebPageItem> {
+        if (results.isEmpty()) return emptyList()
+        return results
+            .mapIndexed { idx, item ->
+                val tierScore = when (item.trustTier) {
+                    SourceTrustTier.VERIFIED_ACADEMIC -> 40
+                    SourceTrustTier.VERIFIED_OFFICIAL -> 35
+                    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> 28
+                    SourceTrustTier.REPUTABLE_MEDIA -> 18
+                    SourceTrustTier.GENERAL_WEB -> 0
+                }
+                val snippetBonus = if (item.snippet.length >= 40) 6 else 0
+                val rankScore = (results.size - idx) * 5 + tierScore + snippetBonus
+                item to rankScore
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(limit)
+    }
+}

@@ -383,6 +383,14 @@ class SummaryTtsManager(
             AppLanguage.ES -> "es-ES"
             AppLanguage.NL -> "nl-NL"
             AppLanguage.COP -> null
+            AppLanguage.TR -> "tr-TR"
+            AppLanguage.PT -> "pt-BR"
+            AppLanguage.RU -> "ru-RU"
+            AppLanguage.ID -> "id-ID"
+            AppLanguage.ZH -> "zh-CN"
+            AppLanguage.JA -> "ja-JP"
+            AppLanguage.HI -> "hi-IN"
+            AppLanguage.UR -> "ur-PK"
         }
 
         val savedGeminiKey = currentSettings.configs[AiProviderType.GEMINI]?.apiKey.orEmpty()
@@ -665,6 +673,14 @@ class SummaryTtsManager(
             AppLanguage.ES -> Locale("es", "ES")
             AppLanguage.NL -> Locale("nl", "NL")
             AppLanguage.COP -> Locale("ar", "EG")
+            AppLanguage.TR -> Locale("tr", "TR")
+            AppLanguage.PT -> Locale("pt", "BR")
+            AppLanguage.RU -> Locale("ru", "RU")
+            AppLanguage.ID -> Locale("id", "ID")
+            AppLanguage.ZH -> Locale.SIMPLIFIED_CHINESE
+            AppLanguage.JA -> Locale.JAPAN
+            AppLanguage.HI -> Locale("hi", "IN")
+            AppLanguage.UR -> Locale("ur", "PK")
         }
         val res = tts.setLanguage(locale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {

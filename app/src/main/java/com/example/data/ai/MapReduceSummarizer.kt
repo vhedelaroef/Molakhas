@@ -21,7 +21,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicInteger
 
 class MapReduceSummarizer(private val client: MultiProviderAiClient) {
@@ -53,7 +57,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             (totalWords * 1.8).toInt().coerceAtLeast(1500)
         } else null
         val targetSizeInstruction = explicitTargetInstruction ?: if (outputMode == OutputMode.EXPAND && targetWordsGoal != null) {
-            "أنت في وضع التوسيع والتفصيل العميق: اكتب معالجة شاملة ومفصلة تستهدف نحو $targetWordsGoal كلمة (أطول من النص الأصلي عبر شرح أعمق وتفكيك الأفكار وأمثلة توضيحية مستمدة من المحتوى نفسه دون اختلاق حقائق)."
+            "You are in Deep Expansion mode: write a comprehensive, detailed treatment targeting approximately $targetWordsGoal words in ${settings.appLanguage.aiLanguageName} (longer than the source via deeper explanations, logical breakdowns, and grounded illustrative examples without inventing fake facts)."
         } else null
         val targetSizeLabel = when {
             rawSizeLabel.isNotEmpty() && outputMode != OutputMode.SUMMARIZE -> "${outputMode.shortTitleAr} • $rawSizeLabel"
@@ -129,29 +133,29 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 }
             ) to combinedDirectContent
         } else {
-            // MAP PHASE: run parallel batches of 3 on built-in Gemini (3x faster!) or sequential when user sets delay.
+            // MAP PHASE: true sliding-window Semaphore(3) concurrency on built-in Gemini so no slow chunk stalls the next batch.
             val totalChunks = selectedChunks.size
             val useParallel = settings.activeProvider == AiProviderType.BUILT_IN_GEMINI && settings.delayBetweenRequestsSec == 0
-            val batchSize = if (useParallel) 3 else 1
             val completedCount = AtomicInteger(0)
             val orderedSummaries = MutableList<Pair<String, String>?>(totalChunks) { null }
 
-            val chunkBatches = selectedChunks.withIndex().chunked(batchSize)
-            chunkBatches.forEachIndexed { batchIdx, batch ->
-                if (useParallel) {
-                    onProgress(
-                        PipelineProgress(
-                            stage = PipelineStage.SUMMARIZING_CHUNKS,
-                            statusText = "تلخيص متوازٍ (${batch.first().index + 1}–${batch.last().index + 1} من $totalChunks)",
-                            detailText = "معالجة ${batch.size} أجزاء معاً لتسريع النتيجة",
-                            currentChunk = completedCount.get(),
-                            totalChunks = totalChunks,
-                            fraction = 0.15f + (completedCount.get().toFloat() / totalChunks.toFloat()) * 0.6f
-                        )
+            if (useParallel) {
+                val semaphore = Semaphore(permits = 3)
+                onProgress(
+                    PipelineProgress(
+                        stage = PipelineStage.SUMMARIZING_CHUNKS,
+                        statusText = "تلخيص متوازٍ (0/$totalChunks)",
+                        detailText = "معالجة حتى 3 أجزاء بالتوازي لتسريع النتيجة",
+                        currentChunk = 0,
+                        totalChunks = totalChunks,
+                        fraction = 0.15f
                     )
-                    coroutineScope {
-                        batch.map { (idx, chunk) ->
-                            async {
+                )
+                coroutineScope {
+                    selectedChunks.mapIndexed { idx, chunk ->
+                        async {
+                            semaphore.withPermit {
+                                currentCoroutineContext().ensureActive()
                                 val summary = callChunkMap(
                                     document = document,
                                     chunk = chunk,
@@ -176,10 +180,12 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                                     )
                                 )
                             }
-                        }.awaitAll()
-                    }
-                } else {
-                    val (idx, chunk) = batch.first()
+                        }
+                    }.awaitAll()
+                }
+            } else {
+                selectedChunks.forEachIndexed { idx, chunk ->
+                    currentCoroutineContext().ensureActive()
                     val displayIdx = idx + 1
                     val fraction = 0.15f + (idx.toFloat() / totalChunks.toFloat()) * 0.6f
                     onProgress(
@@ -205,7 +211,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                     )
                     orderedSummaries[idx] = chunk.title to summary
 
-                    if (batchIdx < chunkBatches.lastIndex && settings.delayBetweenRequestsSec > 0) {
+                    if (idx < selectedChunks.lastIndex && settings.delayBetweenRequestsSec > 0) {
                         waitSeconds(settings.delayBetweenRequestsSec) { rem ->
                             onProgress(
                                 PipelineProgress(
@@ -243,10 +249,14 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             }
             val reduceWordLimit = if (isFastGemini) 9000 else (settings.maxChunkWords * 1.5).toInt().coerceAtLeast(3500)
             var round = 1
-            while (currentBatch.joinToString("\n\n").split(Regex("\\s+")).size > reduceWordLimit && currentBatch.size > 2) {
+            val maxReduceRounds = 6
+            while (round <= maxReduceRounds && currentBatch.sumOf { countWordsFast(it) } > reduceWordLimit && currentBatch.size > 2) {
+                val previousWordTotal = currentBatch.sumOf { countWordsFast(it) }
                 val nextRound = mutableListOf<String>()
                 val groups = groupByWordLimit(currentBatch, reduceWordLimit)
+                if (groups.size >= currentBatch.size) break
                 groups.forEachIndexed { gIdx, groupText ->
+                    currentCoroutineContext().ensureActive()
                     onProgress(
                         PipelineProgress(
                             stage = PipelineStage.MERGING,
@@ -259,8 +269,8 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                     )
                     val merged = callWithRateLimitRetry(
                         settings = settings,
-                        systemPrompt = "ادمج هذه الملخصات الجزئية المتتالية في ملخص عربي واحد متماسك ومنظم دون فقدان الأفكار الجوهرية.",
-                        userPrompt = "${if (customInstructions.isNotBlank()) "ركّز على: $customInstructions\n\n" else ""}$groupText",
+                        systemPrompt = "Merge these consecutive section summaries into a single cohesive, well-organized summary strictly in ${settings.appLanguage.aiLanguageName} without losing key facts.",
+                        userPrompt = "${if (customInstructions.isNotBlank()) "Focus on: $customInstructions\n\n" else ""}$groupText",
                         onProgress = onProgress,
                         baseStage = PipelineStage.MERGING,
                         chunkIdx = gIdx + 1,
@@ -269,7 +279,9 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                     )
                     nextRound.add(merged)
                 }
+                val newWordTotal = nextRound.sumOf { countWordsFast(it) }
                 currentBatch = nextRound
+                if (newWordTotal >= previousWordTotal) break
                 round++
             }
 
@@ -477,7 +489,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             }
 
             val addedWords = countWordsFast(addition)
-            if (addedWords < 40) break
+            if (addedWords < 40 || isHighOverlapDuplicate(accumulated, addition)) break
 
             accumulated = "$accumulated\n\n$addition"
             round++
@@ -486,8 +498,34 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         return accumulated
     }
 
-    private fun countWordsFast(text: String): Int =
-        text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    private fun countWordsFast(text: String): Int {
+        var count = 0
+        var inWord = false
+        for (ch in text) {
+            if (ch.isWhitespace()) {
+                inWord = false
+            } else if (!inWord) {
+                count++
+                inWord = true
+            }
+        }
+        return count
+    }
+
+    private fun isHighOverlapDuplicate(existing: String, addition: String): Boolean {
+        val addSample = addition.take(500).lowercase()
+            .split(Regex("\\W+"))
+            .filter { it.length >= 4 }
+            .toSet()
+        if (addSample.size < 10) return false
+        val tailSample = existing.takeLast(1800).lowercase()
+            .split(Regex("\\W+"))
+            .filter { it.length >= 4 }
+            .toSet()
+        if (tailSample.isEmpty()) return false
+        val overlap = addSample.count { it in tailSample }.toFloat() / addSample.size.toFloat()
+        return overlap >= 0.78f
+    }
 
     private suspend fun callChunkMap(
         document: ParsedDocument,

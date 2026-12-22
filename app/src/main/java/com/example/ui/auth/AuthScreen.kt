@@ -136,8 +136,21 @@ private suspend fun tryGoogleIdAutoSignIn(
     }
 }
 
+private fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (resId == 0) return null
+    return runCatching { context.getString(resId) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
+}
+
 suspend fun attemptAutoSignIn(context: Context): Boolean {
-    val existing = Firebase.auth.currentUser
+    if (!com.example.data.ai.isFirebaseInitialized(context)) return false
+    val existing = runCatching { Firebase.auth.currentUser }.getOrNull()
     if (existing != null) {
         AuthSessionStore(context).saveSignedInUser(existing)
         return true
@@ -145,7 +158,7 @@ suspend fun attemptAutoSignIn(context: Context): Boolean {
     val sessionStore = AuthSessionStore(context)
     if (sessionStore.wasExplicitlySignedOut()) return false
     val activity = context.findActivity() ?: return false
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveDefaultWebClientId(context) ?: return false
 
     return try {
         tryGoogleIdAutoSignIn(
@@ -182,10 +195,22 @@ suspend fun attemptAutoSignIn(context: Context): Boolean {
 }
 
 suspend fun signInWithGoogle(context: Context): Result<FirebaseUser> {
+    if (!com.example.data.ai.isFirebaseInitialized(context)) {
+        return Result.failure(
+            IllegalStateException(
+                "Firebase is not configured in this APK (missing app/google-services.json)."
+            )
+        )
+    }
     val activity = context.findActivity()
         ?: return Result.failure(IllegalStateException("Activity context required for Google Sign-In."))
     return try {
-        val webClientId = context.getString(R.string.default_web_client_id)
+        val webClientId = resolveDefaultWebClientId(context)
+            ?: return Result.failure(
+                IllegalStateException(
+                    "Missing default_web_client_id (app/google-services.json was not included in this build)."
+                )
+            )
         val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(signInOption)

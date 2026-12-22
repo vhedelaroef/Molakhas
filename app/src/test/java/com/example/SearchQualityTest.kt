@@ -368,4 +368,76 @@ class SearchQualityTest {
         assertEquals("https://arxiv.org/abs/2502.11111", selected[0].url)
         assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, selected[0].trustTier)
     }
+
+    @Test
+    fun deep_research_balanced_dossier_preserves_all_sources_within_budget() {
+        val engine = DeepResearchEngine(MultiProviderAiClient())
+        val longBody = "Research finding sentence about distributed systems. ".repeat(400)
+        val sources = (1..10).map { idx ->
+            ResearchSource(
+                index = idx,
+                title = "Source $idx",
+                url = "https://example.org/paper-$idx",
+                domain = "example.org",
+                snippet = "Snippet $idx",
+                extractedText = longBody,
+                wordCount = 2400,
+                trustTier = SourceTrustTier.VERIFIED_ACADEMIC,
+                sourceEngine = "arXiv"
+            )
+        }
+
+        val dossier = engine.buildBalancedDossier(sources = sources, maxTotalChars = 25_000)
+
+        assertTrue(dossier.length <= 26_000)
+        for (idx in 1..10) {
+            assertTrue(
+                "Expected dossier to include source [$idx]",
+                dossier.contains("=== SOURCE [$idx] ===")
+            )
+        }
+    }
+
+    @Test
+    fun deep_research_ensure_references_appends_only_missing_urls() {
+        val engine = DeepResearchEngine(MultiProviderAiClient())
+        val s1 = ResearchSource(
+            index = 1,
+            title = "First Study",
+            url = "https://arxiv.org/abs/2501.00001",
+            domain = "arxiv.org",
+            snippet = "First snippet",
+            extractedText = "First content",
+            wordCount = 2,
+            trustTier = SourceTrustTier.VERIFIED_ACADEMIC
+        )
+        val s2 = ResearchSource(
+            index = 2,
+            title = "Second Report",
+            url = "https://www.reuters.com/tech/second-report",
+            domain = "reuters.com",
+            snippet = "Second snippet",
+            extractedText = "Second content",
+            wordCount = 2,
+            trustTier = SourceTrustTier.REPUTABLE_MEDIA
+        )
+        val partialMarkdown = """
+            # Report
+            Key point backed by [1].
+
+            ## References
+            - **[1]** [First Study](https://arxiv.org/abs/2501.00001) — *arxiv.org*
+        """.trimIndent()
+
+        val completed = engine.ensureReferencesSection(
+            markdown = partialMarkdown,
+            sources = listOf(s1, s2),
+            referencesHeading = "References"
+        )
+
+        assertTrue(completed.contains("### References (+)"))
+        assertTrue(completed.contains("https://www.reuters.com/tech/second-report"))
+        assertEquals(1, Regex("https://arxiv\\.org/abs/2501\\.00001").findAll(completed).count())
+    }
 }
+

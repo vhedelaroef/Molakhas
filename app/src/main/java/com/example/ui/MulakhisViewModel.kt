@@ -55,8 +55,12 @@ import com.example.ui.i18n.stringsFor
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,8 +68,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 data class MainUiState(
     val activeTab: AppTab = AppTab.SUMMARIZE,
@@ -192,6 +202,10 @@ class MulakhisViewModel(
     private var activeJob: Job? = null
     private var chatJob: Job? = null
     private var aiChatBotJob: Job? = null
+    private var videoSearchJob: Job? = null
+    private var webSearchJob: Job? = null
+    private val cloudSyncMutex = Mutex()
+    private val knownCloudIds = mutableSetOf<String>()
     private var lastSummarizedDoc: ParsedDocument? = null
     private var lastSummarizedChunks: List<DocumentChunk> = emptyList()
     private var lastSummarizedScopeLabel: String = ""
@@ -201,14 +215,16 @@ class MulakhisViewModel(
     private var cachedWebSearchKey: String = ""
 
     private fun startCloudSync() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             cloudRepo.observeCloudSummaries(currentUserId)
                 .catch { e ->
                     if (e is CancellationException) throw e
                     _cloudSyncState.value = CloudSyncState.Error(e.localizedMessage ?: "Cloud sync error")
                 }
                 .collect { cloudItems ->
-                    mergeCloudSummariesIntoLocal(cloudItems)
+                    cloudSyncMutex.withLock {
+                        mergeCloudSummariesIntoLocal(cloudItems)
+                    }
                     _cloudSyncState.value = CloudSyncState.Synced(
                         count = cloudItems.size,
                         lastSyncedAtMillis = System.currentTimeMillis()
@@ -219,49 +235,73 @@ class MulakhisViewModel(
     }
 
     fun syncCloudNow() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            _cloudSyncState.value = CloudSyncState.Syncing
-            Firebase.auth.currentUser?.let { user ->
-                cloudRepo.upsertUserProfile(user)
-            }
-            val locals = summaryDao.getAllOnce()
-            var uploadedOrVerified = 0
-            var lastError: String? = null
-            for (local in locals) {
-                if (local.cloudId.isBlank()) {
-                    val res = cloudRepo.upsertSummary(currentUserId, local)
-                    res.onSuccess { docId ->
-                        summaryDao.setCloudId(local.id, docId)
-                        uploadedOrVerified++
-                    }.onFailure { err ->
-                        lastError = err.localizedMessage
-                    }
-                } else {
-                    uploadedOrVerified++
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudSyncMutex.withLock {
+                _cloudSyncState.value = CloudSyncState.Syncing
+                Firebase.auth.currentUser?.let { user ->
+                    cloudRepo.upsertUserProfile(user)
                 }
-            }
-            val totalAfter = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
-            if (lastError != null && totalAfter == 0) {
-                _cloudSyncState.value = CloudSyncState.Error(lastError!!)
-            } else {
-                _cloudSyncState.value = CloudSyncState.Synced(
-                    count = totalAfter,
-                    lastSyncedAtMillis = System.currentTimeMillis()
-                )
+                val locals = summaryDao.getAllOnce()
+                var lastError: String? = null
+                for (local in locals) {
+                    if (local.cloudId.isBlank()) {
+                        val res = cloudRepo.upsertSummary(currentUserId, local)
+                        res.onSuccess { docId ->
+                            summaryDao.setCloudId(local.id, docId)
+                            knownCloudIds.add(docId)
+                        }.onFailure { err ->
+                            lastError = err.localizedMessage
+                        }
+                    }
+                }
+                val totalAfter = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
+                if (lastError != null && totalAfter == 0) {
+                    _cloudSyncState.value = CloudSyncState.Error(lastError)
+                } else {
+                    _cloudSyncState.value = CloudSyncState.Synced(
+                        count = totalAfter,
+                        lastSyncedAtMillis = System.currentTimeMillis()
+                    )
+                }
             }
         }
     }
 
     private suspend fun mergeCloudSummariesIntoLocal(cloudItems: List<CloudSummary>) {
+        val currentCloudIds = cloudItems.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
+        val allLocals = summaryDao.getAllOnce()
+
+        // Propagate remote deletions safely only for IDs previously confirmed in cloud snapshot.
+        val removedCloudIds = knownCloudIds - currentCloudIds
+        if (removedCloudIds.isNotEmpty()) {
+            allLocals.filter { it.cloudId in removedCloudIds }.forEach { stale ->
+                summaryDao.delete(stale)
+                _uiState.update { st ->
+                    if (st.activeResult?.localId == stale.id) st.copy(activeResult = null) else st
+                }
+            }
+        }
+        knownCloudIds.clear()
+        knownCloudIds.addAll(currentCloudIds)
+
         if (cloudItems.isEmpty()) return
-        val unlinkedLocals = summaryDao.getAllOnce().filter { it.cloudId.isBlank() }
+
+        val unlinkedLocals = allLocals.filter { it.cloudId.isBlank() }
         for (cloud in cloudItems) {
             if (cloud.id.isBlank()) continue
             val existingByCloudId = summaryDao.getByCloudId(cloud.id)
             if (existingByCloudId != null) {
-                if (existingByCloudId.isFavorite != cloud.favorite ||
-                    existingByCloudId.markdownContent != cloud.markdownContent
-                ) {
+                val differs = existingByCloudId.isFavorite != cloud.favorite ||
+                    existingByCloudId.markdownContent != cloud.markdownContent ||
+                    existingByCloudId.documentTitle != cloud.documentTitle ||
+                    existingByCloudId.scopeLabel != cloud.scopeLabel ||
+                    existingByCloudId.styleName != cloud.styleName ||
+                    existingByCloudId.lengthName != cloud.lengthName ||
+                    existingByCloudId.customInstructions != cloud.customInstructions ||
+                    existingByCloudId.providerLabel != cloud.providerLabel ||
+                    existingByCloudId.modelName != cloud.modelName ||
+                    existingByCloudId.sourceContext != cloud.sourceContext
+                if (differs) {
                     summaryDao.insert(cloud.toLocalEntity(existingLocalId = existingByCloudId.id))
                 }
             } else {
@@ -279,11 +319,22 @@ class MulakhisViewModel(
     }
 
     private fun pushSummaryToCloudAsync(localId: Long, entity: SummaryEntity) {
-        viewModelScope.launch {
-            cloudRepo.upsertSummary(currentUserId, entity).onSuccess { docId ->
-                summaryDao.setCloudId(localId, docId)
-                val syncedCount = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
-                _cloudSyncState.value = CloudSyncState.Synced(syncedCount, System.currentTimeMillis())
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudSyncMutex.withLock {
+                // Ensure local record was not deleted before background push executed.
+                if (summaryDao.getById(localId) == null) return@withLock
+                cloudRepo.upsertSummary(currentUserId, entity)
+                    .onSuccess { docId ->
+                        summaryDao.setCloudId(localId, docId)
+                        knownCloudIds.add(docId)
+                        val syncedCount = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
+                        _cloudSyncState.value = CloudSyncState.Synced(syncedCount, System.currentTimeMillis())
+                    }
+                    .onFailure { err ->
+                        _cloudSyncState.value = CloudSyncState.Error(
+                            err.localizedMessage ?: "Cloud sync pending"
+                        )
+                    }
             }
         }
     }
@@ -329,12 +380,11 @@ class MulakhisViewModel(
     // --- Settings Mutations (persisted immediately to local SharedPreferences) ---
 
     private fun updateAndPersistSettings(transform: (ApiSettings) -> ApiSettings) {
-        _uiState.update { state ->
-            val updated = transform(state.settings)
-            settingsStore.save(updated)
-            ttsManager.applySettings(updated)
-            state.copy(settings = updated)
+        val nextState = _uiState.updateAndGet { state ->
+            state.copy(settings = transform(state.settings))
         }
+        settingsStore.save(nextState.settings)
+        ttsManager.applySettings(nextState.settings)
     }
 
     fun selectProvider(provider: AiProviderType) {
@@ -1385,10 +1435,13 @@ class MulakhisViewModel(
     }
 
     fun deleteSavedSummary(entity: SummaryEntity) {
-        viewModelScope.launch {
-            summaryDao.delete(entity)
-            if (entity.cloudId.isNotBlank()) {
-                cloudRepo.deleteSummary(currentUserId, entity.cloudId)
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudSyncMutex.withLock {
+                summaryDao.delete(entity)
+                if (entity.cloudId.isNotBlank()) {
+                    knownCloudIds.remove(entity.cloudId)
+                    cloudRepo.deleteSummary(currentUserId, entity.cloudId)
+                }
             }
             _uiState.update { state ->
                 val clearActive = if (state.activeResult?.localId == entity.id) null else state.activeResult
@@ -1676,7 +1729,8 @@ class MulakhisViewModel(
             return
         }
 
-        viewModelScope.launch {
+        videoSearchJob?.cancel()
+        videoSearchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isSearchingVideos = true,
@@ -1688,6 +1742,7 @@ class MulakhisViewModel(
             }
             try {
                 val pageResult = VideoService.search(platform, query, langCode, safePage)
+                if (cachedVideoSearchKey != searchKey) return@launch
                 videoPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
@@ -1701,6 +1756,7 @@ class MulakhisViewModel(
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(isSearchingVideos = false) }
             } catch (e: Exception) {
+                if (cachedVideoSearchKey != searchKey) return@launch
                 val s = stringsFor(state.settings.appLanguage)
                 _uiState.update {
                     it.copy(
@@ -1798,32 +1854,39 @@ class MulakhisViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingVideoWords = true, videoError = null) }
             try {
-                queue.forEach { video ->
-                    val key = "${video.platform.name}:${video.id}"
-                    val fetched = try {
-                        VideoService.previewWordCount(
-                            item = video,
-                            preferredLangCode = langCode,
-                            startMinute = startMinArg,
-                            endMinute = endMinArg
-                        )
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (fetched != null) {
-                        val note = fetched.transcriptSource.ifBlank {
-                            if (fetched.hasRealTranscript) "Transcript" else "Metadata"
+                val semaphore = Semaphore(4)
+                coroutineScope {
+                    queue.map { video ->
+                        async {
+                            semaphore.withPermit {
+                                val key = "${video.platform.name}:${video.id}"
+                                val fetched = try {
+                                    VideoService.previewWordCount(
+                                        item = video,
+                                        preferredLangCode = langCode,
+                                        startMinute = startMinArg,
+                                        endMinute = endMinArg
+                                    )
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (fetched != null) {
+                                    val note = fetched.transcriptSource.ifBlank {
+                                        if (fetched.hasRealTranscript) "Transcript" else "Metadata"
+                                    }
+                                    _uiState.update { st ->
+                                        st.copy(
+                                            videoWordCounts = st.videoWordCounts + (key to fetched.wordCount),
+                                            videoSourceNotes = st.videoSourceNotes + (key to note),
+                                            videoHasRealTranscript = st.videoHasRealTranscript + (key to fetched.hasRealTranscript)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        _uiState.update { st ->
-                            st.copy(
-                                videoWordCounts = st.videoWordCounts + (key to fetched.wordCount),
-                                videoSourceNotes = st.videoSourceNotes + (key to note),
-                                videoHasRealTranscript = st.videoHasRealTranscript + (key to fetched.hasRealTranscript)
-                            )
-                        }
-                    }
+                    }.awaitAll()
                 }
             } finally {
                 _uiState.update { it.copy(isCheckingVideoWords = false) }
@@ -2075,7 +2138,8 @@ class MulakhisViewModel(
         val strictVerified = state.researchStrictVerified
         val searchKey = "${query.lowercase()}::$langCode::$strictVerified"
 
-        if (searchKey != cachedWebSearchKey) {
+        val isNewQuery = searchKey != cachedWebSearchKey
+        if (isNewQuery) {
             webPageCache.clear()
             cachedWebSearchKey = searchKey
         }
@@ -2094,14 +2158,15 @@ class MulakhisViewModel(
             return
         }
 
-        viewModelScope.launch {
+        webSearchJob?.cancel()
+        webSearchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isSearchingWeb = true,
                     webError = null,
                     webHasSearched = true,
                     webSearchPage = safePage,
-                    webMaxVisitedPage = if (safePage == 1) maxOf(1, webPageCache.keys.maxOrNull() ?: 1) else maxOf(it.webMaxVisitedPage, safePage)
+                    webMaxVisitedPage = if (isNewQuery) safePage else maxOf(it.webMaxVisitedPage, safePage)
                 )
             }
             try {
@@ -2111,6 +2176,7 @@ class MulakhisViewModel(
                     preferredLangCode = langCode,
                     strictVerifiedOnly = strictVerified
                 )
+                if (cachedWebSearchKey != searchKey) return@launch
                 webPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
@@ -2124,6 +2190,7 @@ class MulakhisViewModel(
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(isSearchingWeb = false) }
             } catch (e: Exception) {
+                if (cachedWebSearchKey != searchKey) return@launch
                 val s = stringsFor(state.settings.appLanguage)
                 _uiState.update {
                     it.copy(
@@ -2210,23 +2277,30 @@ class MulakhisViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingWebWords = true, webError = null) }
             try {
-                queue.forEach { page ->
-                    val fetched = try {
-                        WebService.fetchWebPageContent(page)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (fetched != null) {
-                        val note = if (fetched.usedReaderFallback) "Reader" else "HTML"
-                        _uiState.update { st ->
-                            st.copy(
-                                webWordCounts = st.webWordCounts + (page.url to fetched.wordCount),
-                                webSourceNotes = st.webSourceNotes + (page.url to note)
-                            )
+                val semaphore = Semaphore(4)
+                coroutineScope {
+                    queue.map { page ->
+                        async {
+                            semaphore.withPermit {
+                                val fetched = try {
+                                    WebService.fetchWebPageContent(page)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                if (fetched != null) {
+                                    val note = if (fetched.usedReaderFallback) "Reader" else "HTML"
+                                    _uiState.update { st ->
+                                        st.copy(
+                                            webWordCounts = st.webWordCounts + (page.url to fetched.wordCount),
+                                            webSourceNotes = st.webSourceNotes + (page.url to note)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
+                    }.awaitAll()
                 }
             } finally {
                 _uiState.update { it.copy(isCheckingWebWords = false) }
@@ -2259,40 +2333,53 @@ class MulakhisViewModel(
                     )
                 }
 
+                val semaphore = Semaphore(4)
+                val completedCounter = AtomicInteger(0)
+                val fetchedResults = coroutineScope {
+                    queue.map { page ->
+                        async {
+                            semaphore.withPermit {
+                                val fetched = try {
+                                    WebService.fetchWebPageContent(page)
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Exception) {
+                                    null
+                                }
+                                val done = completedCounter.incrementAndGet()
+                                _uiState.update { st ->
+                                    val updatedWords = if (fetched != null) {
+                                        st.webWordCounts + (page.url to fetched.wordCount)
+                                    } else st.webWordCounts
+                                    val updatedNotes = if (fetched != null) {
+                                        val note = if (fetched.usedReaderFallback) "Reader" else "HTML"
+                                        st.webSourceNotes + (page.url to note)
+                                    } else st.webSourceNotes
+                                    st.copy(
+                                        webWordCounts = updatedWords,
+                                        webSourceNotes = updatedNotes,
+                                        pipelineProgress = PipelineProgress(
+                                            stage = PipelineStage.EXTRACTING,
+                                            statusText = "قراءة صفحات الويب ($done/${queue.size})...",
+                                            detailText = page.domain,
+                                            currentChunk = done,
+                                            totalChunks = queue.size,
+                                            fraction = (done.toFloat() / queue.size.coerceAtLeast(1).toFloat()) * 0.45f
+                                        )
+                                    )
+                                }
+                                fetched
+                            }
+                        }
+                    }.awaitAll()
+                }
+
                 val combinedChunks = mutableListOf<DocumentChunk>()
                 var chunkIndex = 1
                 var succeeded = 0
-
-                queue.forEachIndexed { idx, page ->
-                    _uiState.update { st ->
-                        st.copy(
-                            pipelineProgress = PipelineProgress(
-                                stage = PipelineStage.EXTRACTING,
-                                statusText = "قراءة ${page.domain} (${idx + 1}/${queue.size})...",
-                                detailText = page.title.take(60),
-                                currentChunk = idx + 1,
-                                totalChunks = queue.size,
-                                fraction = ((idx + 0.4f) / queue.size.coerceAtLeast(1).toFloat()) * 0.45f
-                            )
-                        )
-                    }
-
-                    val fetched = try {
-                        WebService.fetchWebPageContent(page)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        null
-                    }
+                fetchedResults.forEach { fetched ->
                     if (fetched != null && fetched.extractedText.isNotBlank()) {
                         succeeded++
-                        val note = if (fetched.usedReaderFallback) "Reader" else "HTML"
-                        _uiState.update { st ->
-                            st.copy(
-                                webWordCounts = st.webWordCounts + (page.url to fetched.wordCount),
-                                webSourceNotes = st.webSourceNotes + (page.url to note)
-                            )
-                        }
                         val (parts, _) = TextChunker.splitTextIntoChunks(fetched.extractedText, settings.maxChunkWords)
                         parts.forEach { part ->
                             combinedChunks.add(

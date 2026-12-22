@@ -207,21 +207,11 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             }
         }.awaitAll()
 
-        val dossier = buildString {
-            fetchedPages.forEach { src ->
-                appendLine("=== SOURCE [${src.index}] ===")
-                appendLine("Title: ${src.title}")
-                appendLine("Domain: ${src.domain}")
-                appendLine("Trust Tier: ${tierBadgeLabel(src.trustTier, s.research)}")
-                if (src.sourceEngine.isNotBlank()) {
-                    appendLine("Discovery Engine: ${src.sourceEngine}")
-                }
-                appendLine("URL: ${src.url}")
-                appendLine("Extracted Content:")
-                appendLine(src.extractedText)
-                appendLine()
-            }
-        }.trim()
+        val dossier = buildBalancedDossier(
+            sources = fetchedPages,
+            researchStrings = s.research,
+            maxTotalChars = 90_000
+        )
 
         // Phase 4: Evidence-grounded Markdown synthesis
         onProgress(
@@ -480,8 +470,13 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                 if (prev == null) {
                     candidates[key] = enrichedItem to baseWeight
                 } else {
-                    // Multi-query consensus bump
-                    val betterItem = if (tier.authorityBonus > prev.first.trustTier.authorityBonus) enrichedItem else prev.first
+                    // Multi-query consensus bump; keep higher authority and richer snippet metadata.
+                    val betterItem = when {
+                        tier.authorityBonus > prev.first.trustTier.authorityBonus -> enrichedItem
+                        tier.authorityBonus == prev.first.trustTier.authorityBonus &&
+                            enrichedItem.snippet.length > prev.first.snippet.length -> enrichedItem
+                        else -> prev.first
+                    }
                     candidates[key] = betterItem to (maxOf(prev.second, baseWeight) + 45)
                 }
             }
@@ -517,14 +512,19 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         researchStrings: ResearchStrings? = null
     ): String {
         if (sources.isEmpty()) return markdown
-        val hasLinks = sources.any { markdown.contains(it.url, ignoreCase = true) }
-        if (hasLinks) return markdown
+        val missingSources = sources.filterNot { markdown.contains(it.url, ignoreCase = true) }
+        if (missingSources.isEmpty()) return markdown
 
+        val hasAnyRefLink = missingSources.size < sources.size
         val refsBlock = buildString {
-            appendLine()
-            appendLine("---")
-            appendLine("## $referencesHeading")
-            sources.forEach { src ->
+            if (!hasAnyRefLink) {
+                appendLine("---")
+                appendLine("## $referencesHeading")
+            } else {
+                appendLine("### $referencesHeading (+)")
+            }
+            val listToAppend = if (hasAnyRefLink) missingSources else sources
+            listToAppend.forEach { src ->
                 val cleanTitle = src.title.replace("[", "(").replace("]", ")")
                 val domainNote = if (src.domain.isNotBlank()) " — *${src.domain}*" else ""
                 val badge = if (src.trustTier.isVerified) {
@@ -534,6 +534,38 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             }
         }.trimEnd()
         return "$markdown\n\n$refsBlock"
+    }
+
+    internal fun buildBalancedDossier(
+        sources: List<ResearchSource>,
+        researchStrings: ResearchStrings? = null,
+        maxTotalChars: Int = 90_000
+    ): String {
+        if (sources.isEmpty()) return ""
+        val headerOverheadPerSource = 280
+        val usableBodyTotal = (maxTotalChars - sources.size * headerOverheadPerSource).coerceAtLeast(sources.size * 600)
+        val perSourceBodyBudget = (usableBodyTotal / sources.size).coerceIn(600, 12_500)
+
+        return buildString {
+            sources.forEach { src ->
+                appendLine("=== SOURCE [${src.index}] ===")
+                appendLine("Title: ${src.title}")
+                appendLine("Domain: ${src.domain}")
+                appendLine("Trust Tier: ${tierBadgeLabel(src.trustTier, researchStrings)}")
+                if (src.sourceEngine.isNotBlank()) {
+                    appendLine("Discovery Engine: ${src.sourceEngine}")
+                }
+                appendLine("URL: ${src.url}")
+                appendLine("Extracted Content:")
+                val trimmedBody = if (src.extractedText.length > perSourceBodyBudget) {
+                    src.extractedText.take(perSourceBodyBudget)
+                } else {
+                    src.extractedText
+                }
+                appendLine(trimmedBody)
+                appendLine()
+            }
+        }.trim()
     }
 
     private fun tierBadgeLabel(tier: SourceTrustTier, researchStrings: ResearchStrings?): String = when (tier) {

@@ -134,7 +134,8 @@ object ParallelPageProcessor {
                             return@withPermit
                         }
 
-                        processingCounter.addAndGet(batch.size)
+                        var activeInBatch = batch.size
+                        processingCounter.addAndGet(activeInBatch)
                         emitProgress()
 
                         val pendingInBatch = mutableListOf<Int>()
@@ -152,10 +153,13 @@ object ParallelPageProcessor {
                                         if (txt.isNotEmpty()) {
                                             results[idx] = txt
                                             extractedCounter.incrementAndGet()
+                                            processingCounter.decrementAndGet()
+                                            activeInBatch--
                                         } else {
                                             pendingInBatch.add(idx)
                                         }
                                     }
+                                    emitProgress()
                                 } else {
                                     val err = batchResult.exceptionOrNull()
                                     if (err is CancellationException) throw err
@@ -178,6 +182,8 @@ object ParallelPageProcessor {
                                 currentCoroutineContext().ensureActive()
                                 if (abortAuth.get()) {
                                     if (failedSet.add(pageIdx)) failedCounter.incrementAndGet()
+                                    processingCounter.decrementAndGet()
+                                    activeInBatch--
                                     continue
                                 }
                                 try {
@@ -200,10 +206,16 @@ object ParallelPageProcessor {
                                 } catch (e: Exception) {
                                     if (failedSet.add(pageIdx)) failedCounter.incrementAndGet()
                                     lastErrorRef.set(e.localizedMessage ?: "خطأ غير متوقع في الصفحة ${pageIdx + 1}.")
+                                } finally {
+                                    processingCounter.decrementAndGet()
+                                    activeInBatch--
+                                    emitProgress()
                                 }
                             }
                         } finally {
-                            processingCounter.addAndGet(-batch.size)
+                            if (activeInBatch > 0) {
+                                processingCounter.addAndGet(-activeInBatch)
+                            }
                             emitProgress()
                         }
                     }

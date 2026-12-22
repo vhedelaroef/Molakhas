@@ -37,7 +37,7 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          SDK_MANAGER=$(which sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          SDK_MANAGER=$(which sdkmanager || find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
           if [ -n "$SDK_MANAGER" ]; then
             yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
           fi
@@ -48,9 +48,18 @@ jobs:
       - name: Ensure debug.keystore exists (Debug build only)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'release' }}
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
+          decoded_ok=false
+          if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+            if tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null && \
+               keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              decoded_ok=true
+              echo "Decoded debug.keystore from debug.keystore.base64."
+            else
+              echo "::warning::debug.keystore.base64 could not be decoded cleanly; generating a fresh debug.keystore."
+              rm -f debug.keystore
+            fi
+          fi
+          if [ "$decoded_ok" != "true" ] && [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -65,16 +74,17 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
-          if [ -f app/google-services.json ]; then
+          if [ -s app/google-services.json ]; then
             echo "Found app/google-services.json in repository."
           elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
             echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret."
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
             echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
           else
-            echo "::warning::app/google-services.json is missing! Built-in Firebase Gemini will NOT be initialized in this APK."
+            rm -f app/google-services.json
+            echo "::warning::app/google-services.json is missing! Built-in Firebase Gemini & Google Sign-In will NOT be initialized in this APK. Add GOOGLE_SERVICES_JSON secret in GitHub repository settings."
           fi
 
       - name: Ensure gradlew is executable
@@ -102,7 +112,7 @@ jobs:
             fi
           fi
 
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           echo "=== Release Signing Certificate Public Fingerprints (for Firebase & Play Console) ==="
           keytool -list -v -keystore "$KEYSTORE_PATH" -alias upload -storepass:env STORE_PASSWORD | grep -E 'SHA1:|SHA256:' || {
             echo "::error::Release keystore does not contain required key alias 'upload'."

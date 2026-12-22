@@ -189,8 +189,12 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         history: List<AiChatMessage>
     ): String {
         val trimmed = message.replace(Regex("\\s+"), " ").trim()
-        if (trimmed.length >= 12) return trimmed.take(140)
-        // For short follow-ups like "more details?" or "لماذا؟", blend previous user question context
+        val lower = trimmed.lowercase()
+        val looksLikeFollowUp = trimmed.length < 24 || listOf(
+            "this", "that", "it ", "these", "those", "more ", "why", "explain", "compare",
+            "هذا", "هذه", "ذلك", "تلك", "لماذا", "اشرح", "وضح", "تفاصيل", "مزيد"
+        ).any { lower.startsWith(it) || (trimmed.length < 36 && lower.contains(it)) }
+        if (!looksLikeFollowUp) return trimmed.take(140)
         val prevUserTopic = history.lastOrNull { it.isUser && it.text.isNotBlank() }?.text
             ?.replace(Regex("\\s+"), " ")
             ?.trim()
@@ -207,7 +211,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         limit: Int
     ): List<WebPageItem> {
         if (results.isEmpty()) return emptyList()
-        return results
+        val ranked = results
             .mapIndexed { idx, item ->
                 val tierScore = when (item.trustTier) {
                     SourceTrustTier.VERIFIED_ACADEMIC -> 40
@@ -222,6 +226,25 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             }
             .sortedByDescending { it.second }
             .map { it.first }
-            .take(limit)
+
+        val selected = mutableListOf<WebPageItem>()
+        val overflow = mutableListOf<WebPageItem>()
+        val domainCounts = mutableMapOf<String, Int>()
+        for (item in ranked) {
+            val host = item.domain.trim().lowercase()
+            val cnt = domainCounts[host] ?: 0
+            if (host.isBlank() || cnt < 2) {
+                selected.add(item)
+                if (host.isNotBlank()) domainCounts[host] = cnt + 1
+                if (selected.size >= limit) return selected
+            } else {
+                overflow.add(item)
+            }
+        }
+        for (extra in overflow) {
+            if (selected.size >= limit) break
+            selected.add(extra)
+        }
+        return selected
     }
 }

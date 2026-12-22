@@ -86,6 +86,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ai.configureAppCheck
+import com.example.data.ai.isFirebaseInitialized
 import com.example.data.cloud.CloudSummaryRepository
 import com.example.data.export.SummaryExporter
 import com.example.data.export.SummaryShareHelper
@@ -118,6 +119,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -133,16 +135,21 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
-            val authFlow = remember { Firebase.auth.authStateFlow() }
+            val isFirebaseReady = remember { isFirebaseInitialized(applicationContext) }
+            val authFlow = remember(isFirebaseReady) {
+                if (isFirebaseReady) Firebase.auth.authStateFlow() else flowOf(null)
+            }
             val currentUser by authFlow.collectAsStateWithLifecycle(
-                initialValue = Firebase.auth.currentUser
+                initialValue = if (isFirebaseReady) Firebase.auth.currentUser else null
             )
             val settingsStore = remember { ApiSettingsStore(applicationContext) }
             val authSessionStore = remember { AuthSessionStore(applicationContext) }
             val initialSavedSession = remember { authSessionStore.load() }
             var isRestoringSession by remember {
                 mutableStateOf(
-                    Firebase.auth.currentUser == null && initialSavedSession.hasRestorableSession
+                    isFirebaseReady &&
+                        Firebase.auth.currentUser == null &&
+                        initialSavedSession.hasRestorableSession
                 )
             }
             val ioScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -161,12 +168,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(Unit) {
+            LaunchedEffect(isFirebaseReady) {
                 val loaded = withContext(Dispatchers.IO) { settingsStore.load() }
                 loggedOutSettings = loaded
                 androidx.compose.runtime.withFrameNanos { }
 
-                if (Firebase.auth.currentUser == null) {
+                if (isFirebaseReady && Firebase.auth.currentUser == null) {
                     if (initialSavedSession.hasRestorableSession) {
                         // Give Firebase Auth disk persistence a brief window to emit the cached user before Credential Manager
                         val hydratedUser = withTimeoutOrNull(750L) {

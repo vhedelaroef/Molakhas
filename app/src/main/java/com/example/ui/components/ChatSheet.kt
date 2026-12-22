@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -69,6 +70,7 @@ fun ChatBottomSheet(
     fontSizeSp: Float,
     onInputChange: (String) -> Unit,
     onSend: (String?) -> Unit,
+    onStop: () -> Unit = {},
     onCopyMessage: (String) -> Unit,
     onClearChat: () -> Unit,
     onDismiss: () -> Unit
@@ -79,9 +81,24 @@ fun ChatBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
+    val isNearBottom = androidx.compose.runtime.remember {
+        androidx.compose.runtime.derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) true
+            else (layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= total - 2
+        }
+    }
+
+    LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            listState.scrollToItem(messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(messages.lastOrNull()?.text?.length, isStreaming) {
+        if (messages.isNotEmpty() && isNearBottom.value) {
+            listState.scrollToItem(messages.lastIndex)
         }
     }
 
@@ -232,8 +249,10 @@ fun ChatBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(messages, key = { it.id }) { msg ->
+                            val isStreamingThis = isStreaming && msg.id == messages.lastOrNull()?.id && !msg.isUser && !msg.isError
                             ChatBubble(
                                 message = msg,
+                                isStreaming = isStreamingThis,
                                 fontSizeSp = fontSizeSp,
                                 onCopy = { onCopyMessage(msg.text) }
                             )
@@ -291,21 +310,20 @@ fun ChatBottomSheet(
                 )
 
                 FilledIconButton(
-                    onClick = { onSend(null) },
-                    enabled = inputText.isNotBlank() && !isStreaming,
+                    onClick = { if (isStreaming) onStop() else onSend(null) },
+                    enabled = isStreaming || inputText.isNotBlank(),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                        containerColor = if (isStreaming) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        contentColor = if (isStreaming) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .size(50.dp)
-                        .testTag("chat_send_button")
+                        .testTag(if (isStreaming) "chat_stop_button" else "chat_send_button")
                 ) {
                     if (isStreaming) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = strings.cancel
                         )
                     } else {
                         Icon(
@@ -322,6 +340,7 @@ fun ChatBottomSheet(
 @Composable
 private fun ChatBubble(
     message: ChatMessage,
+    isStreaming: Boolean,
     fontSizeSp: Float,
     onCopy: () -> Unit
 ) {
@@ -371,10 +390,18 @@ private fun ChatBubble(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 } else {
-                    MarkdownView(
-                        markdown = message.text,
-                        fontSizeSp = (fontSizeSp - 1f).coerceIn(13f, 18f)
-                    )
+                    if (isStreaming) {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        MarkdownView(
+                            markdown = message.text,
+                            fontSizeSp = (fontSizeSp - 1f).coerceIn(13f, 18f)
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End

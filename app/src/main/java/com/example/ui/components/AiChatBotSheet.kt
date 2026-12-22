@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +89,7 @@ fun AiChatBotSheet(
     onToggleWebSearch: (Boolean) -> Unit,
     onToggleVerifiedOnly: (Boolean) -> Unit,
     onSend: (String?) -> Unit,
+    onStop: () -> Unit = {},
     onCopyMessage: (String) -> Unit,
     onClearChat: () -> Unit,
     onDeepResearchTopic: (String) -> Unit,
@@ -100,9 +102,24 @@ fun AiChatBotSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length, isBusy) {
+    val isNearBottom = androidx.compose.runtime.remember {
+        androidx.compose.runtime.derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) true
+            else (layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= total - 2
+        }
+    }
+
+    LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            listState.scrollToItem(messages.lastIndex)
+        }
+    }
+
+    LaunchedEffect(messages.lastOrNull()?.text?.length, isBusy) {
+        if (messages.isNotEmpty() && isNearBottom.value) {
+            listState.scrollToItem(messages.lastIndex)
         }
     }
 
@@ -221,7 +238,18 @@ fun AiChatBotSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (webSearchEnabled) {
+                        Switch(
+                            checked = webSearchEnabled,
+                            onCheckedChange = onToggleWebSearch,
+                            modifier = Modifier.testTag("ai_chatbot_web_search_toggle")
+                        )
+                    }
+                    if (webSearchEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Start
+                        ) {
                             FilterChip(
                                 selected = verifiedOnly,
                                 onClick = { onToggleVerifiedOnly(!verifiedOnly) },
@@ -242,11 +270,6 @@ fun AiChatBotSheet(
                                     .testTag("ai_chatbot_verified_toggle")
                             )
                         }
-                        Switch(
-                            checked = webSearchEnabled,
-                            onCheckedChange = onToggleWebSearch,
-                            modifier = Modifier.testTag("ai_chatbot_web_search_toggle")
-                        )
                     }
                 }
             }
@@ -330,10 +353,12 @@ fun AiChatBotSheet(
                                 messages.take(idx).lastOrNull { it.isUser }?.text.orEmpty()
                             } else ""
 
+                            val isStreamingThis = isBusy && idx == messages.lastIndex && !msg.isUser && !msg.isError
                             AiChatBubble(
                                 message = msg,
                                 userTopicForResearch = matchingUserTopic,
                                 isBusy = isBusy,
+                                isStreaming = isStreamingThis,
                                 fontSizeSp = fontSizeSp,
                                 onCopy = { onCopyMessage(msg.text) },
                                 onOpenSource = { src ->
@@ -410,21 +435,20 @@ fun AiChatBotSheet(
                 )
 
                 FilledIconButton(
-                    onClick = { onSend(null) },
-                    enabled = inputText.isNotBlank() && !isBusy,
+                    onClick = { if (isBusy) onStop() else onSend(null) },
+                    enabled = isBusy || inputText.isNotBlank(),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                        containerColor = if (isBusy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        contentColor = if (isBusy) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .size(50.dp)
-                        .testTag("ai_chatbot_send_button")
+                        .testTag(if (isBusy) "ai_chatbot_stop_button" else "ai_chatbot_send_button")
                 ) {
                     if (isBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = strings.cancel
                         )
                     } else {
                         Icon(
@@ -443,6 +467,7 @@ private fun AiChatBubble(
     message: AiChatMessage,
     userTopicForResearch: String,
     isBusy: Boolean,
+    isStreaming: Boolean,
     fontSizeSp: Float,
     onCopy: () -> Unit,
     onOpenSource: (AiChatSourceRef) -> Unit,
@@ -498,10 +523,20 @@ private fun AiChatBubble(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 } else {
-                    MarkdownView(
-                        markdown = message.text,
-                        fontSizeSp = (fontSizeSp - 1f).coerceIn(13f, 18f)
-                    )
+                    if (message.text.isNotBlank()) {
+                        if (isStreaming) {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            MarkdownView(
+                                markdown = message.text,
+                                fontSizeSp = (fontSizeSp - 1f).coerceIn(13f, 18f)
+                            )
+                        }
+                    }
 
                     // Cited web sources cards
                     if (message.sources.isNotEmpty()) {
@@ -611,26 +646,38 @@ private fun SourceCitationChipCard(
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
-                if (source.trustTier.isVerified) {
-                    val label = when (source.trustTier) {
-                        SourceTrustTier.VERIFIED_ACADEMIC -> researchStrings.tierAcademic
-                        SourceTrustTier.VERIFIED_OFFICIAL -> researchStrings.tierOfficial
-                        SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> researchStrings.tierReference
-                        SourceTrustTier.REPUTABLE_MEDIA -> researchStrings.tierTrusted
-                        SourceTrustTier.GENERAL_WEB -> researchStrings.tierWeb
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
+                val label = when (source.trustTier) {
+                    SourceTrustTier.VERIFIED_ACADEMIC -> researchStrings.tierAcademic
+                    SourceTrustTier.VERIFIED_OFFICIAL -> researchStrings.tierOfficial
+                    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> researchStrings.tierReference
+                    SourceTrustTier.REPUTABLE_MEDIA -> researchStrings.tierTrusted
+                    SourceTrustTier.GENERAL_WEB -> researchStrings.tierWeb
+                }
+                val badgeBg = when (source.trustTier) {
+                    SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.primaryContainer
+                    SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.secondaryContainer
+                    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.tertiaryContainer
+                    SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.surfaceContainerHighest
+                    SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.surfaceContainer
+                }
+                val badgeFg = when (source.trustTier) {
+                    SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.onPrimaryContainer
+                    SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.onSecondaryContainer
+                    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.onTertiaryContainer
+                    SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.primary
+                    SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = badgeFg,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Icon(

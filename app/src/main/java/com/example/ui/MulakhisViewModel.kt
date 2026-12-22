@@ -11,9 +11,6 @@ import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.NetworkHelper
 import com.example.data.audio.SummaryTtsManager
-import com.example.data.cloud.CloudSummary
-import com.example.data.cloud.CloudSummaryRepository
-import com.example.data.cloud.CloudSyncState
 import com.example.data.local.ApiSettingsStore
 import com.example.data.local.MulakhisDatabase
 import com.example.data.local.SummaryEntity
@@ -50,14 +47,10 @@ import com.example.data.video.VideoPlatform
 import com.example.data.video.VideoService
 import com.example.data.web.WebPageItem
 import com.example.data.web.WebService
-import com.example.ui.auth.signOutWithGoogle
 import com.example.ui.i18n.stringsFor
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -65,14 +58,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
@@ -160,9 +150,7 @@ data class MainUiState(
 }
 
 class MulakhisViewModel(
-    private val appContext: Context,
-    private val cloudRepo: CloudSummaryRepository?,
-    private val currentUserId: String
+    private val appContext: Context
 ) : ViewModel() {
 
     private val settingsStore = ApiSettingsStore(appContext)
@@ -182,9 +170,6 @@ class MulakhisViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
     val ttsState: StateFlow<TtsUiState> = ttsManager.state
 
-    private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Idle)
-    val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
-
     init {
         viewModelScope.launch {
             val loadedSettings = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -193,7 +178,6 @@ class MulakhisViewModel(
             _uiState.update { it.copy(settings = loadedSettings) }
             ttsManager.applySettings(loadedSettings)
         }
-        startCloudSync()
     }
 
     val savedSummaries: StateFlow<List<SummaryEntity>> = summaryDao.observeAll()
@@ -206,8 +190,6 @@ class MulakhisViewModel(
     private var webSearchJob: Job? = null
     private val videoSearchSeq = AtomicInteger(0)
     private val webSearchSeq = AtomicInteger(0)
-    private val cloudSyncMutex = Mutex()
-    private val knownCloudIds = mutableSetOf<String>()
     private var lastSummarizedDoc: ParsedDocument? = null
     private var lastSummarizedChunks: List<DocumentChunk> = emptyList()
     private var lastSummarizedScopeLabel: String = ""
@@ -216,150 +198,16 @@ class MulakhisViewModel(
     private val webPageCache = mutableMapOf<Int, Pair<List<WebPageItem>, Boolean>>()
     private var cachedWebSearchKey: String = ""
 
-    private fun startCloudSync() {
-        val repo = cloudRepo ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            repo.observeCloudSummaries(currentUserId)
-                .catch { e ->
-                    if (e is CancellationException) throw e
-                    _cloudSyncState.value = CloudSyncState.Error(e.localizedMessage ?: "Cloud sync error")
-                }
-                .collect { cloudItems ->
-                    cloudSyncMutex.withLock {
-                        mergeCloudSummariesIntoLocal(cloudItems)
-                    }
-                    _cloudSyncState.value = CloudSyncState.Synced(
-                        count = cloudItems.size,
-                        lastSyncedAtMillis = System.currentTimeMillis()
-                    )
-                }
-        }
-        syncCloudNow()
-    }
-
-    fun syncCloudNow() {
-        val repo = cloudRepo ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            cloudSyncMutex.withLock {
-                _cloudSyncState.value = CloudSyncState.Syncing
-                runCatching { Firebase.auth.currentUser }.getOrNull()?.let { user ->
-                    repo.upsertUserProfile(user)
-                }
-                val locals = summaryDao.getAllOnce()
-                var lastError: String? = null
-                for (local in locals) {
-                    if (local.cloudId.isBlank()) {
-                        val res = repo.upsertSummary(currentUserId, local)
-                        res.onSuccess { docId ->
-                            summaryDao.setCloudId(local.id, docId)
-                            knownCloudIds.add(docId)
-                        }.onFailure { err ->
-                            lastError = err.localizedMessage
-                        }
-                    }
-                }
-                val totalAfter = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
-                if (lastError != null && totalAfter == 0) {
-                    _cloudSyncState.value = CloudSyncState.Error(lastError)
-                } else {
-                    _cloudSyncState.value = CloudSyncState.Synced(
-                        count = totalAfter,
-                        lastSyncedAtMillis = System.currentTimeMillis()
-                    )
-                }
-            }
-        }
-    }
-
-    private suspend fun mergeCloudSummariesIntoLocal(cloudItems: List<CloudSummary>) {
-        val currentCloudIds = cloudItems.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
-        val allLocals = summaryDao.getAllOnce()
-
-        // Propagate remote deletions safely only for IDs previously confirmed in cloud snapshot.
-        val removedCloudIds = knownCloudIds - currentCloudIds
-        if (removedCloudIds.isNotEmpty()) {
-            allLocals.filter { it.cloudId in removedCloudIds }.forEach { stale ->
-                summaryDao.delete(stale)
-                _uiState.update { st ->
-                    if (st.activeResult?.localId == stale.id) st.copy(activeResult = null) else st
-                }
-            }
-        }
-        knownCloudIds.clear()
-        knownCloudIds.addAll(currentCloudIds)
-
-        if (cloudItems.isEmpty()) return
-
-        val unlinkedLocals = allLocals.filter { it.cloudId.isBlank() }
-        for (cloud in cloudItems) {
-            if (cloud.id.isBlank()) continue
-            val existingByCloudId = summaryDao.getByCloudId(cloud.id)
-            if (existingByCloudId != null) {
-                val differs = existingByCloudId.isFavorite != cloud.favorite ||
-                    existingByCloudId.markdownContent != cloud.markdownContent ||
-                    existingByCloudId.documentTitle != cloud.documentTitle ||
-                    existingByCloudId.scopeLabel != cloud.scopeLabel ||
-                    existingByCloudId.styleName != cloud.styleName ||
-                    existingByCloudId.lengthName != cloud.lengthName ||
-                    existingByCloudId.customInstructions != cloud.customInstructions ||
-                    existingByCloudId.providerLabel != cloud.providerLabel ||
-                    existingByCloudId.modelName != cloud.modelName ||
-                    existingByCloudId.sourceContext != cloud.sourceContext
-                if (differs) {
-                    summaryDao.insert(cloud.toLocalEntity(existingLocalId = existingByCloudId.id))
-                }
-            } else {
-                val matchingUnlinked = unlinkedLocals.firstOrNull {
-                    it.createdAtMillis == cloud.createdAtMillis &&
-                        it.documentTitle.equals(cloud.documentTitle, ignoreCase = true)
-                }
-                if (matchingUnlinked != null) {
-                    summaryDao.insert(cloud.toLocalEntity(existingLocalId = matchingUnlinked.id))
-                } else {
-                    summaryDao.insert(cloud.toLocalEntity(existingLocalId = 0L))
-                }
-            }
-        }
-    }
-
-    private fun pushSummaryToCloudAsync(localId: Long, entity: SummaryEntity) {
-        val repo = cloudRepo ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            cloudSyncMutex.withLock {
-                // Ensure local record was not deleted before background push executed.
-                if (summaryDao.getById(localId) == null) return@withLock
-                repo.upsertSummary(currentUserId, entity)
-                    .onSuccess { docId ->
-                        summaryDao.setCloudId(localId, docId)
-                        knownCloudIds.add(docId)
-                        val syncedCount = summaryDao.getAllOnce().count { it.cloudId.isNotBlank() }
-                        _cloudSyncState.value = CloudSyncState.Synced(syncedCount, System.currentTimeMillis())
-                    }
-                    .onFailure { err ->
-                        _cloudSyncState.value = CloudSyncState.Error(
-                            err.localizedMessage ?: "Cloud sync pending"
-                        )
-                    }
-            }
-        }
-    }
-
-    fun signOut(context: Context) {
-        activeJob?.cancel()
+    fun stopChat() {
         chatJob?.cancel()
+        chatJob = null
+        _uiState.update { it.copy(isChatStreaming = false) }
+    }
+
+    fun stopAiChat() {
         aiChatBotJob?.cancel()
-        ttsManager.stop()
-        viewModelScope.launch {
-            withContext(NonCancellable) {
-                // Remove cloud-synced records from local cache on explicit sign-out for clean multi-account separation
-                runCatching {
-                    summaryDao.getAllOnce()
-                        .filter { it.cloudId.isNotBlank() }
-                        .forEach { summaryDao.delete(it) }
-                }
-                signOutWithGoogle(context)
-            }
-        }
+        aiChatBotJob = null
+        _uiState.update { it.copy(isAiChatBusy = false, aiChatStatusText = "") }
     }
 
     fun selectTab(tab: AppTab) {
@@ -1358,7 +1206,6 @@ class MulakhisViewModel(
                 sourceContext = result.sourceContext
             )
             val savedId = summaryDao.insert(newEntity)
-            pushSummaryToCloudAsync(savedId, newEntity.copy(id = savedId))
 
             chatJob?.cancel()
             _uiState.update {
@@ -1441,13 +1288,7 @@ class MulakhisViewModel(
 
     fun deleteSavedSummary(entity: SummaryEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            cloudSyncMutex.withLock {
-                summaryDao.delete(entity)
-                if (entity.cloudId.isNotBlank()) {
-                    knownCloudIds.remove(entity.cloudId)
-                    cloudRepo?.deleteSummary(currentUserId, entity.cloudId)
-                }
-            }
+            summaryDao.delete(entity)
             _uiState.update { state ->
                 val clearActive = if (state.activeResult?.localId == entity.id) null else state.activeResult
                 state.copy(
@@ -1462,11 +1303,6 @@ class MulakhisViewModel(
         val nextFav = !entity.isFavorite
         viewModelScope.launch {
             summaryDao.setFavorite(entity.id, nextFav)
-            if (entity.cloudId.isNotBlank()) {
-                cloudRepo?.updateFavorite(currentUserId, entity.cloudId, nextFav)
-            } else {
-                pushSummaryToCloudAsync(entity.id, entity.copy(isFavorite = nextFav))
-            }
             _uiState.update { state ->
                 val strings = stringsFor(state.settings.appLanguage)
                 val updatedActive = if (state.activeResult?.localId == entity.id) {
@@ -1488,14 +1324,6 @@ class MulakhisViewModel(
         val nextFav = !active.isFavorite
         viewModelScope.launch {
             summaryDao.setFavorite(localId, nextFav)
-            val entity = summaryDao.getById(localId)
-            if (entity != null) {
-                if (entity.cloudId.isNotBlank()) {
-                    cloudRepo?.updateFavorite(currentUserId, entity.cloudId, nextFav)
-                } else {
-                    pushSummaryToCloudAsync(localId, entity.copy(isFavorite = nextFav))
-                }
-            }
             _uiState.update { state ->
                 val strings = stringsFor(state.settings.appLanguage)
                 val updatedActive = if (state.activeResult?.localId == localId) {
@@ -1589,21 +1417,25 @@ class MulakhisViewModel(
 
         chatJob?.cancel()
         chatJob = viewModelScope.launch {
+            var lastEmitMs = 0L
             try {
                 val reply = aiClient.chatWithContext(
                     settings = settings,
                     systemPrompt = systemPrompt,
                     history = priorHistory,
                     userMessage = userText,
-                    maxOutputTokens = 4096,
+                    maxOutputTokens = 2048,
                     onStreamDelta = { partial ->
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastEmitMs < 55L && lastEmitMs != 0L) return@chatWithContext
+                        lastEmitMs = nowMs
                         _uiState.update { st ->
                             val existingIdx = st.chatMessages.indexOfFirst { it.id == assistantId }
                             val updatedMsg = ChatMessage(
                                 id = assistantId,
                                 isUser = false,
                                 text = partial,
-                                timestampMillis = System.currentTimeMillis()
+                                timestampMillis = nowMs
                             )
                             val updatedList = if (existingIdx >= 0) {
                                 st.chatMessages.toMutableList().apply { set(existingIdx, updatedMsg) }
@@ -2546,7 +2378,6 @@ class MulakhisViewModel(
                     sourceContext = result.sourceContext
                 )
                 val savedId = summaryDao.insert(researchEntity)
-                pushSummaryToCloudAsync(savedId, researchEntity.copy(id = savedId))
 
                 chatJob?.cancel()
                 _uiState.update {
@@ -2655,6 +2486,8 @@ class MulakhisViewModel(
 
         aiChatBotJob?.cancel()
         aiChatBotJob = viewModelScope.launch {
+            var lastEmitMs = 0L
+            var earlySources: List<com.example.data.model.AiChatSourceRef> = emptyList()
             try {
                 val (reply, sources) = aiChatBotService.sendMessage(
                     userMessage = userText,
@@ -2665,15 +2498,39 @@ class MulakhisViewModel(
                     onStatus = { status ->
                         _uiState.update { st -> st.copy(aiChatStatusText = status) }
                     },
+                    onSourcesReady = { readySources ->
+                        earlySources = readySources
+                        _uiState.update { st ->
+                            val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
+                            val msg = AiChatMessage(
+                                id = assistantId,
+                                isUser = false,
+                                text = if (existingIdx >= 0) st.aiChatMessages[existingIdx].text else "",
+                                timestampMillis = System.currentTimeMillis(),
+                                usedWebSearch = readySources.isNotEmpty(),
+                                sources = readySources
+                            )
+                            val updatedList = if (existingIdx >= 0) {
+                                st.aiChatMessages.toMutableList().apply { set(existingIdx, msg) }
+                            } else {
+                                st.aiChatMessages + msg
+                            }
+                            st.copy(aiChatMessages = updatedList)
+                        }
+                    },
                     onStreamDelta = { partial ->
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastEmitMs < 55L && lastEmitMs != 0L) return@sendMessage
+                        lastEmitMs = nowMs
                         _uiState.update { st ->
                             val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
                             val updatedMsg = AiChatMessage(
                                 id = assistantId,
                                 isUser = false,
                                 text = partial,
-                                timestampMillis = System.currentTimeMillis(),
-                                usedWebSearch = webEnabled
+                                timestampMillis = nowMs,
+                                usedWebSearch = webEnabled,
+                                sources = earlySources
                             )
                             val updatedList = if (existingIdx >= 0) {
                                 st.aiChatMessages.toMutableList().apply { set(existingIdx, updatedMsg) }

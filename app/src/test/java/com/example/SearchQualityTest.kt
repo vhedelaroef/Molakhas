@@ -439,5 +439,30 @@ class SearchQualityTest {
         assertTrue(completed.contains("https://www.reuters.com/tech/second-report"))
         assertEquals(1, Regex("https://arxiv\\.org/abs/2501\\.00001").findAll(completed).count())
     }
+
+    @Test
+    fun all_38_languages_have_unique_codes_rtl_flags_and_valid_strings() {
+        val langs = com.example.data.model.AppLanguage.entries
+        assertEquals(38, langs.size)
+        assertEquals(38, langs.map { it.code }.toSet().size)
+
+        val expectedRtl = setOf(
+            com.example.data.model.AppLanguage.AR,
+            com.example.data.model.AppLanguage.UR,
+            com.example.data.model.AppLanguage.FA,
+            com.example.data.model.AppLanguage.HE
+        )
+        assertEquals(expectedRtl, langs.filter { it.isRtl }.toSet())
+
+        langs.forEach { lang ->
+            val s = com.example.ui.i18n.stringsFor(lang)
+            assertTrue("Blank tabSummarize for $lang", s.tabSummarize.isNotBlank())
+            assertTrue("Blank tabWeb for $lang", s.tabWeb.isNotBlank())
+            assertTrue("Blank tierAcademic for $lang", s.research.tierAcademic.isNotBlank())
+            assertTrue("Blank tierWeb for $lang", s.research.tierWeb.isNotBlank())
+            assertTrue("Blank groupedByTrustHint for $lang", s.research.groupedByTrustHint.isNotBlank())
+            assertTrue("Blank aiChat title for $lang", s.aiChat.assistantTitle.isNotBlank())
+        }
+    }
 }
 

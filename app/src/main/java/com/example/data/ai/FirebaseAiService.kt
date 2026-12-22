@@ -418,7 +418,7 @@ class FirebaseAiService(
                     text(text)
                 }
             }
-        val safeMaxTokens = maxOutputTokens.coerceIn(1024, 8192)
+        val safeMaxTokens = maxOutputTokens.coerceIn(512, 4096)
 
         try {
             return withAppCheckRetry {
@@ -427,8 +427,8 @@ class FirebaseAiService(
                 runStreamWithUnaryFallback(
                     primary = primary,
                     fallback = fallback,
-                    primaryTimeoutMs = FAST_PRIMARY_TIMEOUT_MS + 10_000L,
-                    fallbackTimeoutMs = FALLBACK_TIMEOUT_MS + 10_000L,
+                    primaryTimeoutMs = 18_000L,
+                    fallbackTimeoutMs = 28_000L,
                     streamCall = { model ->
                         val chat = model.startChat(history = chatHistory)
                         val accumulated = StringBuilder()

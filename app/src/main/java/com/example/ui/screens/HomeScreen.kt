@@ -64,6 +64,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,7 @@ import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.parser.DocumentParser
+import com.example.ui.components.LanguagePickerSheet
 import com.example.ui.components.OutputModeSelector
 import com.example.ui.components.PipelineProgressCard
 import com.example.ui.components.TargetSizeSelector
@@ -440,53 +442,39 @@ private fun HeroBannerCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .clickable { showLangMenu = true }
-                                    .testTag("hero_language_badge")
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { showLangMenu = true }
+                                .testTag("hero_language_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Language,
-                                        contentDescription = strings.languageSectionTitle,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = settings.appLanguage.code.uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Language,
+                                    contentDescription = strings.languageSectionTitle,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = settings.appLanguage.code.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
-                            DropdownMenu(
-                                expanded = showLangMenu,
-                                onDismissRequest = { showLangMenu = false }
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = lang.nativeName,
-                                                fontWeight = if (lang == settings.appLanguage) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (lang == settings.appLanguage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        },
-                                        onClick = {
-                                            showLangMenu = false
-                                            onUpdateLanguage(lang)
-                                        }
-                                    )
-                                }
-                            }
+                        }
+                        if (showLangMenu) {
+                            LanguagePickerSheet(
+                                selectedLanguage = settings.appLanguage,
+                                onSelectLanguage = onUpdateLanguage,
+                                onDismiss = { showLangMenu = false }
+                            )
                         }
 
                         Surface(

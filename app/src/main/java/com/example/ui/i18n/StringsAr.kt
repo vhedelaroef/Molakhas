@@ -40,7 +40,10 @@ internal val stringsAr = UiStrings(
     tabSettings = "إعدادات",
 
     languageSectionTitle = "لغة التطبيق والملخصات",
-    languageHint = "يتغير اتجاه الواجهة وكل النصوص ولغة التلخيص الناتجة فوراً."
+    languageHint = "يتغير اتجاه الواجهة وكل النصوص ولغة التلخيص الناتجة فوراً.",
+    allLanguagesBtn = { n -> "كل اللغات ($n)" },
+    languageSearchPlaceholder = "ابحث عن لغة...",
+    noMatchingLanguage = "لا توجد لغة مطابقة للبحث."
     ),
     home = HomeStrings(
     uploadBookTitle = "ارفع كتاباً أو عدة كتب",
@@ -457,7 +460,15 @@ internal val stringsAr = UiStrings(
         tierOfficial = "رسمي",
         tierReference = "موسوعي",
         tierTrusted = "إعلام موثوق",
-        tierWeb = "ويب"
+        tierWeb = "ويب",
+        filterAllLabel = { n -> "الكل ($n)" },
+        tierAcademicDesc = "أبحاث محكّمة وجامعات ومصادر .edu",
+        tierOfficialDesc = "جهات حكومية ومنظمات رسمية و.gov",
+        tierReferenceDesc = "موسوعات ومراجع علمية ومعايير معتمدة",
+        tierTrustedDesc = "منصات إخبارية وصحفية راسخة وموثوقة",
+        tierWebDesc = "مواقع ويب عامة ومقالات مستقلة",
+        groupedByTrustHint = "المصادر مقسّمة حسب درجة الموثوقية",
+        groupCountLabel = { n -> when (n) { 1 -> "مصدر واحد"; 2 -> "مصدران"; in 3..10 -> "$n مصادر"; else -> "$n مصدراً" } }
     ),
     auth = AuthStrings(
         welcomeTitle = "Artificial Summarizer",

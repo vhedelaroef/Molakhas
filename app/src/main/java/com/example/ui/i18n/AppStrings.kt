@@ -62,7 +62,10 @@ data class CommonStrings(
     val tabLibrary: String,
     val tabSettings: String,
     val languageSectionTitle: String,
-    val languageHint: String
+    val languageHint: String,
+    val allLanguagesBtn: (Int) -> String = { n -> "All $n languages" },
+    val languageSearchPlaceholder: String = "Search language...",
+    val noMatchingLanguage: String = "No matching languages found."
 )
 
 data class HomeStrings(
@@ -445,7 +448,15 @@ data class ResearchStrings(
     val tierOfficial: String = "Official",
     val tierReference: String = "Reference",
     val tierTrusted: String = "Trusted Media",
-    val tierWeb: String = "Web"
+    val tierWeb: String = "Web",
+    val filterAllLabel: (Int) -> String = { n -> "All ($n)" },
+    val tierAcademicDesc: String = "Peer-reviewed papers, universities & .edu domains",
+    val tierOfficialDesc: String = "Government agencies, international bodies & .gov",
+    val tierReferenceDesc: String = "Encyclopedias, standards & curated reference hubs",
+    val tierTrustedDesc: String = "Established newsrooms & verified publications",
+    val tierWebDesc: String = "General web pages & independent blogs",
+    val groupedByTrustHint: String = "Results grouped by source reliability",
+    val groupCountLabel: (Int) -> String = { n -> if (n == 1) "1 source" else "$n sources" }
 )
 
 data class AuthStrings(
@@ -1055,4 +1066,26 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
     AppLanguage.JA -> stringsJa
     AppLanguage.HI -> stringsHi
     AppLanguage.UR -> stringsUr
+    AppLanguage.FA -> stringsFa
+    AppLanguage.HE -> stringsHe
+    AppLanguage.KO -> stringsKo
+    AppLanguage.VI -> stringsVi
+    AppLanguage.TH -> stringsTh
+    AppLanguage.PL -> stringsPl
+    AppLanguage.UK -> stringsUk
+    AppLanguage.EL -> stringsEl
+    AppLanguage.SV -> stringsSv
+    AppLanguage.DA -> stringsDa
+    AppLanguage.NO -> stringsNo
+    AppLanguage.FI -> stringsFi
+    AppLanguage.CS -> stringsCs
+    AppLanguage.RO -> stringsRo
+    AppLanguage.HU -> stringsHu
+    AppLanguage.BG -> stringsBg
+    AppLanguage.SR -> stringsSr
+    AppLanguage.HR -> stringsHr
+    AppLanguage.MS -> stringsMs
+    AppLanguage.TL -> stringsTl
+    AppLanguage.BN -> stringsBn
+    AppLanguage.SW -> stringsSw
 }

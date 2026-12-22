@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Interactive Google Gemini AI Chatbot with optional Live Web Search & Verified-Source Grounding.
@@ -28,6 +29,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         verifiedOnly: Boolean,
         settings: ApiSettings,
         onStatus: (String) -> Unit = {},
+        onSourcesReady: (List<AiChatSourceRef>) -> Unit = {},
         onStreamDelta: (String) -> Unit = {}
     ): Pair<String, List<AiChatSourceRef>> = coroutineScope {
         val cleanMsg = userMessage.trim()
@@ -35,8 +37,8 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
 
         val priorHistory = history
             .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(12)
-            .map { it.isUser to it.text }
+            .takeLast(8)
+            .map { it.isUser to it.text.take(900) }
 
         if (!webSearchEnabled) {
             val sysPrompt = """
@@ -51,7 +53,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 systemPrompt = sysPrompt,
                 history = priorHistory,
                 userMessage = cleanMsg,
-                maxOutputTokens = 4096,
+                maxOutputTokens = 2048,
                 onStreamDelta = onStreamDelta
             )
             return@coroutineScope reply to emptyList()
@@ -62,12 +64,14 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         val searchQuery = buildSearchQueryFromMessage(cleanMsg, history)
 
         var candidates: List<WebPageItem> = try {
-            WebService.search(
-                query = searchQuery,
-                page = 1,
-                preferredLangCode = settings.appLanguage.code,
-                strictVerifiedOnly = verifiedOnly
-            ).results
+            withTimeoutOrNull(8_500L) {
+                WebService.search(
+                    query = searchQuery,
+                    page = 1,
+                    preferredLangCode = settings.appLanguage.code,
+                    strictVerifiedOnly = verifiedOnly
+                ).results
+            }.orEmpty()
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
@@ -77,12 +81,14 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         // If strict verified filter returned empty, fall back gracefully to standard multi-engine ranking (still sorted by trust)
         if (candidates.isEmpty() && verifiedOnly) {
             candidates = try {
-                WebService.search(
-                    query = searchQuery,
-                    page = 1,
-                    preferredLangCode = settings.appLanguage.code,
-                    strictVerifiedOnly = false
-                ).results
+                withTimeoutOrNull(7_000L) {
+                    WebService.search(
+                        query = searchQuery,
+                        page = 1,
+                        preferredLangCode = settings.appLanguage.code,
+                        strictVerifiedOnly = false
+                    ).results
+                }.orEmpty()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
@@ -90,7 +96,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             }
         }
 
-        val topCandidates = selectTopChatSources(candidates, limit = 5)
+        val topCandidates = selectTopChatSources(candidates, limit = 4)
 
         if (topCandidates.isEmpty()) {
             val fallbackSys = """
@@ -103,19 +109,21 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 systemPrompt = fallbackSys,
                 history = priorHistory,
                 userMessage = cleanMsg,
-                maxOutputTokens = 3072,
+                maxOutputTokens = 2048,
                 onStreamDelta = onStreamDelta
             )
             return@coroutineScope reply to emptyList()
         }
 
-        // Concurrent extraction of top candidate pages
+        // Concurrent bounded extraction of top 4 candidate pages with strict per-page timeout
         val semaphore = Semaphore(4)
         val extractedList = topCandidates.mapIndexed { idx, item ->
             async {
                 semaphore.withPermit {
                     val fetched = try {
-                        WebService.fetchWebPageContent(item)
+                        withTimeoutOrNull(4_500L) {
+                            WebService.fetchWebPageContent(item)
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (_: Exception) {
@@ -131,7 +139,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     }
                     val body = fetched?.extractedText?.trim().orEmpty()
                     val usableContent = if (body.length >= 100) {
-                        body.take(6500)
+                        body.take(2_800)
                     } else {
                         item.snippet.ifBlank { resolvedTitle }
                     }
@@ -152,6 +160,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         }.awaitAll()
 
         val sourceRefs = extractedList.map { it.first }
+        onSourcesReady(sourceRefs)
         onStatus(s.aiChat.sourcesUsedLabel(sourceRefs.size))
 
         val dossier = buildString {
@@ -185,7 +194,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             systemPrompt = groundedSystemPrompt,
             history = priorHistory,
             userMessage = cleanMsg,
-            maxOutputTokens = 4096,
+            maxOutputTokens = 2048,
             onStreamDelta = onStreamDelta
         )
 

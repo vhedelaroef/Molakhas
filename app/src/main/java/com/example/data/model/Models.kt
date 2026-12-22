@@ -21,7 +21,29 @@ enum class AppLanguage(
     ZH("zh", "中文", "Simplified Chinese", false),
     JA("ja", "日本語", "Japanese", false),
     HI("hi", "हिन्दी", "Hindi", false),
-    UR("ur", "اردو", "Urdu", true)
+    UR("ur", "اردو", "Urdu", true),
+    FA("fa", "فارسی", "Persian (Farsi)", true),
+    HE("he", "עברית", "Hebrew", true),
+    KO("ko", "한국어", "Korean", false),
+    VI("vi", "Tiếng Việt", "Vietnamese", false),
+    TH("th", "ไทย", "Thai", false),
+    PL("pl", "Polski", "Polish", false),
+    UK("uk", "Українська", "Ukrainian", false),
+    EL("el", "Ελληνικά", "Greek", false),
+    SV("sv", "Svenska", "Swedish", false),
+    DA("da", "Dansk", "Danish", false),
+    NO("nb", "Norsk", "Norwegian", false),
+    FI("fi", "Suomi", "Finnish", false),
+    CS("cs", "Čeština", "Czech", false),
+    RO("ro", "Română", "Romanian", false),
+    HU("hu", "Magyar", "Hungarian", false),
+    BG("bg", "Български", "Bulgarian", false),
+    SR("sr", "Српски", "Serbian", false),
+    HR("hr", "Hrvatski", "Croatian", false),
+    MS("ms", "Bahasa Melayu", "Malay", false),
+    TL("tl", "Tagalog", "Filipino (Tagalog)", false),
+    BN("bn", "বাংলা", "Bengali", false),
+    SW("sw", "Kiswahili", "Swahili", false)
 }
 
 enum class AppTab(val labelAr: String) {

@@ -37,8 +37,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -68,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -145,7 +149,32 @@ fun WebScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    var inputMode by remember { mutableIntStateOf(0) } // 0 = search, 1 = links, 2 = deep research
+    var inputMode by rememberSaveable { mutableIntStateOf(0) } // 0 = search, 1 = links, 2 = deep research
+    var selectedTrustFilter by rememberSaveable { mutableStateOf<SourceTrustTier?>(null) }
+
+    val orderedTiers = remember {
+        listOf(
+            SourceTrustTier.VERIFIED_ACADEMIC,
+            SourceTrustTier.VERIFIED_OFFICIAL,
+            SourceTrustTier.TRUSTED_ENCYCLOPEDIA,
+            SourceTrustTier.REPUTABLE_MEDIA,
+            SourceTrustTier.GENERAL_WEB
+        )
+    }
+
+    val groupedResults = remember(searchResults) {
+        val byTier = searchResults.groupBy { it.trustTier }
+        orderedTiers.mapNotNull { tier ->
+            val list = byTier[tier]
+            if (list.isNullOrEmpty()) null else tier to list
+        }
+    }
+
+    LaunchedEffect(searchResults) {
+        if (selectedTrustFilter != null && searchResults.none { it.trustTier == selectedTrustFilter }) {
+            selectedTrustFilter = null
+        }
+    }
 
     val queuedUrls = remember(webQueue) { webQueue.map { it.url }.toSet() }
 
@@ -197,7 +226,9 @@ fun WebScreen(
                         onClick = { inputMode = 0 },
                         shape = SegmentedButtonDefaults.itemShape(0, 3),
                         icon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        modifier = Modifier.testTag("web_mode_search")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("web_mode_search")
                     ) {
                         Text(strings.modeSearch, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -206,7 +237,9 @@ fun WebScreen(
                         onClick = { inputMode = 1 },
                         shape = SegmentedButtonDefaults.itemShape(1, 3),
                         icon = { Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        modifier = Modifier.testTag("web_mode_links")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("web_mode_links")
                     ) {
                         Text(strings.modeLinks, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -220,7 +253,9 @@ fun WebScreen(
                         },
                         shape = SegmentedButtonDefaults.itemShape(2, 3),
                         icon = { Icon(Icons.Rounded.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        modifier = Modifier.testTag("web_mode_deep_research")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("web_mode_deep_research")
                     ) {
                         Text(strings.research.modeLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -537,21 +572,107 @@ fun WebScreen(
                         }
                     }
                 } else {
-                    items(searchResults, key = { it.url }) { page ->
-                        val selected = page.url in queuedUrls
-                        WebResultCard(
-                            page = page,
-                            selected = selected,
-                            openLabel = strings.openSite,
-                            selectedLabel = strings.selected,
-                            selectLabel = strings.select,
-                            onToggle = { onToggleInQueue(page) },
-                            onOpenExternal = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page.url)))
+                    item(key = "web_trust_filter_bar") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = strings.research.groupedByTrustHint,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedTrustFilter == null,
+                                    onClick = { selectedTrustFilter = null },
+                                    label = {
+                                        Text(
+                                            text = strings.research.filterAllLabel(searchResults.size),
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("trust_filter_all")
+                                )
+                                groupedResults.forEach { (tier, tierItems) ->
+                                    val isSelected = selectedTrustFilter == tier
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            selectedTrustFilter = if (isSelected) null else tier
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = trustTierIcon(tier),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "${resolveTrustTierLabel(tier, strings.research)} (${tierItems.size})",
+                                                maxLines = 1
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = trustTierContainerColor(tier),
+                                            selectedLabelColor = trustTierContentColor(tier),
+                                            selectedLeadingIconColor = trustTierContentColor(tier)
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("trust_filter_${tier.name.lowercase()}")
+                                    )
                                 }
                             }
-                        )
+                        }
+                    }
+
+                    val visibleGroups = if (selectedTrustFilter == null) {
+                        groupedResults
+                    } else {
+                        groupedResults.filter { it.first == selectedTrustFilter }
+                    }
+
+                    visibleGroups.forEach { (tier, tierPages) ->
+                        item(key = "trust_header_${tier.name}") {
+                            TrustTierGroupHeader(
+                                tier = tier,
+                                count = tierPages.size,
+                                researchStrings = strings.research
+                            )
+                        }
+                        items(tierPages, key = { it.url }) { page ->
+                            val selected = page.url in queuedUrls
+                            WebResultCard(
+                                page = page,
+                                selected = selected,
+                                openLabel = strings.openSite,
+                                selectedLabel = strings.selected,
+                                selectLabel = strings.select,
+                                onToggle = { onToggleInQueue(page) },
+                                onOpenExternal = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page.url)))
+                                    }
+                                }
+                            )
+                        }
                     }
                     item {
                         SearchPaginationBar(
@@ -880,28 +1001,18 @@ private fun WebResultCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (page.trustTier.isVerified) {
-                            val tierLabel = resolveTrustTierLabel(page.trustTier, LocalAppStrings.current.research)
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = when (page.trustTier) {
-                                    SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.primaryContainer
-                                    SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.secondaryContainer
-                                    else -> MaterialTheme.colorScheme.tertiaryContainer
-                                }
-                            ) {
-                                Text(
-                                    text = tierLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = when (page.trustTier) {
-                                        SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        else -> MaterialTheme.colorScheme.onTertiaryContainer
-                                    },
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                        val tierLabel = resolveTrustTierLabel(page.trustTier, LocalAppStrings.current.research)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = trustTierContainerColor(page.trustTier)
+                        ) {
+                            Text(
+                                text = tierLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = trustTierContentColor(page.trustTier),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
                     Text(
@@ -956,10 +1067,113 @@ private fun WebResultCard(
     }
 }
 
+@Composable
+private fun TrustTierGroupHeader(
+    tier: SourceTrustTier,
+    count: Int,
+    researchStrings: ResearchStrings
+) {
+    val container = trustTierContainerColor(tier)
+    val content = trustTierContentColor(tier)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .testTag("trust_group_header_${tier.name.lowercase()}"),
+        shape = RoundedCornerShape(14.dp),
+        color = container.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, content.copy(alpha = 0.25f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = container
+            ) {
+                Icon(
+                    imageVector = trustTierIcon(tier),
+                    contentDescription = null,
+                    tint = content,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = resolveTrustTierLabel(tier, researchStrings),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = resolveTrustTierDescription(tier, researchStrings),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = container
+            ) {
+                Text(
+                    text = researchStrings.groupCountLabel(count),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = content,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun trustTierIcon(tier: SourceTrustTier) = when (tier) {
+    SourceTrustTier.VERIFIED_ACADEMIC -> Icons.Rounded.School
+    SourceTrustTier.VERIFIED_OFFICIAL -> Icons.Rounded.VerifiedUser
+    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> Icons.Rounded.MenuBook
+    SourceTrustTier.REPUTABLE_MEDIA -> Icons.Rounded.Newspaper
+    SourceTrustTier.GENERAL_WEB -> Icons.Rounded.Public
+}
+
+@Composable
+private fun trustTierContainerColor(tier: SourceTrustTier) = when (tier) {
+    SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.primaryContainer
+    SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.secondaryContainer
+    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.tertiaryContainer
+    SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.surfaceContainerHighest
+    SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.surfaceContainerHigh
+}
+
+@Composable
+private fun trustTierContentColor(tier: SourceTrustTier) = when (tier) {
+    SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.onPrimaryContainer
+    SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.onSecondaryContainer
+    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.onTertiaryContainer
+    SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.primary
+    SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
 private fun resolveTrustTierLabel(tier: SourceTrustTier, research: ResearchStrings): String = when (tier) {
     SourceTrustTier.VERIFIED_ACADEMIC -> research.tierAcademic
     SourceTrustTier.VERIFIED_OFFICIAL -> research.tierOfficial
     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> research.tierReference
     SourceTrustTier.REPUTABLE_MEDIA -> research.tierTrusted
     SourceTrustTier.GENERAL_WEB -> research.tierWeb
+}
+
+private fun resolveTrustTierDescription(tier: SourceTrustTier, research: ResearchStrings): String = when (tier) {
+    SourceTrustTier.VERIFIED_ACADEMIC -> research.tierAcademicDesc
+    SourceTrustTier.VERIFIED_OFFICIAL -> research.tierOfficialDesc
+    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> research.tierReferenceDesc
+    SourceTrustTier.REPUTABLE_MEDIA -> research.tierTrustedDesc
+    SourceTrustTier.GENERAL_WEB -> research.tierWebDesc
 }

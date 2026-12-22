@@ -391,6 +391,28 @@ class SummaryTtsManager(
             AppLanguage.JA -> "ja-JP"
             AppLanguage.HI -> "hi-IN"
             AppLanguage.UR -> "ur-PK"
+            AppLanguage.FA -> "fa-IR"
+            AppLanguage.HE -> "he-IL"
+            AppLanguage.KO -> "ko-KR"
+            AppLanguage.VI -> "vi-VN"
+            AppLanguage.TH -> "th-TH"
+            AppLanguage.PL -> "pl-PL"
+            AppLanguage.UK -> "uk-UA"
+            AppLanguage.EL -> "el-GR"
+            AppLanguage.SV -> "sv-SE"
+            AppLanguage.DA -> "da-DK"
+            AppLanguage.NO -> "nb-NO"
+            AppLanguage.FI -> "fi-FI"
+            AppLanguage.CS -> "cs-CZ"
+            AppLanguage.RO -> "ro-RO"
+            AppLanguage.HU -> "hu-HU"
+            AppLanguage.BG -> "bg-BG"
+            AppLanguage.SR -> "sr-RS"
+            AppLanguage.HR -> "hr-HR"
+            AppLanguage.MS -> "ms-MY"
+            AppLanguage.TL -> "fil-PH"
+            AppLanguage.BN -> "bn-BD"
+            AppLanguage.SW -> "sw-KE"
         }
 
         val savedGeminiKey = currentSettings.configs[AiProviderType.GEMINI]?.apiKey.orEmpty()
@@ -681,6 +703,28 @@ class SummaryTtsManager(
             AppLanguage.JA -> Locale.JAPAN
             AppLanguage.HI -> Locale.forLanguageTag("hi-IN")
             AppLanguage.UR -> Locale.forLanguageTag("ur-PK")
+            AppLanguage.FA -> Locale.forLanguageTag("fa-IR")
+            AppLanguage.HE -> Locale.forLanguageTag("he-IL")
+            AppLanguage.KO -> Locale.KOREA
+            AppLanguage.VI -> Locale.forLanguageTag("vi-VN")
+            AppLanguage.TH -> Locale.forLanguageTag("th-TH")
+            AppLanguage.PL -> Locale.forLanguageTag("pl-PL")
+            AppLanguage.UK -> Locale.forLanguageTag("uk-UA")
+            AppLanguage.EL -> Locale.forLanguageTag("el-GR")
+            AppLanguage.SV -> Locale.forLanguageTag("sv-SE")
+            AppLanguage.DA -> Locale.forLanguageTag("da-DK")
+            AppLanguage.NO -> Locale.forLanguageTag("nb-NO")
+            AppLanguage.FI -> Locale.forLanguageTag("fi-FI")
+            AppLanguage.CS -> Locale.forLanguageTag("cs-CZ")
+            AppLanguage.RO -> Locale.forLanguageTag("ro-RO")
+            AppLanguage.HU -> Locale.forLanguageTag("hu-HU")
+            AppLanguage.BG -> Locale.forLanguageTag("bg-BG")
+            AppLanguage.SR -> Locale.forLanguageTag("sr-RS")
+            AppLanguage.HR -> Locale.forLanguageTag("hr-HR")
+            AppLanguage.MS -> Locale.forLanguageTag("ms-MY")
+            AppLanguage.TL -> Locale.forLanguageTag("fil-PH")
+            AppLanguage.BN -> Locale.forLanguageTag("bn-BD")
+            AppLanguage.SW -> Locale.forLanguageTag("sw-KE")
         }
         val res = tts.setLanguage(locale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {

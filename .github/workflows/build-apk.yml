@@ -45,6 +45,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Ensure gradlew wrapper exists
+        run: |
+          if [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version 9.3.1
+          fi
+          chmod +x gradlew
+
       - name: Ensure debug.keystore exists (Debug build only)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'release' }}
         run: |
@@ -117,9 +124,6 @@ jobs:
               print("::warning::app/google-services.json is missing client_type 3 (Web OAuth Client ID / default_web_client_id). Enable Google Sign-In in Firebase Console, re-download google-services.json, and update GOOGLE_SERVICES_JSON secret.")
           PY
           fi
-
-      - name: Ensure gradlew is executable
-        run: chmod +x gradlew
 
       - name: Build Signed Release APK (App Check enabled)
         id: release_build

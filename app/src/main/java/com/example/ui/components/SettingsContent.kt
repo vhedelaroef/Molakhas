@@ -17,12 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
@@ -77,7 +74,6 @@ import com.example.data.ai.getAppCheckDiagnostics
 import com.example.data.ai.isFirebaseInitialized
 import com.example.data.ai.probeAppCheckToken
 import com.example.data.ai.trySwitchAppCheckFallbackProvider
-import com.example.data.cloud.CloudSyncState
 import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.AppLanguage
@@ -104,11 +100,6 @@ fun SettingsContent(
     onUpdateLanguage: (AppLanguage) -> Unit,
     onTestConnection: () -> Unit,
     onClearAllKeys: () -> Unit,
-    userEmail: String? = null,
-    userDisplayName: String? = null,
-    cloudSyncState: CloudSyncState = CloudSyncState.Idle,
-    onSyncCloudNow: () -> Unit = {},
-    onSignOut: () -> Unit = {},
     showHeader: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -124,7 +115,7 @@ fun SettingsContent(
     var debugTokenCopied by remember { mutableStateOf(false) }
     var showKey by remember(active) { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
-    var confirmSignOut by remember { mutableStateOf(false) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -145,160 +136,7 @@ fun SettingsContent(
             }
         }
 
-        // Account & Cloud Sync Card
-        if (!userEmail.isNullOrBlank() || !userDisplayName.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = strings.auth.accountSectionTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (!userDisplayName.isNullOrBlank()) {
-                            Text(
-                                text = userDisplayName,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        if (!userEmail.isNullOrBlank()) {
-                            Text(
-                                text = userEmail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        when (cloudSyncState) {
-                            CloudSyncState.Syncing -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = strings.auth.cloudSyncing,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                            is CloudSyncState.Synced -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudDone,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = strings.auth.cloudSyncedCount(cloudSyncState.count),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                            is CloudSyncState.Error -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = cloudSyncState.message,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            CloudSyncState.Idle -> {}
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onSyncCloudNow,
-                            enabled = cloudSyncState !is CloudSyncState.Syncing,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("cloud_sync_now_button")
-                        ) {
-                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.auth.cloudSyncNow, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        OutlinedButton(
-                            onClick = { confirmSignOut = true },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("sign_out_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.auth.signOut, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (confirmSignOut) {
-            AlertDialog(
-                onDismissRequest = { confirmSignOut = false },
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                title = { Text(strings.auth.signOutConfirmTitle) },
-                text = { Text(strings.auth.signOutConfirmBody) },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            confirmSignOut = false
-                            onSignOut()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Text(strings.auth.signOut)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmSignOut = false }) {
-                        Text(strings.cancel)
-                    }
-                }
-            )
-        }
-
-        // Language Picker Card (16 languages)
+        // Language Picker Card (38 languages with quick chips + searchable sheet)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -307,7 +145,7 @@ fun SettingsContent(
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -320,21 +158,42 @@ fun SettingsContent(
                     Text(
                         text = strings.languageSectionTitle,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = settings.appLanguage.nativeName,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
                 }
                 Text(
                     text = strings.languageHint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val quickLanguages = remember(settings.appLanguage) {
+                    val defaults = listOf(
+                        AppLanguage.AR, AppLanguage.EN, AppLanguage.FR,
+                        AppLanguage.DE, AppLanguage.ES, AppLanguage.TR
+                    )
+                    (listOf(settings.appLanguage) + defaults).distinct().take(6)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AppLanguage.entries.forEach { lang ->
+                    quickLanguages.forEach { lang ->
                         val isSelected = lang == settings.appLanguage
                         FilterChip(
                             selected = isSelected,
@@ -356,7 +215,35 @@ fun SettingsContent(
                         )
                     }
                 }
+                OutlinedButton(
+                    onClick = { showLanguagePicker = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_all_languages_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.common.allLanguagesBtn(AppLanguage.entries.size),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+        }
+
+        if (showLanguagePicker) {
+            LanguagePickerSheet(
+                selectedLanguage = settings.appLanguage,
+                onSelectLanguage = onUpdateLanguage,
+                onDismiss = { showLanguagePicker = false }
+            )
         }
 
         // Appearance & Night Reading Mode Card

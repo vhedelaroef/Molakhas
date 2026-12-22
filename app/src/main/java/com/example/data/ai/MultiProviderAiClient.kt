@@ -60,6 +60,25 @@ class MultiProviderAiClient(
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    // Dedicated faster client for interactive chat replies
+    private val chatClient = OkHttpClient.Builder()
+        .connectionPool(sharedPool)
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val chatHttp1FallbackClient = OkHttpClient.Builder()
+        .connectionPool(sharedPool)
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(14, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .build()
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private fun ensureNetworkAvailable() {
@@ -960,11 +979,11 @@ class MultiProviderAiClient(
         val url = "$base/models/$model:generateContent"
 
         val contents = JSONArray()
-        history.filter { it.second.isNotBlank() }.takeLast(16).forEach { (isUser, text) ->
+        history.filter { it.second.isNotBlank() }.takeLast(8).forEach { (isUser, text) ->
             contents.put(
                 JSONObject()
                     .put("role", if (isUser) "user" else "model")
-                    .put("parts", JSONArray().put(JSONObject().put("text", text)))
+                    .put("parts", JSONArray().put(JSONObject().put("text", text.take(900))))
             )
         }
         contents.put(
@@ -999,7 +1018,7 @@ class MultiProviderAiClient(
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        return executeRequest(request, settings.activeProvider) { bodyStr ->
+        return executeRequest(request, settings.activeProvider, useChatClient = true) { bodyStr ->
             val root = JSONObject(bodyStr)
             val candidates = root.optJSONArray("candidates")
             if (candidates == null || candidates.length() == 0) {
@@ -1040,8 +1059,8 @@ class MultiProviderAiClient(
         if (systemPrompt.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         }
-        history.filter { it.second.isNotBlank() }.takeLast(16).forEach { (isUser, text) ->
-            messages.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text))
+        history.filter { it.second.isNotBlank() }.takeLast(8).forEach { (isUser, text) ->
+            messages.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text.take(900)))
         }
         messages.put(JSONObject().put("role", "user").put("content", userMessage))
 
@@ -1065,7 +1084,7 @@ class MultiProviderAiClient(
             reqBuilder.addHeader("X-Title", "Mulakhis Book Summarizer")
         }
 
-        return executeRequest(reqBuilder.build(), settings.activeProvider) { bodyStr ->
+        return executeRequest(reqBuilder.build(), settings.activeProvider, useChatClient = true) { bodyStr ->
             val root = JSONObject(bodyStr)
             val choices = root.optJSONArray("choices")
             if (choices == null || choices.length() == 0) {
@@ -1085,11 +1104,14 @@ class MultiProviderAiClient(
     private fun executeRequest(
         request: Request,
         provider: AiProviderType,
+        useChatClient: Boolean = false,
         parseSuccess: (String) -> String
     ): String {
         val net = networkStatusProvider()
+        val primaryHttp = if (useChatClient) chatClient else client
+        val fallbackHttp = if (useChatClient) chatHttp1FallbackClient else http1FallbackClient
         return try {
-            executeWithClient(client, request, provider, parseSuccess)
+            executeWithClient(primaryHttp, request, provider, parseSuccess)
         } catch (e: AiApiException) {
             throw e
         } catch (e: Exception) {
@@ -1099,7 +1121,7 @@ class MultiProviderAiClient(
                 e is SocketTimeoutException
             if (shouldRetryHttp1) {
                 try {
-                    executeWithClient(http1FallbackClient, request, provider, parseSuccess)
+                    executeWithClient(fallbackHttp, request, provider, parseSuccess)
                 } catch (retryEx: AiApiException) {
                     throw retryEx
                 } catch (_: SocketTimeoutException) {

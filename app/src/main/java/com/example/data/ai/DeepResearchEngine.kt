@@ -113,14 +113,18 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
 
         val searchResponses = plannedQueries.map { q ->
             async {
-                runCatching {
+                try {
                     WebService.search(
                         query = q,
                         page = 1,
                         preferredLangCode = settings.appLanguage.code,
                         strictVerifiedOnly = strictVerifiedOnly
                     ).results
-                }.getOrDefault(emptyList())
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
         }.awaitAll()
 
@@ -154,7 +158,13 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         val fetchedPages = selectedItems.mapIndexed { idx, item ->
             async {
                 semaphore.withPermit {
-                    val fetched = runCatching { WebService.fetchWebPageContent(item) }.getOrNull()
+                    val fetched = try {
+                        WebService.fetchWebPageContent(item)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        null
+                    }
                     val done = completedCount.incrementAndGet()
                     val fraction = 0.40f + (done.toFloat() / totalSources.coerceAtLeast(1)) * 0.32f
                     onProgress(

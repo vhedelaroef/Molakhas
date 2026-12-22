@@ -71,7 +71,9 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.ai.isFirebaseInitialized
 import com.example.data.local.AuthSessionStore
 import com.example.data.model.AppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -136,20 +138,48 @@ private suspend fun tryGoogleIdAutoSignIn(
     }
 }
 
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        "default_web_client_id",
-        "string",
-        context.packageName
+private fun lookupStringResourceId(context: Context, name: String): Int {
+    val appCtx = context.applicationContext
+    // 1. Direct R.string reflection avoids package-name mismatches when namespace != applicationId
+    val reflectedId = runCatching {
+        R.string::class.java.getField(name).getInt(null)
+    }.getOrDefault(0)
+    if (reflectedId != 0) return reflectedId
+
+    val candidatePackages = linkedSetOf(
+        appCtx.packageName,
+        BuildConfig.APPLICATION_ID,
+        context.packageName,
+        R::class.java.`package`?.name.orEmpty().ifBlank { "com.example" }
     )
-    if (resId == 0) return null
-    return runCatching { context.getString(resId) }
-        .getOrNull()
-        ?.takeIf { it.isNotBlank() }
+    for (pkg in candidatePackages) {
+        val id = runCatching { appCtx.resources.getIdentifier(name, "string", pkg) }.getOrDefault(0)
+        if (id != 0) return id
+        val ctxId = runCatching { context.resources.getIdentifier(name, "string", pkg) }.getOrDefault(0)
+        if (ctxId != 0) return ctxId
+    }
+    return 0
 }
 
+fun resolveDefaultWebClientId(context: Context): String? {
+    val appCtx = context.applicationContext
+    for (resName in listOf("default_web_client_id", "firebase_web_client_id")) {
+        val resId = lookupStringResourceId(context, resName)
+        if (resId != 0) {
+            val value = runCatching { appCtx.getString(resId) }.getOrNull()?.trim()
+            if (!value.isNullOrBlank()) return value
+            val ctxValue = runCatching { context.getString(resId) }.getOrNull()?.trim()
+            if (!ctxValue.isNullOrBlank()) return ctxValue
+        }
+    }
+    return null
+}
+
+fun isGoogleSignInConfigured(context: Context): Boolean =
+    isFirebaseInitialized(context) && resolveDefaultWebClientId(context) != null
+
 suspend fun attemptAutoSignIn(context: Context): Boolean {
-    if (!com.example.data.ai.isFirebaseInitialized(context)) return false
+    if (!isFirebaseInitialized(context)) return false
     val existing = runCatching { Firebase.auth.currentUser }.getOrNull()
     if (existing != null) {
         AuthSessionStore(context).saveSignedInUser(existing)
@@ -195,7 +225,7 @@ suspend fun attemptAutoSignIn(context: Context): Boolean {
 }
 
 suspend fun signInWithGoogle(context: Context): Result<FirebaseUser> {
-    if (!com.example.data.ai.isFirebaseInitialized(context)) {
+    if (!isFirebaseInitialized(context)) {
         return Result.failure(
             IllegalStateException(
                 "Firebase is not configured in this APK (missing app/google-services.json)."
@@ -208,7 +238,7 @@ suspend fun signInWithGoogle(context: Context): Result<FirebaseUser> {
         val webClientId = resolveDefaultWebClientId(context)
             ?: return Result.failure(
                 IllegalStateException(
-                    "Missing default_web_client_id (app/google-services.json was not included in this build)."
+                    "Missing default_web_client_id: enable Google Sign-In in Firebase Console so google-services.json includes a Web OAuth client (client_type: 3), then rebuild."
                 )
             )
         val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
@@ -348,11 +378,16 @@ fun AuthScreen(
     selectedLanguage: AppLanguage,
     onSelectLanguage: (AppLanguage) -> Unit,
     rememberedEmail: String = "",
+    onContinueWithoutCloud: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val coroutineScope = rememberCoroutineScope()
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+    val googleWebClientId = remember(context) { resolveDefaultWebClientId(context) }
+    val googleSignInAvailable = firebaseReady && !googleWebClientId.isNullOrBlank()
+    val isArabic = selectedLanguage == AppLanguage.AR
 
     var isSignUpMode by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
@@ -558,6 +593,43 @@ fun AuthScreen(
                             }
                         }
 
+                        if (!googleSignInAvailable) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            !firebaseReady && isArabic ->
+                                                "تم بناء هذا الـ APK بدون ملف app/google-services.json، لذلك تسجيل الدخول عبر Google غير متاح في هذه النسخة. يمكنك المتابعة محلياً وحفظ ملخصاتك على جهازك."
+                                            !firebaseReady ->
+                                                "This APK was built without app/google-services.json, so Google Sign-In is unavailable in this build. You can continue locally on this device."
+                                            isArabic ->
+                                                "ملف google-services.json في هذه النسخة لا يحتوي على معرّف الويب default_web_client_id (client_type: 3). فعّل Google Sign-In في Firebase وأعد تحميل الملف، أو تابع محلياً الآن."
+                                            else ->
+                                                "This build's google-services.json is missing default_web_client_id (client_type: 3). Enable Google Sign-In in Firebase and re-download the file, or continue locally now."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
                         if (!errorMessage.isNullOrBlank()) {
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -586,56 +658,86 @@ fun AuthScreen(
                             }
                         }
 
-                        Button(
-                            onClick = {
-                                if (isLoading) return@Button
-                                isLoading = true
-                                errorMessage = null
-                                coroutineScope.launch {
-                                    val result = signInWithGoogle(context)
-                                    isLoading = false
-                                    result.onFailure { err ->
-                                        if (err !is GetCredentialCancellationException) {
-                                            errorMessage = "${strings.auth.authFailedPrefix}: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                        if (googleSignInAvailable) {
+                            Button(
+                                onClick = {
+                                    if (isLoading) return@Button
+                                    isLoading = true
+                                    errorMessage = null
+                                    coroutineScope.launch {
+                                        val result = signInWithGoogle(context)
+                                        isLoading = false
+                                        result.onFailure { err ->
+                                            if (err !is GetCredentialCancellationException) {
+                                                errorMessage = "${strings.auth.authFailedPrefix}: ${err.localizedMessage ?: err.javaClass.simpleName}"
+                                            }
                                         }
                                     }
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 54.dp)
+                                    .testTag("google_sign_in_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = strings.auth.signingInLabel,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isSignUpMode) Icons.Rounded.PersonAdd else Icons.AutoMirrored.Rounded.Login,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = if (isSignUpMode) {
+                                            strings.auth.createAccountWithGoogle
+                                        } else {
+                                            strings.auth.continueWithGoogle
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            },
-                            enabled = !isLoading,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 54.dp)
-                                .testTag("google_sign_in_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                            }
+                        }
+
+                        if (!googleSignInAvailable && onContinueWithoutCloud != null) {
+                            Button(
+                                onClick = onContinueWithoutCloud,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 54.dp)
+                                    .testTag("continue_local_mode_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = strings.auth.signingInLabel,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                )
-                            } else {
+                            ) {
                                 Icon(
-                                    imageVector = if (isSignUpMode) Icons.Rounded.PersonAdd else Icons.AutoMirrored.Rounded.Login,
+                                    imageVector = Icons.AutoMirrored.Rounded.Login,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = if (isSignUpMode) {
-                                        strings.auth.createAccountWithGoogle
-                                    } else {
-                                        strings.auth.continueWithGoogle
-                                    },
+                                    text = if (isArabic) "المتابعة محلياً بدون سحابة" else "Continue Locally (No Cloud)",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

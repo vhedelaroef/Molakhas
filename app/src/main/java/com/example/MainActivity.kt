@@ -74,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,7 @@ import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.SessionRestoringScreen
 import com.example.ui.auth.attemptAutoSignIn
 import com.example.ui.auth.authStateFlow
+import com.example.ui.auth.isGoogleSignInConfigured
 import com.example.ui.components.AiChatBotSheet
 import com.example.ui.components.AudioPlayerSheet
 import com.example.ui.components.ChatBottomSheet
@@ -136,6 +138,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val isFirebaseReady = remember { isFirebaseInitialized(applicationContext) }
+            val hasGoogleSignIn = remember(isFirebaseReady) {
+                isFirebaseReady && isGoogleSignInConfigured(applicationContext)
+            }
+            var localModeEnabled by rememberSaveable { mutableStateOf(false) }
             val authFlow = remember(isFirebaseReady) {
                 if (isFirebaseReady) Firebase.auth.authStateFlow() else flowOf(null)
             }
@@ -147,7 +153,7 @@ class MainActivity : ComponentActivity() {
             val initialSavedSession = remember { authSessionStore.load() }
             var isRestoringSession by remember {
                 mutableStateOf(
-                    isFirebaseReady &&
+                    hasGoogleSignIn &&
                         Firebase.auth.currentUser == null &&
                         initialSavedSession.hasRestorableSession
                 )
@@ -173,7 +179,7 @@ class MainActivity : ComponentActivity() {
                 loggedOutSettings = loaded
                 androidx.compose.runtime.withFrameNanos { }
 
-                if (isFirebaseReady && Firebase.auth.currentUser == null) {
+                if (hasGoogleSignIn && Firebase.auth.currentUser == null) {
                     if (initialSavedSession.hasRestorableSession) {
                         // Give Firebase Auth disk persistence a brief window to emit the cached user before Credential Manager
                         val hydratedUser = withTimeoutOrNull(750L) {
@@ -192,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 isRestoringSession = false
             }
 
-            if (currentUser == null) {
+            if (currentUser == null && !(localModeEnabled && !hasGoogleSignIn)) {
                 val readingTheme = loggedOutSettings.formatConfig.readingTheme
                 val isLightTheme = readingTheme.isLight
                 val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
@@ -226,24 +232,35 @@ class MainActivity : ComponentActivity() {
                                     settingsStore.save(updated)
                                 }
                             },
-                            rememberedEmail = if (!initialSavedSession.explicitlySignedOut) initialSavedSession.email else ""
+                            rememberedEmail = if (!initialSavedSession.explicitlySignedOut) initialSavedSession.email else "",
+                            onContinueWithoutCloud = if (!hasGoogleSignIn) {
+                                { localModeEnabled = true }
+                            } else {
+                                null
+                            }
                         )
                     }
                 }
             } else {
-                val activeUser = currentUser!!
-                key(activeUser.uid) {
+                val activeUser = currentUser
+                val sessionKey = activeUser?.uid ?: "local_user"
+                key(sessionKey) {
                     val viewModel: MulakhisViewModel = viewModel(
-                        key = activeUser.uid,
+                        key = sessionKey,
                         factory = viewModelFactory {
                             initializer {
-                                val db = FirebaseFirestore.getInstance(
-                                    applicationContext.getString(R.string.firestore_database_id)
-                                )
+                                val repo = if (activeUser != null && isFirebaseReady) {
+                                    val db = FirebaseFirestore.getInstance(
+                                        applicationContext.getString(R.string.firestore_database_id)
+                                    )
+                                    CloudSummaryRepository(db)
+                                } else {
+                                    null
+                                }
                                 MulakhisViewModel(
                                     appContext = applicationContext,
-                                    cloudRepo = CloudSummaryRepository(db),
-                                    currentUserId = activeUser.uid
+                                    cloudRepo = repo,
+                                    currentUserId = sessionKey
                                 )
                             }
                         }
@@ -299,7 +316,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MulakhisApp(
     viewModel: MulakhisViewModel,
-    currentUser: FirebaseUser
+    currentUser: FirebaseUser?
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedSummaries by viewModel.savedSummaries.collectAsStateWithLifecycle()
@@ -841,8 +858,8 @@ private fun MulakhisApp(
                                     onUpdateLanguage = { viewModel.updateLanguage(it) },
                                     onTestConnection = { viewModel.testConnection() },
                                     onClearAllKeys = { viewModel.clearAllApiKeys() },
-                                    userEmail = currentUser.email,
-                                    userDisplayName = currentUser.displayName,
+                                    userEmail = currentUser?.email,
+                                    userDisplayName = currentUser?.displayName,
                                     cloudSyncState = cloudSyncState,
                                     onSyncCloudNow = { viewModel.syncCloudNow() },
                                     onSignOut = { viewModel.signOut(context) },
@@ -885,8 +902,8 @@ private fun MulakhisApp(
                 onUpdateLanguage = { viewModel.updateLanguage(it) },
                 onTestConnection = { viewModel.testConnection() },
                 onClearAllKeys = { viewModel.clearAllApiKeys() },
-                userEmail = currentUser.email,
-                userDisplayName = currentUser.displayName,
+                userEmail = currentUser?.email,
+                userDisplayName = currentUser?.displayName,
                 cloudSyncState = cloudSyncState,
                 onSyncCloudNow = { viewModel.syncCloudNow() },
                 onSignOut = { viewModel.signOut(context) },

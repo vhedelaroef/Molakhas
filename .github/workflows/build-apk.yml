@@ -87,6 +87,37 @@ jobs:
             echo "::warning::app/google-services.json is missing! Built-in Firebase Gemini & Google Sign-In will NOT be initialized in this APK. Add GOOGLE_SERVICES_JSON secret in GitHub repository settings."
           fi
 
+          if [ -s app/google-services.json ]; then
+            python3 - <<'PY'
+          import json, sys
+          try:
+              data = json.load(open("app/google-services.json", encoding="utf-8"))
+          except Exception as e:
+              print(f"::warning::app/google-services.json is not valid JSON: {e}")
+              sys.exit(0)
+          clients = data.get("client") if isinstance(data.get("client"), list) else []
+          target_pkg = "com.aistudio.mulakhis.kqvtrm"
+          matched = [
+              c for c in clients
+              if isinstance(c, dict) and c.get("client_info", {}).get("android_client_info", {}).get("package_name") == target_pkg
+          ]
+          if not matched:
+              print(f"::warning::app/google-services.json does not contain package_name '{target_pkg}'.")
+              sys.exit(0)
+          oauth = matched[0].get("oauth_client")
+          if not isinstance(oauth, list):
+              oauth = []
+          other = matched[0].get("services", {}).get("appinvite_service", {}).get("other_platform_oauth_client")
+          if not isinstance(other, list):
+              other = []
+          has_web_client = any(isinstance(o, dict) and o.get("client_type") == 3 for o in (oauth + other))
+          if has_web_client:
+              print("Validated app/google-services.json: package matched and client_type 3 Web OAuth client present.")
+          else:
+              print("::warning::app/google-services.json is missing client_type 3 (Web OAuth Client ID / default_web_client_id). Enable Google Sign-In in Firebase Console, re-download google-services.json, and update GOOGLE_SERVICES_JSON secret.")
+          PY
+          fi
+
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 

@@ -61,25 +61,33 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         onStatus(s.aiChat.searchingWebStatus)
         val searchQuery = buildSearchQueryFromMessage(cleanMsg, history)
 
-        var candidates: List<WebPageItem> = runCatching {
+        var candidates: List<WebPageItem> = try {
             WebService.search(
                 query = searchQuery,
                 page = 1,
                 preferredLangCode = settings.appLanguage.code,
                 strictVerifiedOnly = verifiedOnly
             ).results
-        }.getOrDefault(emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            emptyList()
+        }
 
         // If strict verified filter returned empty, fall back gracefully to standard multi-engine ranking (still sorted by trust)
         if (candidates.isEmpty() && verifiedOnly) {
-            candidates = runCatching {
+            candidates = try {
                 WebService.search(
                     query = searchQuery,
                     page = 1,
                     preferredLangCode = settings.appLanguage.code,
                     strictVerifiedOnly = false
                 ).results
-            }.getOrDefault(emptyList())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
 
         val topCandidates = selectTopChatSources(candidates, limit = 5)

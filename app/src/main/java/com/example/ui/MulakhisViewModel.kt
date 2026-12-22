@@ -161,7 +161,7 @@ data class MainUiState(
 
 class MulakhisViewModel(
     private val appContext: Context,
-    private val cloudRepo: CloudSummaryRepository,
+    private val cloudRepo: CloudSummaryRepository?,
     private val currentUserId: String
 ) : ViewModel() {
 
@@ -204,6 +204,8 @@ class MulakhisViewModel(
     private var aiChatBotJob: Job? = null
     private var videoSearchJob: Job? = null
     private var webSearchJob: Job? = null
+    private val videoSearchSeq = AtomicInteger(0)
+    private val webSearchSeq = AtomicInteger(0)
     private val cloudSyncMutex = Mutex()
     private val knownCloudIds = mutableSetOf<String>()
     private var lastSummarizedDoc: ParsedDocument? = null
@@ -215,8 +217,9 @@ class MulakhisViewModel(
     private var cachedWebSearchKey: String = ""
 
     private fun startCloudSync() {
+        val repo = cloudRepo ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            cloudRepo.observeCloudSummaries(currentUserId)
+            repo.observeCloudSummaries(currentUserId)
                 .catch { e ->
                     if (e is CancellationException) throw e
                     _cloudSyncState.value = CloudSyncState.Error(e.localizedMessage ?: "Cloud sync error")
@@ -235,17 +238,18 @@ class MulakhisViewModel(
     }
 
     fun syncCloudNow() {
+        val repo = cloudRepo ?: return
         viewModelScope.launch(Dispatchers.IO) {
             cloudSyncMutex.withLock {
                 _cloudSyncState.value = CloudSyncState.Syncing
-                Firebase.auth.currentUser?.let { user ->
-                    cloudRepo.upsertUserProfile(user)
+                runCatching { Firebase.auth.currentUser }.getOrNull()?.let { user ->
+                    repo.upsertUserProfile(user)
                 }
                 val locals = summaryDao.getAllOnce()
                 var lastError: String? = null
                 for (local in locals) {
                     if (local.cloudId.isBlank()) {
-                        val res = cloudRepo.upsertSummary(currentUserId, local)
+                        val res = repo.upsertSummary(currentUserId, local)
                         res.onSuccess { docId ->
                             summaryDao.setCloudId(local.id, docId)
                             knownCloudIds.add(docId)
@@ -319,11 +323,12 @@ class MulakhisViewModel(
     }
 
     private fun pushSummaryToCloudAsync(localId: Long, entity: SummaryEntity) {
+        val repo = cloudRepo ?: return
         viewModelScope.launch(Dispatchers.IO) {
             cloudSyncMutex.withLock {
                 // Ensure local record was not deleted before background push executed.
                 if (summaryDao.getById(localId) == null) return@withLock
-                cloudRepo.upsertSummary(currentUserId, entity)
+                repo.upsertSummary(currentUserId, entity)
                     .onSuccess { docId ->
                         summaryDao.setCloudId(localId, docId)
                         knownCloudIds.add(docId)
@@ -1440,7 +1445,7 @@ class MulakhisViewModel(
                 summaryDao.delete(entity)
                 if (entity.cloudId.isNotBlank()) {
                     knownCloudIds.remove(entity.cloudId)
-                    cloudRepo.deleteSummary(currentUserId, entity.cloudId)
+                    cloudRepo?.deleteSummary(currentUserId, entity.cloudId)
                 }
             }
             _uiState.update { state ->
@@ -1458,7 +1463,7 @@ class MulakhisViewModel(
         viewModelScope.launch {
             summaryDao.setFavorite(entity.id, nextFav)
             if (entity.cloudId.isNotBlank()) {
-                cloudRepo.updateFavorite(currentUserId, entity.cloudId, nextFav)
+                cloudRepo?.updateFavorite(currentUserId, entity.cloudId, nextFav)
             } else {
                 pushSummaryToCloudAsync(entity.id, entity.copy(isFavorite = nextFav))
             }
@@ -1486,7 +1491,7 @@ class MulakhisViewModel(
             val entity = summaryDao.getById(localId)
             if (entity != null) {
                 if (entity.cloudId.isNotBlank()) {
-                    cloudRepo.updateFavorite(currentUserId, entity.cloudId, nextFav)
+                    cloudRepo?.updateFavorite(currentUserId, entity.cloudId, nextFav)
                 } else {
                     pushSummaryToCloudAsync(localId, entity.copy(isFavorite = nextFav))
                 }
@@ -1715,8 +1720,9 @@ class MulakhisViewModel(
         }
 
         // Fast instant switching for already visited pages
-        if (safePage != 1 && videoPageCache.containsKey(safePage)) {
-            val (cachedResults, cachedHasNext) = videoPageCache[safePage]!!
+        val cachedVideoPage = if (safePage != 1) videoPageCache[safePage] else null
+        if (cachedVideoPage != null) {
+            val (cachedResults, cachedHasNext) = cachedVideoPage
             _uiState.update {
                 it.copy(
                     videoSearchResults = cachedResults,
@@ -1730,6 +1736,7 @@ class MulakhisViewModel(
         }
 
         videoSearchJob?.cancel()
+        val requestId = videoSearchSeq.incrementAndGet()
         videoSearchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -1742,7 +1749,7 @@ class MulakhisViewModel(
             }
             try {
                 val pageResult = VideoService.search(platform, query, langCode, safePage)
-                if (cachedVideoSearchKey != searchKey) return@launch
+                if (requestId != videoSearchSeq.get() || cachedVideoSearchKey != searchKey) return@launch
                 videoPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
@@ -1754,9 +1761,11 @@ class MulakhisViewModel(
                     )
                 }
             } catch (_: CancellationException) {
-                _uiState.update { it.copy(isSearchingVideos = false) }
+                if (requestId == videoSearchSeq.get()) {
+                    _uiState.update { it.copy(isSearchingVideos = false) }
+                }
             } catch (e: Exception) {
-                if (cachedVideoSearchKey != searchKey) return@launch
+                if (requestId != videoSearchSeq.get() || cachedVideoSearchKey != searchKey) return@launch
                 val s = stringsFor(state.settings.appLanguage)
                 _uiState.update {
                     it.copy(
@@ -2144,8 +2153,9 @@ class MulakhisViewModel(
             cachedWebSearchKey = searchKey
         }
 
-        if (safePage != 1 && webPageCache.containsKey(safePage)) {
-            val (cachedResults, cachedHasNext) = webPageCache[safePage]!!
+        val cachedWebPage = if (safePage != 1) webPageCache[safePage] else null
+        if (cachedWebPage != null) {
+            val (cachedResults, cachedHasNext) = cachedWebPage
             _uiState.update {
                 it.copy(
                     webSearchResults = cachedResults,
@@ -2159,6 +2169,7 @@ class MulakhisViewModel(
         }
 
         webSearchJob?.cancel()
+        val requestId = webSearchSeq.incrementAndGet()
         webSearchJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -2176,7 +2187,7 @@ class MulakhisViewModel(
                     preferredLangCode = langCode,
                     strictVerifiedOnly = strictVerified
                 )
-                if (cachedWebSearchKey != searchKey) return@launch
+                if (requestId != webSearchSeq.get() || cachedWebSearchKey != searchKey) return@launch
                 webPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
                     it.copy(
@@ -2188,9 +2199,11 @@ class MulakhisViewModel(
                     )
                 }
             } catch (_: CancellationException) {
-                _uiState.update { it.copy(isSearchingWeb = false) }
+                if (requestId == webSearchSeq.get()) {
+                    _uiState.update { it.copy(isSearchingWeb = false) }
+                }
             } catch (e: Exception) {
-                if (cachedWebSearchKey != searchKey) return@launch
+                if (requestId != webSearchSeq.get() || cachedWebSearchKey != searchKey) return@launch
                 val s = stringsFor(state.settings.appLanguage)
                 _uiState.update {
                     it.copy(

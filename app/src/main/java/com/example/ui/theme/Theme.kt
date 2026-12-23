@@ -24,31 +24,46 @@ private val ColorTokenHighest = Color(0xFF25304A)
 
 object LuxuryTokens {
     val goldCtaBrush: Brush
-        @Composable get() = Brush.linearGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.primary,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.86f),
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-            )
-        )
+        @Composable get() {
+            val colors = MaterialTheme.colorScheme
+            return remember(colors.primary, colors.secondary) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        colors.primary,
+                        colors.primary.copy(alpha = 0.86f),
+                        colors.secondary.copy(alpha = 0.65f)
+                    )
+                )
+            }
+        }
 
     val subtleBorderBrush: Brush
-        @Composable get() = Brush.linearGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
-            )
-        )
+        @Composable get() {
+            val colors = MaterialTheme.colorScheme
+            return remember(colors.primary, colors.outlineVariant, colors.secondary) {
+                Brush.linearGradient(
+                    colors = listOf(
+                        colors.primary.copy(alpha = 0.42f),
+                        colors.outlineVariant.copy(alpha = 0.65f),
+                        colors.secondary.copy(alpha = 0.25f)
+                    )
+                )
+            }
+        }
 
     val ambientBackdropBrush: Brush
-        @Composable get() = Brush.verticalGradient(
-            colors = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
-                MaterialTheme.colorScheme.background,
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.04f)
-            )
-        )
+        @Composable get() {
+            val colors = MaterialTheme.colorScheme
+            return remember(colors.primary, colors.background, colors.secondary) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        colors.primary.copy(alpha = 0.06f),
+                        colors.background,
+                        colors.secondary.copy(alpha = 0.04f)
+                    )
+                )
+            }
+        }
 }
 
 private val MulakhisDarkScheme = darkColorScheme(

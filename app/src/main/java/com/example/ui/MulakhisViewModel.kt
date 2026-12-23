@@ -308,7 +308,10 @@ class MulakhisViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        _uiState.update { it.copy(activeTab = tab, activeResult = null) }
+        _uiState.update { current ->
+            if (current.activeTab == tab && current.activeResult == null) current
+            else current.copy(activeTab = tab, activeResult = null)
+        }
     }
 
     fun openSettingsSheet() {

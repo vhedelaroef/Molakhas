@@ -72,13 +72,18 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -555,6 +560,9 @@ private fun MulakhisApp(
         viewModel.computeEffectiveChunks(state).first
     }
 
+    val focusManager = LocalFocusManager.current
+    val saveableStateHolder = rememberSaveableStateHolder()
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 700.dp && state.activeResult == null
 
@@ -601,9 +609,9 @@ private fun MulakhisApp(
                                 .fillMaxWidth()
                                 .widthIn(max = 560.dp),
                             shape = RoundedCornerShape(26.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             tonalElevation = 0.dp,
-                            shadowElevation = 10.dp,
+                            shadowElevation = 4.dp,
                             border = androidx.compose.foundation.BorderStroke(
                                 width = 1.dp,
                                 brush = com.example.ui.theme.LuxuryTokens.subtleBorderBrush
@@ -617,16 +625,21 @@ private fun MulakhisApp(
                                 AppTab.entries.forEach { tab ->
                                     val selected = state.activeTab == tab
                                     val iconScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.14f else 1.0f,
+                                        targetValue = if (selected) 1.12f else 1.0f,
                                         animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessHigh
                                         ),
                                         label = "nav_icon_scale"
                                     )
                                     NavigationBarItem(
                                         selected = selected,
-                                        onClick = { viewModel.selectTab(tab) },
+                                        onClick = {
+                                            if (!selected) {
+                                                focusManager.clearFocus()
+                                                viewModel.selectTab(tab)
+                                            }
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = tabIcon(tab, selected),
@@ -647,7 +660,7 @@ private fun MulakhisApp(
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = MaterialTheme.colorScheme.primary,
                                             selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         ),
@@ -675,7 +688,12 @@ private fun MulakhisApp(
                             val selected = state.activeTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
+                                onClick = {
+                                    if (!selected) {
+                                        focusManager.clearFocus()
+                                        viewModel.selectTab(tab)
+                                    }
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
@@ -793,15 +811,19 @@ private fun MulakhisApp(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    AnimatedContent(
-                        targetState = state.activeTab,
-                        transitionSpec = {
-                            fadeIn(tween(130)).togetherWith(fadeOut(tween(100)))
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                        label = "tab_content_transition"
-                    ) { currentTab ->
-                    when (currentTab) {
+                    val activeTab = state.activeTab
+                    val mountedTabs = remember { LinkedHashSet<AppTab>() }
+                    val tabsToRender = remember(activeTab) {
+                        mountedTabs.add(activeTab)
+                        mountedTabs.toList()
+                    }
+                    Layout(
+                        content = {
+                            tabsToRender.forEach { currentTab ->
+                                key(currentTab) {
+                                    Box(modifier = Modifier.layoutId(currentTab)) {
+                                        saveableStateHolder.SaveableStateProvider(currentTab.name) {
+                                            when (currentTab) {
                         AppTab.SUMMARIZE -> HomeScreen(
                             settings = state.settings,
                             loadedDocuments = state.loadedDocuments,
@@ -1038,7 +1060,21 @@ private fun MulakhisApp(
                                 )
                             }
                         }
-                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) { measurables, constraints ->
+                        val activeMeasurable = measurables.firstOrNull { it.layoutId == activeTab }
+                        val placeable = activeMeasurable?.measure(constraints)
+                        val width = placeable?.width ?: constraints.minWidth
+                        val height = placeable?.height ?: constraints.minHeight
+                        layout(width, height) {
+                            placeable?.placeRelative(0, 0)
+                        }
                     }
                 }
                 }

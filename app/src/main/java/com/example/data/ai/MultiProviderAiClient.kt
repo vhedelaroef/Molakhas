@@ -254,7 +254,6 @@ open class MultiProviderAiClient(
                 AiProviderType.MISTRAL,
                 AiProviderType.XAI,
                 AiProviderType.PERPLEXITY,
-                AiProviderType.OLLAMA,
                 AiProviderType.CUSTOM
             )
             buildList {
@@ -262,8 +261,9 @@ open class MultiProviderAiClient(
                 priority.forEach { candidate ->
                     if (candidate == settings.activeProvider) return@forEach
                     val cfg = settings.configs[candidate]
-                    val configured = !candidate.requiresApiKey && candidate != AiProviderType.OLLAMA ||
-                        (cfg?.apiKey?.isNotBlank() == true)
+                    // Only fall back to external providers that require and have an API key;
+                    // BUILT_IN_GEMINI and local OLLAMA stay isolated unless explicitly selected.
+                    val configured = candidate.requiresApiKey && cfg?.apiKey?.isNotBlank() == true
                     if (configured) add(candidate)
                 }
             }

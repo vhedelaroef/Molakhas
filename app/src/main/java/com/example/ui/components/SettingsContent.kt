@@ -785,16 +785,20 @@ fun SettingsContent(
             }
         }
 
-        // Base URL input (always editable for Custom, optional view for others)
-        if (active == AiProviderType.CUSTOM || active == AiProviderType.OPENROUTER) {
+        // Base URL input (always editable for Custom, OpenRouter, and local Ollama/LM Studio)
+        if (active == AiProviderType.CUSTOM || active == AiProviderType.OPENROUTER || active == AiProviderType.OLLAMA) {
             LtrInputWrapper {
                 OutlinedTextField(
                     value = currentConfig.baseUrl,
                     onValueChange = { onUpdateBaseUrl(active, it) },
                     label = {
                         Text(
-                            if (active == AiProviderType.CUSTOM) "Base URL (OpenAI-Compatible)"
-                            else "OpenRouter Base URL"
+                            when (active) {
+                                AiProviderType.CUSTOM -> "Base URL (OpenAI-Compatible)"
+                                AiProviderType.OPENROUTER -> "OpenRouter Base URL"
+                                AiProviderType.OLLAMA -> "Ollama / LM Studio Base URL"
+                                else -> "Base URL"
+                            }
                         )
                     },
                     placeholder = { Text(active.defaultBaseUrl) },
@@ -828,8 +832,15 @@ fun SettingsContent(
                             when (active) {
                                 AiProviderType.BUILT_IN_GEMINI -> ""
                                 AiProviderType.GEMINI -> "AIza..."
+                                AiProviderType.GROQ -> "gsk_..."
+                                AiProviderType.OPENAI -> "sk-..."
+                                AiProviderType.CLAUDE -> "sk-ant-..."
+                                AiProviderType.PERPLEXITY -> "pplx-..."
                                 AiProviderType.OPENROUTER -> "sk-or-v1-..."
                                 AiProviderType.DEEPSEEK -> "sk-..."
+                                AiProviderType.MISTRAL -> "API key..."
+                                AiProviderType.XAI -> "xai-..."
+                                AiProviderType.OLLAMA -> ""
                                 AiProviderType.CUSTOM -> strings.customKeyPlaceholder
                             }
                         )
@@ -862,7 +873,10 @@ fun SettingsContent(
                     )
                 )
             }
+        }
 
+        // Preset model chips & manual model input (for all external/local providers, including Ollama)
+        if (active != AiProviderType.BUILT_IN_GEMINI) {
             // Quick preset model chips
             if (active.presetModels.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

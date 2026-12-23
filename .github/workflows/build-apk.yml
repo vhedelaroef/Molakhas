@@ -167,12 +167,29 @@ jobs:
             fi
           fi
 
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
-          echo "=== Release Signing Certificate Public Fingerprints (for Firebase & Play Console) ==="
-          keytool -list -v -keystore "$KEYSTORE_PATH" -alias upload -storepass:env STORE_PASSWORD | grep -E 'SHA1:|SHA256:' || {
-            echo "::error::Release keystore does not contain required key alias 'upload'."
+          if ! printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"; then
+            echo "::error::Failed to decode RELEASE_KEYSTORE_BASE64 as valid Base64."
             exit 1
-          }
+          fi
+          KEYSTORE_BYTES=$(wc -c < "$KEYSTORE_PATH" | tr -d '[:space:]')
+          echo "Decoded keystore size: ${KEYSTORE_BYTES} bytes."
+          if [ "$KEYSTORE_BYTES" -lt 100 ]; then
+            echo "::error::Decoded keystore is unexpectedly small (${KEYSTORE_BYTES} bytes). Check RELEASE_KEYSTORE_BASE64 secret."
+            exit 1
+          fi
+
+          echo "=== Release Signing Certificate Public Fingerprints (for Firebase & Play Console) ==="
+          if ! KEYTOOL_OUT=$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -alias upload -storepass:env STORE_PASSWORD 2>&1); then
+            ERR_LINE=$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 -i 'keytool error:' | tr -d '\r')
+            [ -z "$ERR_LINE" ] && ERR_LINE=$(printf '%s\n' "$KEYTOOL_OUT" | head -n 1 | tr -d '\r')
+            echo "::error::keytool check failed for alias 'upload': ${ERR_LINE}"
+            if printf '%s\n' "$KEYTOOL_OUT" | grep -qi 'Alias <upload> does not exist'; then
+              ALIASES=$(LC_ALL=C keytool -list -keystore "$KEYSTORE_PATH" -storepass:env STORE_PASSWORD 2>/dev/null | awk -F',' '/PrivateKeyEntry|trustedCertEntry/{print $1}' | paste -sd ',' -)
+              [ -n "$ALIASES" ] && echo "::error::Available keystore aliases: ${ALIASES}"
+            fi
+            exit 1
+          fi
+          printf '%s\n' "$KEYTOOL_OUT" | grep -E 'SHA-?1:|SHA-?256:' || echo "::warning::Keystore verified with alias 'upload', but SHA1/SHA256 fingerprint lines were not found in keytool output."
 
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           echo "built=true" >> "$GITHUB_OUTPUT"

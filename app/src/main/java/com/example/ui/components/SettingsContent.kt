@@ -615,20 +615,6 @@ fun SettingsContent(
                             }
                         }
                     }
-                    val hasPersonalGeminiKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.isNotBlank() == true
-                    val probeFailed403 = appCheckProbeMsg?.let { it.contains("403") || it.contains("attestation", ignoreCase = true) } == true
-                    if (hasPersonalGeminiKey && (probeFailed403 || !appCheckDiag.hasPersistedHarnessToken)) {
-                        Button(
-                            onClick = { onSelectProvider(AiProviderType.GEMINI) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("switch_to_personal_gemini_button")
-                        ) {
-                            Text(strings.providerName(AiProviderType.GEMINI))
-                        }
-                    }
                 }
             }
         }
@@ -756,20 +742,6 @@ fun SettingsContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
-                    }
-                    Button(
-                        onClick = { onSelectProvider(AiProviderType.GEMINI) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("switch_to_gemini_api_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Text(strings.switchToGeminiApiBtn)
                     }
                 }
             }

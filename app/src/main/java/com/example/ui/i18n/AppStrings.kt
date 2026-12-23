@@ -443,18 +443,20 @@ data class ResearchStrings(
     val emptyTopicError: String,
     val noSourcesFoundError: String,
     val strictVerifiedToggle: String = "Verified Sources Only",
-    val verifiedPriorityDesc: String = "Prioritizes .edu, .gov, OpenAlex, arXiv, PubMed & Wikipedia",
-    val tierAcademic: String = "Academic",
+    val verifiedPriorityDesc: String = "Prioritizes .edu, .gov, peer-reviewed journals & official encyclopedias",
+    val tierAcademic: String = "Peer-Reviewed / Academic",
     val tierOfficial: String = "Official",
     val tierReference: String = "Reference",
+    val tierPreprint: String = "Preprint",
     val tierTrusted: String = "Trusted Media",
     val tierWeb: String = "Web",
     val filterAllLabel: (Int) -> String = { n -> "All ($n)" },
-    val tierAcademicDesc: String = "Peer-reviewed papers, universities & .edu domains",
+    val tierAcademicDesc: String = "Peer-reviewed journals, universities & .edu/.ac domains",
     val tierOfficialDesc: String = "Government agencies, international bodies & .gov",
     val tierReferenceDesc: String = "Encyclopedias, standards & curated reference hubs",
+    val tierPreprintDesc: String = "Preliminary manuscripts before peer review (arXiv, bioRxiv, SSRN)",
     val tierTrustedDesc: String = "Established newsrooms & verified publications",
-    val tierWebDesc: String = "General web pages & independent blogs",
+    val tierWebDesc: String = "General web pages, indexers & independent blogs",
     val groupedByTrustHint: String = "Results grouped by source reliability",
     val groupCountLabel: (Int) -> String = { n -> if (n == 1) "1 source" else "$n sources" }
 )
@@ -633,7 +635,12 @@ data class ExtraFeatureStrings(
     val lockScreenTitle: String = "Library Locked",
     val lockScreenSubtitle: String = "Authenticate to unlock your saved summaries and chats",
     val unlockButton: String = "Unlock",
-    val ankiExportOk: String = "Anki CSV exported successfully"
+    val ankiExportOk: String = "Anki CSV exported successfully",
+    val expansionTargetIncompleteTitle: String = "Target length not fully reached",
+    val expansionTargetStatus: (Int, Int) -> String = { actual, target -> "Actual: $actual words • Target: $target words" },
+    val expansionRetryBtn: String = "Retry Expansion",
+    val expansionRetryingLabel: String = "Expanding draft...",
+    val expansionRetryOk: String = "Expansion completed"
 )
 
 data class UiStrings(

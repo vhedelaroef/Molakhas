@@ -16,13 +16,17 @@ import com.example.data.model.SummaryTextAlign
 import com.example.data.model.TtsEngine
 import com.example.data.model.TtsSettings
 
-class ApiSettingsStore(context: Context) {
+class ApiSettingsStore(
+    context: Context,
+    private val keyCipher: ApiKeyCipher = AndroidKeystoreApiKeyCipher()
+) {
     private val prefs: SharedPreferences = context.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
 
     fun load(): ApiSettings {
+        migrateLegacyPlaintextKeysIfNeeded()
         val activeProviderName = prefs.getString(KEY_ACTIVE_PROVIDER, AiProviderType.BUILT_IN_GEMINI.name)
         var activeProvider = runCatching {
             AiProviderType.valueOf(activeProviderName ?: AiProviderType.BUILT_IN_GEMINI.name)
@@ -30,7 +34,7 @@ class ApiSettingsStore(context: Context) {
 
         val configs = AiProviderType.entries.associateWith { provider ->
             ProviderConfig(
-                apiKey = prefs.getString(keyApiKey(provider), "") ?: "",
+                apiKey = readApiKey(provider),
                 modelName = prefs.getString(keyModel(provider), provider.defaultModel)
                     ?.ifBlank { provider.defaultModel } ?: provider.defaultModel,
                 baseUrl = prefs.getString(keyBaseUrl(provider), provider.defaultBaseUrl)
@@ -38,15 +42,8 @@ class ApiSettingsStore(context: Context) {
             )
         }
 
-        // Never leave the app blocked asking for a manual key if the selected provider has no key configured.
-        val activeCfg = configs[activeProvider]
-        val isLocalCustom = activeProvider == AiProviderType.CUSTOM && activeCfg != null &&
-            (activeCfg.baseUrl.contains("localhost") ||
-                activeCfg.baseUrl.contains("127.0.0.1") ||
-                activeCfg.baseUrl.contains("10.0.2.2"))
-        if (activeProvider.requiresApiKey && !isLocalCustom && activeCfg?.apiKey.isNullOrBlank()) {
-            activeProvider = AiProviderType.BUILT_IN_GEMINI
-        }
+        // Fresh installs (when KEY_ACTIVE_PROVIDER is unset) default to BUILT_IN_GEMINI above.
+        // Once the user explicitly picks a provider (e.g., GEMINI API Key), preserve that choice strictly.
 
         val langCode = prefs.getString(KEY_APP_LANGUAGE, AppLanguage.AR.name)
         val appLanguage = runCatching {
@@ -120,45 +117,95 @@ class ApiSettingsStore(context: Context) {
     }
 
     fun save(settings: ApiSettings) {
-        prefs.edit().apply {
-            putString(KEY_ACTIVE_PROVIDER, settings.activeProvider.name)
-            settings.configs.forEach { (provider, config) ->
-                putString(keyApiKey(provider), config.apiKey.trim())
-                putString(keyModel(provider), config.modelName.trim())
-                putString(keyBaseUrl(provider), config.baseUrl.trim())
+        val editor = prefs.edit()
+        editor.putString(KEY_ACTIVE_PROVIDER, settings.activeProvider.name)
+        settings.configs.forEach { (provider, config) ->
+            val trimmedKey = config.apiKey.trim()
+            if (trimmedKey.isEmpty()) {
+                editor.remove(keyEncryptedApiKey(provider))
+                editor.remove(keyApiKey(provider))
+            } else {
+                val encrypted = runCatching { keyCipher.encrypt(trimmedKey) }.getOrNull()
+                if (!encrypted.isNullOrBlank()) {
+                    editor.putString(keyEncryptedApiKey(provider), encrypted)
+                    editor.remove(keyApiKey(provider))
+                }
             }
-            putInt(KEY_MAX_CHUNK_WORDS, settings.maxChunkWords)
-            putInt(KEY_DELAY_SEC, settings.delayBetweenRequestsSec)
-            putFloat(KEY_FONT_SIZE, settings.summaryFontSizeSp)
-            putString(KEY_APP_LANGUAGE, settings.appLanguage.name)
-            putString(KEY_READING_THEME, settings.formatConfig.readingTheme.name)
-            putString(KEY_SUMMARY_FONT_FAMILY, settings.formatConfig.fontOption.legacyFamily.name)
-            putString(KEY_FONT_OPTION, settings.formatConfig.fontOption.name)
-            putFloat(KEY_APP_FONT_SCALE, settings.formatConfig.appFontScale.coerceIn(0.85f, 1.40f))
-            putFloat(KEY_LINE_SPACING, settings.formatConfig.lineSpacingMultiplier)
-            putInt(KEY_PARAGRAPH_SPACING, settings.formatConfig.paragraphSpacingDp)
-            putString(KEY_SUMMARY_TEXT_ALIGN, settings.formatConfig.textAlignment.name)
-            putInt(KEY_CONTENT_PADDING, settings.formatConfig.contentPaddingDp)
-            putBoolean(KEY_SECTION_DIVIDERS, settings.formatConfig.showSectionDividers)
-            putFloat(KEY_NIGHT_DIM_LEVEL, settings.formatConfig.nightDimLevel)
-            putString(KEY_TTS_ENGINE, settings.ttsSettings.engine.name)
-            putString(KEY_TTS_VOICE, settings.ttsSettings.voice.name)
-            putFloat(KEY_TTS_SPEED, settings.ttsSettings.speed.coerceIn(0.25f, 5.0f))
-            putString(KEY_SEARCH_SPEED_MODE, settings.searchSpeedMode.name)
-            putBoolean(KEY_BIOMETRIC_LOCK_ENABLED, settings.biometricLockEnabled)
-            apply()
+            editor.putString(keyModel(provider), config.modelName.trim())
+            editor.putString(keyBaseUrl(provider), config.baseUrl.trim())
         }
+        editor.putInt(KEY_MAX_CHUNK_WORDS, settings.maxChunkWords)
+        editor.putInt(KEY_DELAY_SEC, settings.delayBetweenRequestsSec)
+        editor.putFloat(KEY_FONT_SIZE, settings.summaryFontSizeSp)
+        editor.putString(KEY_APP_LANGUAGE, settings.appLanguage.name)
+        editor.putString(KEY_READING_THEME, settings.formatConfig.readingTheme.name)
+        editor.putString(KEY_SUMMARY_FONT_FAMILY, settings.formatConfig.fontOption.legacyFamily.name)
+        editor.putString(KEY_FONT_OPTION, settings.formatConfig.fontOption.name)
+        editor.putFloat(KEY_APP_FONT_SCALE, settings.formatConfig.appFontScale.coerceIn(0.85f, 1.40f))
+        editor.putFloat(KEY_LINE_SPACING, settings.formatConfig.lineSpacingMultiplier)
+        editor.putInt(KEY_PARAGRAPH_SPACING, settings.formatConfig.paragraphSpacingDp)
+        editor.putString(KEY_SUMMARY_TEXT_ALIGN, settings.formatConfig.textAlignment.name)
+        editor.putInt(KEY_CONTENT_PADDING, settings.formatConfig.contentPaddingDp)
+        editor.putBoolean(KEY_SECTION_DIVIDERS, settings.formatConfig.showSectionDividers)
+        editor.putFloat(KEY_NIGHT_DIM_LEVEL, settings.formatConfig.nightDimLevel)
+        editor.putString(KEY_TTS_ENGINE, settings.ttsSettings.engine.name)
+        editor.putString(KEY_TTS_VOICE, settings.ttsSettings.voice.name)
+        editor.putFloat(KEY_TTS_SPEED, settings.ttsSettings.speed.coerceIn(0.25f, 5.0f))
+        editor.putString(KEY_SEARCH_SPEED_MODE, settings.searchSpeedMode.name)
+        editor.putBoolean(KEY_BIOMETRIC_LOCK_ENABLED, settings.biometricLockEnabled)
+        editor.apply()
     }
 
     fun clearAllKeys() {
         prefs.edit().apply {
             AiProviderType.entries.forEach { provider ->
-                putString(keyApiKey(provider), "")
+                remove(keyEncryptedApiKey(provider))
+                remove(keyApiKey(provider))
             }
             apply()
         }
     }
 
+    private fun readApiKey(provider: AiProviderType): String {
+        val encValue = prefs.getString(keyEncryptedApiKey(provider), null).orEmpty()
+        if (encValue.isNotBlank() && keyCipher.isEncryptedPayload(encValue)) {
+            return runCatching { keyCipher.decrypt(encValue) }.getOrDefault("")
+        }
+        return ""
+    }
+
+    private fun migrateLegacyPlaintextKeysIfNeeded() {
+        val editor = prefs.edit()
+        var hasChanges = false
+        AiProviderType.entries.forEach { provider ->
+            val legacyKey = keyApiKey(provider)
+            if (!prefs.contains(legacyKey)) return@forEach
+            val rawLegacy = prefs.getString(legacyKey, null)?.trim().orEmpty()
+            val encKey = keyEncryptedApiKey(provider)
+            if (rawLegacy.isEmpty()) {
+                editor.remove(legacyKey)
+                hasChanges = true
+                return@forEach
+            }
+            val existingEnc = prefs.getString(encKey, null).orEmpty()
+            if (existingEnc.isBlank()) {
+                val encrypted = runCatching { keyCipher.encrypt(rawLegacy) }.getOrNull()
+                if (!encrypted.isNullOrBlank()) {
+                    editor.putString(encKey, encrypted)
+                    editor.remove(legacyKey)
+                    hasChanges = true
+                }
+            } else {
+                editor.remove(legacyKey)
+                hasChanges = true
+            }
+        }
+        if (hasChanges) {
+            editor.commit()
+        }
+    }
+
+    private fun keyEncryptedApiKey(p: AiProviderType) = "enc_api_key_${p.name}"
     private fun keyApiKey(p: AiProviderType) = "api_key_${p.name}"
     private fun keyModel(p: AiProviderType) = "model_${p.name}"
     private fun keyBaseUrl(p: AiProviderType) = "base_url_${p.name}"

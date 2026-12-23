@@ -28,6 +28,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicInteger
 
+data class ExpansionOutcome(
+    val markdown: String,
+    val actualWords: Int,
+    val targetWords: Int,
+    val reachedGoal: Boolean,
+    val errorMessage: String? = null
+)
+
 class MapReduceSummarizer(private val client: MultiProviderAiClient) {
 
     suspend fun summarize(
@@ -133,11 +141,11 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 }
             ) to combinedDirectContent
         } else {
-            // MAP PHASE: true sliding-window Semaphore(3) concurrency on built-in Gemini so no slow chunk stalls the next batch.
+            // MAP PHASE: true sliding-window Semaphore(3) concurrency on built-in Gemini while preserving strict index order.
             val totalChunks = selectedChunks.size
             val useParallel = settings.activeProvider == AiProviderType.BUILT_IN_GEMINI && settings.delayBetweenRequestsSec == 0
             val completedCount = AtomicInteger(0)
-            val orderedSummaries = MutableList<Pair<String, String>?>(totalChunks) { null }
+            val orderedSummaries = arrayOfNulls<Pair<String, String>>(totalChunks)
 
             if (useParallel) {
                 val semaphore = Semaphore(permits = 3)
@@ -230,7 +238,10 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 }
             }
 
-            val partialSummaries = orderedSummaries.filterNotNull()
+            val partialSummaries = orderedSummaries.indices.map { idx ->
+                orderedSummaries[idx]
+                    ?: throw AiApiException("Missing summary output for chunk ${idx + 1} of $totalChunks.")
+            }
 
             // REDUCE PHASE: Merge summaries with live streaming preview
             onProgress(
@@ -245,7 +256,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             )
 
             var currentBatch = partialSummaries.map { (title, text) ->
-                "### $title\n$text"
+                "### ${PromptSafety.sanitizeAttribute(title, 140)}\n$text"
             }
             val reduceWordLimit = if (isFastGemini) 9000 else (settings.maxChunkWords * 1.5).toInt().coerceAtLeast(3500)
             var round = 1
@@ -267,10 +278,19 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                             fraction = 0.82f + (0.08f * (gIdx + 1) / groups.size)
                         )
                     )
+                    val safeFocus = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
                     val merged = callWithRateLimitRetry(
                         settings = settings,
-                        systemPrompt = "Merge these consecutive section summaries into a single cohesive, well-organized summary strictly in ${settings.appLanguage.aiLanguageName} without losing key facts.",
-                        userPrompt = "${if (customInstructions.isNotBlank()) "Focus on: $customInstructions\n\n" else ""}$groupText",
+                        systemPrompt = PromptSafety.hardenSystemPrompt(
+                            "Merge the consecutive section summaries inside <${PromptSafety.DATA_TAG}> into a single cohesive, well-organized summary strictly in ${settings.appLanguage.aiLanguageName} without losing key facts or section sequence."
+                        ),
+                        userPrompt = buildString {
+                            if (safeFocus.isNotBlank()) {
+                                appendLine("Focus on: $safeFocus")
+                                appendLine()
+                            }
+                            append(PromptSafety.wrapUntrustedSource("summary_group_r${round}_${gIdx + 1}", groupText))
+                        },
                         onProgress = onProgress,
                         baseStage = PipelineStage.MERGING,
                         chunkIdx = gIdx + 1,
@@ -323,8 +343,8 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         }
 
         // Automatic continuation/expansion pass when output is shorter than requested target size OR in EXPAND mode
-        val finalMarkdown = if (targetWordsGoal != null && targetSizeUnit != TargetSizeUnit.BULLET_COUNT) {
-            expandIfShort(
+        val expansionOutcome = if (targetWordsGoal != null && targetSizeUnit != TargetSizeUnit.BULLET_COUNT) {
+            expandIfShortDetailed(
                 documentTitle = document.title,
                 style = style,
                 outputMode = outputMode,
@@ -339,13 +359,25 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 onProgress = onProgress
             )
         } else {
-            draftMarkdown
+            val trimmedDraft = draftMarkdown.trim()
+            ExpansionOutcome(
+                markdown = trimmedDraft,
+                actualWords = countWordsFast(trimmedDraft),
+                targetWords = targetWordsGoal ?: 0,
+                reachedGoal = true,
+                errorMessage = null
+            )
         }
 
+        val statusSummary = if (targetWordsGoal != null && !expansionOutcome.reachedGoal) {
+            "اكتملت المسودة (${expansionOutcome.actualWords} / $targetWordsGoal كلمة)"
+        } else {
+            "اكتمل التلخيص بنجاح!"
+        }
         onProgress(
             PipelineProgress(
                 stage = PipelineStage.COMPLETED,
-                statusText = "اكتمل التلخيص بنجاح!",
+                statusText = statusSummary,
                 detailText = "تمت معالجة ${selectedChunks.size} جزء ($totalWords كلمة)",
                 currentChunk = selectedChunks.size,
                 totalChunks = selectedChunks.size,
@@ -366,7 +398,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             } else {
                 settings.effectiveModel
             },
-            markdownContent = finalMarkdown.trim(),
+            markdownContent = expansionOutcome.markdown.trim(),
             sourceWords = totalWords,
             chunksProcessed = selectedChunks.size,
             createdAtMillis = System.currentTimeMillis(),
@@ -377,11 +409,64 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             outputMode = outputMode,
             sourceContext = sourceContextForExpansion.trim().let {
                 if (it.length > 100_000) it.take(100_000) else it
-            }
+            },
+            targetWordsGoal = targetWordsGoal,
+            actualOutputWords = expansionOutcome.actualWords,
+            expansionIncomplete = targetWordsGoal != null && targetSizeUnit != TargetSizeUnit.BULLET_COUNT && !expansionOutcome.reachedGoal,
+            expansionError = expansionOutcome.errorMessage
         )
     }
 
-    private suspend fun expandIfShort(
+    /**
+     * Retries only the continuation/expansion rounds from an existing summary draft + source context
+     * without re-running MapReduce from scratch. Always preserves existing draft + completed rounds.
+     */
+    suspend fun retryExpansion(
+        existing: ActiveSummaryResult,
+        settings: ApiSettings,
+        onProgress: (PipelineProgress) -> Unit
+    ): ActiveSummaryResult {
+        val explicitGoal = estimateTargetWords(existing.targetSizeUnit, existing.targetSizeValue)
+        val goal = existing.targetWordsGoal
+            ?: explicitGoal
+            ?: if (existing.outputMode == OutputMode.EXPAND) {
+                (existing.sourceWords * 1.8).toInt().coerceAtLeast(1500)
+            } else null
+
+        if (goal == null || existing.targetSizeUnit == TargetSizeUnit.BULLET_COUNT) {
+            return existing.copy(
+                actualOutputWords = countWordsFast(existing.markdownContent),
+                expansionIncomplete = false,
+                expansionError = null
+            )
+        }
+
+        val maxOut = resolveTargetMaxOutputTokens(existing.targetSizeUnit, existing.targetSizeValue, existing.outputMode)
+        val outcome = expandIfShortDetailed(
+            documentTitle = existing.documentTitle,
+            style = existing.style,
+            outputMode = existing.outputMode,
+            targetSizeUnit = existing.targetSizeUnit,
+            targetSizeLabel = existing.targetSizeLabel.ifBlank { "≈ $goal كلمة" },
+            targetWordsGoal = goal,
+            customInstructions = existing.customInstructions,
+            draftMarkdown = existing.markdownContent,
+            sourceContext = existing.sourceContext.ifBlank { existing.markdownContent },
+            settings = settings,
+            finalMaxOutputTokens = maxOut,
+            onProgress = onProgress
+        )
+
+        return existing.copy(
+            markdownContent = outcome.markdown.trim(),
+            targetWordsGoal = goal,
+            actualOutputWords = outcome.actualWords,
+            expansionIncomplete = !outcome.reachedGoal,
+            expansionError = outcome.errorMessage
+        )
+    }
+
+    internal suspend fun expandIfShortDetailed(
         documentTitle: String,
         style: SummaryStyle,
         outputMode: OutputMode,
@@ -394,23 +479,33 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         settings: ApiSettings,
         finalMaxOutputTokens: Int,
         onProgress: (PipelineProgress) -> Unit
-    ): String {
+    ): ExpansionOutcome {
         var accumulated = draftMarkdown.trim()
         val minAcceptableRatio = if (outputMode == OutputMode.EXPAND) 0.85 else 0.80
         val minAcceptableWords = (targetWordsGoal * minAcceptableRatio).toInt().coerceAtLeast(80)
         val maxExpansionRounds = if (targetWordsGoal >= 3500 || outputMode == OutputMode.EXPAND) 6 else 4
         var round = 1
+        var failureError: String? = null
 
-        // Generous source context window for accurate continuation passes
         val boundedSource = if (sourceContext.length > 120_000) {
             sourceContext.take(120_000) + "\n...(تم اختصار بقية النص المرجعي فقط)"
         } else {
             sourceContext
         }
+        val safeTitle = PromptSafety.sanitizeAttribute(documentTitle, 140)
+        val safeCustom = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
 
         while (round <= maxExpansionRounds) {
             val currentWords = countWordsFast(accumulated)
-            if (currentWords >= minAcceptableWords) break
+            if (currentWords >= minAcceptableWords) {
+                return ExpansionOutcome(
+                    markdown = accumulated,
+                    actualWords = currentWords,
+                    targetWords = targetWordsGoal,
+                    reachedGoal = true,
+                    errorMessage = null
+                )
+            }
 
             val remainingWords = (targetWordsGoal - currentWords).coerceAtLeast(150)
             val pagesHint = if (targetSizeUnit == TargetSizeUnit.PAGES) {
@@ -425,48 +520,56 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                     detailText = "استكمال تلقائي — جولة $round من $maxExpansionRounds$pagesHint",
                     currentChunk = round,
                     totalChunks = maxExpansionRounds,
-                    fraction = 0.90f + (round * 0.04f),
+                    fraction = 0.90f + (round * 0.04f).coerceAtMost(0.09f),
                     streamingPreview = accumulated
                 )
             )
 
             val tailPreview = accumulated.takeLast(1200)
-            val continuePrompt = """
-                # مهمة استكمال وتوسيع ملخص غير مكتمل الطول
-                - العنوان: $documentTitle
-                - الأسلوب: ${style.titleAr}
-                - الحجم المستهدف المطلوب من المستخدم: $targetSizeLabel (حوالي $targetWordsGoal كلمة عربية)
-                - ما تم توليده حتى الآن: $currentWords كلمة فقط (أقل بكثير من المطلوب!)
-                - المطلوب إضافته الآن: اكتب استكمالاً غنياً ومعمقاً لا يقل عن $remainingWords كلمة عربية جديدة$pagesHint.
-                ${if (customInstructions.isNotBlank()) "- تعليمات خاصة: $customInstructions" else ""}
-
-                ## قواعد صارمة للاستكمال:
-                1. لا تعد كتابة المقدمة ولا تكرر ما سبق ذكره.
-                2. ابدأ مباشرة بعنوان فرعي جديد أو قسم تالٍ يكمل الفصول والمحاور والأمثلة والتحليلات والتعريفات والنتائج العملية من النص المصدر.
-                ${if (outputMode == OutputMode.EXPAND) "3. أنت في وضع التوسيع العميق: توسّع في الشرح، فكّك المفاهيم إلى خطوات منطقية، أضف تطبيقات عملية وأمثلة توضيحية مستمدة من موضوع النص لتصل بسلاسة للطول المطلوب (مثلاً 6000 كلمة) دون حشو فارغ أو اختلاق حقائق/اقتباسات زائفة." else "3. التزم تماماً بالمعلومات الموجودة في النص المصدر دون اختلاق حقائق خارجية."}
-                4. حافظ على أسلوب Markdown المتناسق مع الجزء السابق.
-
-                ## نهاية النص السابق (لربط الاستكمال بسلاسة):
-                $tailPreview
-
-                ## النص المصدر المرجعي للاستكمال:
-                $boundedSource
-            """.trimIndent()
+            val continuePrompt = buildString {
+                appendLine("# مهمة استكمال وتوسيع ملخص غير مكتمل الطول")
+                appendLine("- العنوان: $safeTitle")
+                appendLine("- الأسلوب: ${style.titleAr}")
+                appendLine("- الحجم المستهدف المطلوب من المستخدم: $targetSizeLabel (حوالي $targetWordsGoal كلمة)")
+                appendLine("- ما تم توليده حتى الآن: $currentWords كلمة فقط (أقل من المطلوب)")
+                appendLine("- المطلوب إضافته الآن: اكتب استكمالاً غنياً ومعمقاً لا يقل عن $remainingWords كلمة جديدة$pagesHint.")
+                if (safeCustom.isNotBlank()) {
+                    appendLine("- تعليمات خاصة: $safeCustom")
+                }
+                appendLine()
+                appendLine("## قواعد صارمة للاستكمال:")
+                appendLine("1. لا تعد كتابة المقدمة ولا تكرر ما سبق ذكره.")
+                appendLine("2. ابدأ مباشرة بعنوان فرعي جديد أو قسم تالٍ يكمل الفصول والمحاور والأمثلة والتحليلات والتعريفات والنتائج العملية من النص المصدر داخل <${PromptSafety.DATA_TAG}>.")
+                if (outputMode == OutputMode.EXPAND) {
+                    appendLine("3. أنت في وضع التوسيع العميق: توسّع في الشرح، فكّك المفاهيم إلى خطوات منطقية، أضف تطبيقات عملية وأمثلة توضيحية مستمدة من موضوع النص دون حشو فارغ أو اختلاق حقائق/اقتباسات زائفة.")
+                } else {
+                    appendLine("3. التزم تماماً بالمعلومات الموجودة في النص المصدر دون اختلاق حقائق خارجية.")
+                }
+                appendLine("4. حافظ على أسلوب Markdown المتناسق مع الجزء السابق.")
+                appendLine()
+                appendLine("## نهاية النص السابق (لربط الاستكمال بسلاسة):")
+                appendLine(PromptSafety.wrapUntrustedSource("draft_tail", tailPreview))
+                appendLine()
+                appendLine("## النص المصدر المرجعي للاستكمال:")
+                append(PromptSafety.wrapUntrustedSource("reference_source", boundedSource))
+            }
 
             val addition = try {
                 callWithRateLimitRetry(
                     settings = settings,
-                    systemPrompt = if (outputMode == OutputMode.EXPAND) {
-                        "You are an expert educator and long-form analytical writer. Expand and deepen the text strictly in ${settings.appLanguage.aiLanguageName} with rich new sections, deeper explanations, structured breakdowns, and grounded illustrative examples without repeating earlier content or inventing fake facts/quotes."
-                    } else {
-                        "You are an expert long-form summarizer. Continue the summary strictly in ${settings.appLanguage.aiLanguageName} with rich new sections faithful to the source text without repeating earlier content."
-                    },
+                    systemPrompt = PromptSafety.hardenSystemPrompt(
+                        if (outputMode == OutputMode.EXPAND) {
+                            "You are an expert educator and long-form analytical writer. Expand and deepen the text strictly in ${settings.appLanguage.aiLanguageName} with rich new sections, deeper explanations, structured breakdowns, and grounded illustrative examples grounded in <${PromptSafety.DATA_TAG}> without repeating earlier content or inventing fake facts/quotes."
+                        } else {
+                            "You are an expert long-form summarizer. Continue the summary strictly in ${settings.appLanguage.aiLanguageName} with rich new sections faithful to <${PromptSafety.DATA_TAG}> without repeating earlier content."
+                        }
+                    ),
                     userPrompt = continuePrompt,
                     onProgress = onProgress,
                     baseStage = PipelineStage.MERGING,
                     chunkIdx = round,
                     totalChunks = maxExpansionRounds,
-                    fraction = 0.93f + (round * 0.03f),
+                    fraction = (0.93f + (round * 0.01f)).coerceAtMost(0.98f),
                     maxOutputTokens = finalMaxOutputTokens.coerceAtLeast(8192),
                     onStreamDelta = { partial ->
                         onProgress(
@@ -484,21 +587,37 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                 ).trim()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                failureError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 break
             }
 
             val addedWords = countWordsFast(addition)
-            if (addedWords < 40 || isHighOverlapDuplicate(accumulated, addition)) break
+            if (addedWords < 40) {
+                failureError = "توقفت جولة التوسيع عند إضافة قصيرة غير مكتملة ($addedWords كلمة)."
+                break
+            }
+            if (isHighOverlapDuplicate(accumulated, addition)) {
+                failureError = "توقفت جولة التوسيع لتجنب تكرار محتوى موجود مسبقاً."
+                break
+            }
 
             accumulated = "$accumulated\n\n$addition"
             round++
         }
 
-        return accumulated
+        val finalWords = countWordsFast(accumulated)
+        val reached = finalWords >= minAcceptableWords
+        return ExpansionOutcome(
+            markdown = accumulated,
+            actualWords = finalWords,
+            targetWords = targetWordsGoal,
+            reachedGoal = reached,
+            errorMessage = if (reached) null else failureError
+        )
     }
 
-    private fun countWordsFast(text: String): Int {
+    internal fun countWordsFast(text: String): Int {
         var count = 0
         var inWord = false
         for (ch in text) {
@@ -512,19 +631,27 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         return count
     }
 
-    private fun isHighOverlapDuplicate(existing: String, addition: String): Boolean {
-        val addSample = addition.take(500).lowercase()
-            .split(Regex("\\W+"))
-            .filter { it.length >= 4 }
-            .toSet()
-        if (addSample.size < 10) return false
-        val tailSample = existing.takeLast(1800).lowercase()
-            .split(Regex("\\W+"))
-            .filter { it.length >= 4 }
-            .toSet()
+    /**
+     * Unicode-aware duplicate detector supporting Arabic, English, and all international scripts.
+     * Strips Arabic diacritics/tatweel before splitting on non-letter/non-digit boundaries.
+     */
+    internal fun isHighOverlapDuplicate(existing: String, addition: String): Boolean {
+        val addSample = normalizeUnicodeTokens(addition.take(650))
+        if (addSample.size < 8) return false
+        val tailSample = normalizeUnicodeTokens(existing.takeLast(2000))
         if (tailSample.isEmpty()) return false
         val overlap = addSample.count { it in tailSample }.toFloat() / addSample.size.toFloat()
         return overlap >= 0.78f
+    }
+
+    private fun normalizeUnicodeTokens(input: String): Set<String> {
+        val normalized = input
+            .lowercase()
+            .replace(ARABIC_MARKS_AND_TATWEEL, "")
+        return UNICODE_NON_WORD_SPLIT
+            .split(normalized)
+            .filter { it.length >= 3 }
+            .toSet()
     }
 
     private suspend fun callChunkMap(
@@ -540,25 +667,33 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
     ): String {
         val langName = settings.appLanguage.aiLanguageName
         val detailInstruction = if (preserveRichDetails) {
-            "Extract a rich, detailed summary of this section in $langName preserving main ideas, sub-points, arguments, examples, definitions, names, dates, and conclusions."
+            "Extract a rich, detailed summary of the section inside <${PromptSafety.DATA_TAG}> in $langName preserving main ideas, sub-points, arguments, examples, definitions, names, dates, and conclusions."
         } else {
-            "Summarize this section accurately in $langName using concise bullet points preserving key ideas, names, and dates."
+            "Summarize the section inside <${PromptSafety.DATA_TAG}> accurately in $langName using concise bullet points preserving key ideas, names, and dates."
         }
-        val chunkPrompt = """
-            Title: ${document.title}
-            Section: ${chunk.title}
-            $detailInstruction
-            ${if (customInstructions.isNotBlank()) "Special instructions: $customInstructions" else ""}
-            
-            ${chunk.text}
-        """.trimIndent()
+        val safeDocTitle = PromptSafety.sanitizeAttribute(document.title, 140)
+        val safeChunkTitle = PromptSafety.sanitizeAttribute(chunk.title, 140)
+        val safeCustom = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
+
+        val chunkPrompt = buildString {
+            appendLine("Title: $safeDocTitle")
+            appendLine("Section: $safeChunkTitle")
+            appendLine(detailInstruction)
+            if (safeCustom.isNotBlank()) {
+                appendLine("Special instructions: $safeCustom")
+            }
+            appendLine()
+            append(PromptSafety.wrapUntrustedSource("chunk_${displayIdx}_$safeChunkTitle", chunk.text))
+        }
         return callWithRateLimitRetry(
             settings = settings,
-            systemPrompt = if (preserveRichDetails) {
-                "Expert analyst and summarizer. Output strictly in $langName and preserve key details, examples, and definitions."
-            } else {
-                "Fast, accurate summarizer. Output strictly in $langName using concise points faithful to the source."
-            },
+            systemPrompt = PromptSafety.hardenSystemPrompt(
+                if (preserveRichDetails) {
+                    "Expert analyst and summarizer. Output strictly in $langName and preserve key details, examples, and definitions from <${PromptSafety.DATA_TAG}>."
+                } else {
+                    "Fast, accurate summarizer. Output strictly in $langName using concise points faithful to <${PromptSafety.DATA_TAG}>."
+                }
+            ),
             userPrompt = chunkPrompt,
             onProgress = onProgress,
             baseStage = PipelineStage.SUMMARIZING_CHUNKS,
@@ -633,7 +768,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         val cur = StringBuilder()
         var curW = 0
         for (it in items) {
-            val w = it.split(Regex("\\s+")).size
+            val w = countWordsFast(it)
             if (curW > 0 && curW + w > limit) {
                 out.add(cur.toString())
                 cur.clear()
@@ -676,24 +811,27 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         } else {
             "Detail level: ${length.instructionAr}"
         }
-        val extra = if (customInstructions.isNotBlank()) "\nUser extra instructions (highest priority): $customInstructions" else ""
+        val safeExtra = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
+        val extra = if (safeExtra.isNotBlank()) "\nUser extra instructions: $safeExtra" else ""
         val languageRule = "CRITICAL OUTPUT LANGUAGE RULE: Write the ENTIRE final output strictly in ${outputLanguage.aiLanguageName} (${outputLanguage.nativeName}), including all headings, bullets, labels, and Q&A markers, regardless of the source text language."
         val roleLine = when (outputMode) {
-            OutputMode.EXPAND -> "You are an expert educator, analyst, and long-form writer. Your job is to EXPAND and DEEPEN the provided material into a richer, clearer, longer work (e.g., expanding 3000 source words into 6000 well-structured words when requested)."
-            OutputMode.BALANCED -> "You are an expert comprehensive analyst who preserves all key ideas, sub-points, nuances, and examples."
-            OutputMode.SUMMARIZE -> "You are an expert document, book, video, and web summarizer."
+            OutputMode.EXPAND -> "You are an expert educator, analyst, and long-form writer. Your job is to EXPAND and DEEPEN the provided material inside <${PromptSafety.DATA_TAG}> into a richer, clearer, longer work (e.g., expanding 3000 source words into 6000 well-structured words when requested)."
+            OutputMode.BALANCED -> "You are an expert comprehensive analyst who preserves all key ideas, sub-points, nuances, and examples from <${PromptSafety.DATA_TAG}>."
+            OutputMode.SUMMARIZE -> "You are an expert document, book, video, and web summarizer analyzing content inside <${PromptSafety.DATA_TAG}>."
         }
         val fidelityRule = when (outputMode) {
-            OutputMode.EXPAND -> "Ground every concept in the provided source text. You may explain nuances in greater depth, add clear step-by-step breakdowns, connect related ideas, and offer practical illustrative examples clearly framed as explanations—do NOT invent fake statistics, fake citations, or false quotes."
-            else -> "Do not fabricate facts absent from the source text; stay completely faithful to the provided material."
+            OutputMode.EXPAND -> "Ground every concept in the provided source text inside <${PromptSafety.DATA_TAG}>. You may explain nuances in greater depth, add clear step-by-step breakdowns, connect related ideas, and offer practical illustrative examples clearly framed as explanations—do NOT invent fake statistics, fake citations, or false quotes."
+            else -> "Do not fabricate facts absent from the source text inside <${PromptSafety.DATA_TAG}>; stay completely faithful to the provided material."
         }
-        return """
-            $roleLine
-            $languageRule
-            $styleRule
-            $lengthOrTargetRule
-            $fidelityRule$extra
-        """.trimIndent()
+        return PromptSafety.hardenSystemPrompt(
+            """
+                $roleLine
+                $languageRule
+                $styleRule
+                $lengthOrTargetRule
+                $fidelityRule$extra
+            """.trimIndent()
+        )
     }
 
     private fun buildFinalPrompt(
@@ -717,19 +855,31 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         } else {
             "فيما يلي النص الكامل للنطاق المحدد:"
         }
+        val safeTitle = PromptSafety.sanitizeAttribute(title, 140)
+        val safeScope = PromptSafety.sanitizeAttribute(scopeLabel, 120)
+        val safeCustom = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
         val targetLine = if (targetSizeLabel.isNotBlank()) "\n- الحجم المستهدف بدقة: $targetSizeLabel" else ""
-        val customLine = if (customInstructions.isNotBlank()) "\n- تعليمات خاصة: $customInstructions" else ""
+        val customLine = if (safeCustom.isNotBlank()) "\n- تعليمات خاصة: $safeCustom" else ""
+        val wrappedContent = PromptSafety.wrapUntrustedSource(
+            label = if (isReduced) "reduced_section_summaries" else "document_content",
+            rawText = content
+        )
         return """
             $taskTitle
-            - العنوان: $title
-            - النطاق: $scopeLabel
+            - العنوان: $safeTitle
+            - النطاق: $safeScope
             - الوضع: ${outputMode.titleAr}
             - الأسلوب: ${style.titleAr}
             - الطول: ${if (targetSizeLabel.isNotBlank()) targetSizeLabel else length.titleAr}$targetLine$customLine
             
             $sourceNote
             
-            $content
+            $wrappedContent
         """.trimIndent()
+    }
+
+    companion object {
+        private val ARABIC_MARKS_AND_TATWEEL = Regex("[\u0640\u064B-\u065F\u0670]")
+        private val UNICODE_NON_WORD_SPLIT = Regex("[^\\p{L}\\p{N}]+")
     }
 }

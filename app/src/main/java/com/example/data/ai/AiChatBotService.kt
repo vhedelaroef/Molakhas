@@ -37,7 +37,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         val s = stringsFor(settings.appLanguage)
         val useFastMode = settings.searchSpeedMode == com.example.data.model.SearchSpeedMode.FAST
         val effectiveUserMessage = if (attachmentContext.isNotBlank()) {
-            "$cleanMsg\n\n=== ATTACHED CONTENT ===\n${attachmentContext.take(7500)}"
+            "$cleanMsg\n\n${PromptSafety.wrapUntrustedSource("user_attachment", attachmentContext.take(7500))}"
         } else {
             cleanMsg
         }
@@ -48,12 +48,14 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             .map { it.isUser to it.text.take(900) }
 
         if (!webSearchEnabled) {
-            val sysPrompt = """
+            val sysPrompt = PromptSafety.hardenSystemPrompt(
+                """
                 You are an intelligent, helpful, accurate AI assistant inside Artificial Summarizer.
                 Always respond naturally and clearly in ${settings.appLanguage.aiLanguageName}.
                 Format structured answers using clean Markdown (headings, bullet lists, bold key terms) when helpful.
                 Be honest if something is uncertain or requires live verification (suggest enabling Live Web Search if asked about breaking real-time events).
-            """.trimIndent()
+                """.trimIndent()
+            )
 
             val reply = aiClient.chatWithContext(
                 settings = settings,
@@ -110,11 +112,13 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         val topCandidates = selectTopChatSources(candidates, limit = maxSources)
 
         if (topCandidates.isEmpty()) {
-            val fallbackSys = """
+            val fallbackSys = PromptSafety.hardenSystemPrompt(
+                """
                 You are an intelligent AI assistant. Web search returned no reachable pages for this query.
                 Always reply in ${settings.appLanguage.aiLanguageName}.
                 Clearly inform the user if live sources couldn't be retrieved, and provide your best verified general knowledge concisely.
-            """.trimIndent()
+                """.trimIndent()
+            )
             val reply = aiClient.chatWithContext(
                 settings = settings,
                 systemPrompt = fallbackSys,
@@ -153,11 +157,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     val resolvedTitle = fetched?.item?.title?.ifBlank { item.title } ?: item.title
                     val resolvedUrl = fetched?.item?.url?.ifBlank { item.url } ?: item.url
                     val resolvedDomain = fetched?.item?.domain?.ifBlank { item.domain } ?: item.domain
-                    val resolvedTier = if (item.trustTier.isVerified) {
-                        item.trustTier
-                    } else {
-                        SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
-                    }
+                    val resolvedTier = SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
                     val body = fetched?.extractedText?.trim().orEmpty()
                     val usableContent = if (body.length >= 100) {
                         body.take(1_600)
@@ -186,29 +186,34 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
 
         val dossier = buildString {
             extractedList.forEach { (ref, content, tierName) ->
+                val block = buildString {
+                    appendLine("Title: ${PromptSafety.sanitizeDelimiterTags(ref.title)}")
+                    appendLine("Domain: ${ref.domain} (Trust: $tierName)")
+                    appendLine("URL: ${ref.url}")
+                    appendLine("Content:")
+                    appendLine(content)
+                }.trim()
                 appendLine("=== WEB SOURCE [${ref.index}] ===")
-                appendLine("Title: ${ref.title}")
-                appendLine("Domain: ${ref.domain} (Trust: $tierName)")
-                appendLine("URL: ${ref.url}")
-                appendLine("Content:")
-                appendLine(content)
+                appendLine(PromptSafety.wrapUntrustedSource("web_source_${ref.index}_${ref.domain}", block))
                 appendLine()
             }
         }.trim()
 
-        val groundedSystemPrompt = """
+        val groundedSystemPrompt = PromptSafety.hardenSystemPrompt(
+            """
             You are an expert Google Gemini research & conversation assistant with access to live web sources.
             Always reply in ${settings.appLanguage.aiLanguageName}.
             Rules:
             - Synthesize clear, direct, factual Markdown answers grounded in the numbered live web sources below.
             - Cite sources inline right after factual claims using bracket notation like [1] or [2][3].
-            - Prefer higher-authority verified sources (VERIFIED_ACADEMIC, VERIFIED_OFFICIAL, TRUSTED_ENCYCLOPEDIA) when comparing conflicting information.
+            - Prefer higher-authority verified sources (VERIFIED_ACADEMIC, VERIFIED_OFFICIAL, TRUSTED_ENCYCLOPEDIA) over preprints (ACADEMIC_PREPRINT) or general web sources when comparing conflicting information.
             - Never invent URLs, statistics, or citations not present in the sources below.
             - Keep answers crisp and well-organized with short sections or bullets.
 
             === LIVE WEB SOURCES ===
             $dossier
-        """.trimIndent()
+            """.trimIndent()
+        )
 
         val reply = aiClient.chatWithContext(
             settings = settings,
@@ -255,6 +260,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     SourceTrustTier.VERIFIED_ACADEMIC -> 40
                     SourceTrustTier.VERIFIED_OFFICIAL -> 35
                     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> 28
+                    SourceTrustTier.ACADEMIC_PREPRINT -> 22
                     SourceTrustTier.REPUTABLE_MEDIA -> 18
                     SourceTrustTier.GENERAL_WEB -> 0
                 }

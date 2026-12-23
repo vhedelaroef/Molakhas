@@ -358,26 +358,29 @@ class DocumentParser(private val context: Context) {
         onProgress: (String) -> Unit
     ): ParsedDocument {
         val entries = linkedMapOf<String, ByteArray>()
+        var zipBudgetExceeded = false
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 ZipInputStream(BufferedInputStream(stream, 64 * 1024)).use { zis ->
                     var entry = zis.nextEntry
                     var totalRead = 0L
+                    var entryCount = 0
                     while (entry != null) {
+                        if (++entryCount > MAX_ZIP_ENTRIES) {
+                            zipBudgetExceeded = true
+                            break
+                        }
                         if (!entry.isDirectory) {
-                            val name = entry.name.replace("\\", "/")
-                            if (name.endsWith(".xml", true) ||
-                                name.endsWith(".opf", true) ||
-                                name.endsWith(".ncx", true) ||
-                                name.endsWith(".xhtml", true) ||
-                                name.endsWith(".html", true) ||
-                                name.endsWith(".htm", true)
-                            ) {
-                                val bytes = zis.readBytes()
-                                totalRead += bytes.size
-                                if (totalRead <= MAX_EPUB_UNCOMPRESSED_BYTES) {
-                                    entries[name] = bytes
+                            val normalizedName = normalizeZipEntryName(entry.name)
+                            if (normalizedName != null && isTextLikeEpubEntry(normalizedName)) {
+                                val remainingBudget = (MAX_EPUB_UNCOMPRESSED_BYTES - totalRead).coerceAtMost(MAX_ZIP_ENTRY_BYTES)
+                                val bytes = if (remainingBudget > 0L) readZipEntryBounded(zis, remainingBudget) else null
+                                if (bytes == null) {
+                                    zipBudgetExceeded = true
+                                    break
                                 }
+                                totalRead += bytes.size.toLong()
+                                entries[normalizedName] = bytes
                             }
                         }
                         zis.closeEntry()
@@ -396,6 +399,9 @@ class DocumentParser(private val context: Context) {
                 warnings = warnings,
                 sourceUriString = uri.toString()
             )
+        }
+        if (zipBudgetExceeded) {
+            warnings.add("يتجاوز محتوى EPUB غير المضغوط الحد الأقصى الآمن المسموح به.")
         }
 
         val containerBytes = entries.entries.firstOrNull {
@@ -504,14 +510,26 @@ class DocumentParser(private val context: Context) {
         onProgress: (String) -> Unit
     ): ParsedDocument {
         var documentXml: ByteArray? = null
+        var docxOversized = false
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 ZipInputStream(BufferedInputStream(stream, 64 * 1024)).use { zis ->
                     var entry = zis.nextEntry
+                    var entryCount = 0
                     while (entry != null) {
-                        if (entry.name.equals("word/document.xml", ignoreCase = true)) {
-                            documentXml = zis.readBytes()
+                        if (++entryCount > MAX_ZIP_ENTRIES) {
+                            docxOversized = true
                             break
+                        }
+                        if (!entry.isDirectory) {
+                            val safeName = normalizeZipEntryName(entry.name)
+                            if (safeName != null && safeName.equals("word/document.xml", ignoreCase = true)) {
+                                documentXml = readZipEntryBounded(zis, MAX_DOCX_XML_BYTES)
+                                if (documentXml == null) {
+                                    docxOversized = true
+                                }
+                                break
+                            }
                         }
                         zis.closeEntry()
                         entry = zis.nextEntry
@@ -520,6 +538,9 @@ class DocumentParser(private val context: Context) {
             }
         } catch (e: Exception) {
             warnings.add("تعذر فتح ملف DOCX: ${e.localizedMessage ?: "ملف غير صالح"}")
+        }
+        if (docxOversized) {
+            warnings.add("ملف word/document.xml يتجاوز الحد الآمن للحجم أو عدد الملفات المضغوطة.")
         }
 
         val xmlBytes = documentXml
@@ -903,13 +924,58 @@ class DocumentParser(private val context: Context) {
     companion object {
         private const val LARGE_FILE_WARNING_BYTES = 60L * 1024 * 1024
         private const val MAX_SAFE_BYTES = 250L * 1024 * 1024
-        private const val MAX_EPUB_UNCOMPRESSED_BYTES = 200L * 1024 * 1024
+        internal const val MAX_EPUB_UNCOMPRESSED_BYTES = 80L * 1024 * 1024
+        internal const val MAX_ZIP_ENTRY_BYTES = 25L * 1024 * 1024
+        internal const val MAX_DOCX_XML_BYTES = 35L * 1024 * 1024
+        internal const val MAX_ZIP_ENTRIES = 10_000
         private const val MAX_TEXT_READ_BYTES = 60 * 1024 * 1024
 
         private val HTML_SCRIPT_STYLE_REGEX = Regex("(?is)<(script|style|head).*?>.*?</\\1>")
         private val HTML_BLOCK_TAG_REGEX = Regex("(?i)</?(p|div|br|h[1-6]|li|tr|blockquote)[^>]*>")
         private val HTML_TAG_REGEX = Regex("<[^>]+>")
         private val HTML_HEADING_REGEX = Regex("(?is)<h[1-3][^>]*>(.*?)</h[1-3]>")
+        private val WINDOWS_DRIVE_REGEX = Regex("^[a-zA-Z]:.*")
+
+        internal fun normalizeZipEntryName(rawName: String?): String? {
+            if (rawName.isNullOrBlank() || rawName.indexOf('\u0000') >= 0) return null
+            val normalized = rawName.replace('\\', '/').trimStart()
+            if (normalized.startsWith("/") || WINDOWS_DRIVE_REGEX.matches(normalized)) return null
+            val segments = normalized.split('/')
+            if (segments.any { it == ".." || it == "." && normalized.contains("../") }) return null
+            val cleanedSegments = segments.filter { it.isNotEmpty() && it != "." }
+            if (cleanedSegments.isEmpty()) return null
+            return cleanedSegments.joinToString("/")
+        }
+
+        internal fun isSafeZipEntryPath(rawName: String?): Boolean = normalizeZipEntryName(rawName) != null
+
+        internal fun isTextLikeEpubEntry(name: String): Boolean =
+            name.endsWith(".xml", true) ||
+                name.endsWith(".opf", true) ||
+                name.endsWith(".ncx", true) ||
+                name.endsWith(".xhtml", true) ||
+                name.endsWith(".html", true) ||
+                name.endsWith(".htm", true)
+
+        /**
+         * Reads a ZIP entry stream up to [maxBytes], returning null immediately if the entry exceeds [maxBytes]
+         * so oversized entries (ZIP bombs) cannot exhaust heap memory.
+         */
+        internal fun readZipEntryBounded(input: InputStream, maxBytes: Long): ByteArray? {
+            if (maxBytes <= 0L) return null
+            val cap = maxBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read.toLong()
+                if (total > cap) return null
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
+        }
 
         fun formatBytes(bytes: Long): String {
             if (bytes <= 0) return "—"

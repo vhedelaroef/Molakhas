@@ -10,6 +10,7 @@ import com.example.data.ai.DeepResearchEngine
 import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.NetworkHelper
+import com.example.data.ai.PromptSafety
 import com.example.data.ai.StudyToolsService
 import com.example.data.audio.SummaryTtsManager
 import com.example.data.local.AiChatHistoryRepository
@@ -105,6 +106,7 @@ data class MainUiState(
     val customInstructions: String = "",
     val pipelineProgress: PipelineProgress = PipelineProgress(),
     val isBusy: Boolean = false,
+    val isRetryingExpansion: Boolean = false,
     val isDetectingChapters: Boolean = false,
     val errorMessage: String? = null,
     val activeResult: ActiveSummaryResult? = null,
@@ -1592,10 +1594,77 @@ class MulakhisViewModel(
         }
     }
 
+    fun retryActiveExpansion() {
+        val state = _uiState.value
+        val currentResult = state.activeResult ?: return
+        if (state.isRetryingExpansion || state.isBusy) return
+        val settings = state.settings
+        if (!settings.hasValidKeyOrLocal) {
+            _uiState.update { it.copy(showSettingsSheet = true) }
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            _uiState.update { it.copy(isRetryingExpansion = true) }
+            try {
+                val updated = summarizer.retryExpansion(
+                    existing = currentResult,
+                    settings = settings,
+                    onProgress = { prog ->
+                        _uiState.update { st -> st.copy(pipelineProgress = prog) }
+                    }
+                )
+                val localId = updated.localId
+                if (localId != null) {
+                    withContext(Dispatchers.IO) {
+                        val existingEntity = summaryDao.getById(localId)
+                        if (existingEntity != null) {
+                            summaryDao.insert(existingEntity.copy(markdownContent = updated.markdownContent))
+                        }
+                    }
+                }
+                _uiState.update { st ->
+                    val extraStrings = stringsFor(st.settings.appLanguage).extra
+                    st.copy(
+                        isRetryingExpansion = false,
+                        pipelineProgress = PipelineProgress(),
+                        activeResult = updated,
+                        snackbarMessage = if (!updated.expansionIncomplete && updated.expansionError == null) {
+                            extraStrings.expansionRetryOk
+                        } else {
+                            updated.expansionError ?: extraStrings.expansionTargetIncompleteTitle
+                        }
+                    )
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isRetryingExpansion = false, pipelineProgress = PipelineProgress()) }
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update { st ->
+                    val err = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    st.copy(
+                        isRetryingExpansion = false,
+                        pipelineProgress = PipelineProgress(),
+                        activeResult = st.activeResult?.copy(expansionError = err),
+                        snackbarMessage = err
+                    )
+                }
+            }
+        }
+    }
+
     fun cancelActiveJob() {
         activeJob?.cancel()
         activeJob = null
-        _uiState.update { it.copy(isBusy = false, isDetectingChapters = false, pipelineProgress = PipelineProgress()) }
+        _uiState.update {
+            it.copy(
+                isBusy = false,
+                isRetryingExpansion = false,
+                isDetectingChapters = false,
+                pipelineProgress = PipelineProgress()
+            )
+        }
     }
 
     fun openSavedSummary(entity: SummaryEntity) {
@@ -1603,6 +1672,7 @@ class MulakhisViewModel(
             .getOrDefault(SummaryStyle.BULLET_POINTS)
         val length = runCatching { SummaryLength.valueOf(entity.lengthName) }
             .getOrDefault(SummaryLength.MEDIUM)
+        val wordCount = entity.markdownContent.trim().split(Regex("\\s+")).count { it.isNotBlank() }
         chatJob?.cancel()
         _uiState.update {
             it.copy(
@@ -1622,7 +1692,8 @@ class MulakhisViewModel(
                     createdAtMillis = entity.createdAtMillis,
                     usedMapReduce = entity.usedMapReduce,
                     sourceContext = entity.sourceContext,
-                    isFavorite = entity.isFavorite
+                    isFavorite = entity.isFavorite,
+                    actualOutputWords = wordCount
                 ),
                 chatMessages = emptyList(),
                 chatInput = "",
@@ -1768,26 +1839,31 @@ class MulakhisViewModel(
 
         val boundedSummary = result.markdownContent.take(15_000)
         val boundedSource = result.sourceContext.take(45_000)
+        val safeDocTitle = PromptSafety.sanitizeAttribute(result.documentTitle, 140)
+        val safeMeta = PromptSafety.sanitizeAttribute("${result.formatLabel} • ${result.scopeLabel}", 120)
         val sourceSection = if (boundedSource.isNotBlank()) {
-            "\n\n### Extracted Source Text (${result.sourceWords} words):\n$boundedSource"
+            "\n\n### Extracted Source Text (${result.sourceWords} words):\n" +
+                PromptSafety.wrapUntrustedSource("extracted_source_text", boundedSource)
         } else {
-            "\n\n(Note: Full raw source text was not stored with this older saved summary; answer strictly based on the summary below.)"
+            "\n\n(Note: Full raw source text was not stored with this older saved summary; answer strictly based on the summary inside <${PromptSafety.DATA_TAG}> below.)"
         }
 
-        val systemPrompt = """
-            You are an accurate, grounded assistant helping the user explore and ask questions about a specific summary and its original source(s).
-            Always answer in ${settings.appLanguage.aiLanguageName}.
-            Rules:
-            - Ground every answer strictly in the Summary and Extracted Source Text provided below.
-            - If the answer is not supported by the summary or source text, say clearly that it is not mentioned in the provided source/summary.
-            - When useful, quote or point out the specific section, timestamp, or detail from the source.
-            - Keep answers clear, well-structured (short paragraphs or bullet points in Markdown), and helpful.
+        val systemPrompt = PromptSafety.hardenSystemPrompt(
+            """
+                You are an accurate, grounded assistant helping the user explore and ask questions about a specific summary and its original source(s).
+                Always answer in ${settings.appLanguage.aiLanguageName}.
+                Rules:
+                - Ground every answer strictly in the Summary and Extracted Source Text provided inside <${PromptSafety.DATA_TAG}> blocks below.
+                - If the answer is not supported by the summary or source text, say clearly that it is not mentioned in the provided source/summary.
+                - When useful, quote or point out the specific section, timestamp, or detail from the source.
+                - Keep answers clear, well-structured (short paragraphs or bullet points in Markdown), and helpful.
 
-            ### Document Title: ${result.documentTitle}
-            ### Format / Scope: ${result.formatLabel} • ${result.scopeLabel}
-            ### Generated Summary:
-            $boundedSummary$sourceSection
-        """.trimIndent()
+                ### Document Title: $safeDocTitle
+                ### Format / Scope: $safeMeta
+                ### Generated Summary:
+                ${PromptSafety.wrapUntrustedSource("generated_summary", boundedSummary)}$sourceSection
+            """.trimIndent()
+        )
 
         _uiState.update {
             it.copy(
@@ -2137,8 +2213,8 @@ class MulakhisViewModel(
             _uiState.update { it.copy(showSettingsSheet = true) }
             return
         }
-        val hasPersonalGeminiKey = settings.configs[AiProviderType.GEMINI]?.apiKey?.trim().orEmpty().isNotEmpty()
-        val safeMaxAudioBytes = if (hasPersonalGeminiKey) 64 * 1024 * 1024 else MultiProviderAiClient.SAFE_INLINE_AUDIO_BYTES
+        val usingDirectGeminiKey = settings.activeProvider == AiProviderType.GEMINI && settings.effectiveApiKey.isNotEmpty()
+        val safeMaxAudioBytes = if (usingDirectGeminiKey) 64 * 1024 * 1024 else MultiProviderAiClient.SAFE_INLINE_AUDIO_BYTES
 
         activeJob?.cancel()
         activeJob = viewModelScope.launch {
@@ -2981,15 +3057,19 @@ class MulakhisViewModel(
     fun importBackupFromUri(uri: Uri) {
         val s = stringsFor(_uiState.value.settings.appLanguage)
         viewModelScope.launch(Dispatchers.IO) {
-            val report = runCatching {
+            val result = runCatching {
                 appContext.contentResolver.openInputStream(uri)?.use { input ->
-                    LocalBackupManager.importFromStream(input, summaryDao, aiChatRepo, highlightDao)
+                    LocalBackupManager.importFromStream(input, database)
                 } ?: error("Cannot open stream")
-            }.getOrNull()
+            }
             _uiState.update {
+                val report = result.getOrNull()
+                val errMsg = result.exceptionOrNull()?.message
                 it.copy(
                     snackbarMessage = if (report != null) {
                         s.backupImportOk(report.summariesImported, report.chatsImported, report.highlightsImported)
+                    } else if (!errMsg.isNullOrBlank()) {
+                        "${s.backupFailed}: $errMsg"
                     } else {
                         s.backupFailed
                     }

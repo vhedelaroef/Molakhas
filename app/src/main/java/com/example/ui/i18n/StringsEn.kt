@@ -234,7 +234,7 @@ internal val stringsEn = UiStrings(
     firebaseNotReadyCd = "Firebase is not configured in this build",
     readyNoKeyCd = "Ready without key",
     keySavedCd = "Key saved",
-    missingFirebaseBanner = "This APK was built without app/google-services.json, so Built-in Gemini is not configured. Switch to “Gemini API (Personal Key)” to run immediately.",
+    missingFirebaseBanner = "This APK was built without app/google-services.json, so Built-in Gemini is not configured in this build.",
     switchToGeminiApiBtn = "Switch to Gemini API (Personal Key)",
     apiKeyLabel = { p -> "API Key ($p)" },
     customKeyPlaceholder = "Optional for local servers (Ollama)",
@@ -294,13 +294,13 @@ internal val stringsEn = UiStrings(
     providers = mapOf(
         AiProviderType.BUILT_IN_GEMINI to ProviderStrings(
             name = "Built-in Gemini (No API Key)",
-            subtitle = "Ultra-fast • Powered by Firebase App Check",
-            freeHint = "Uses gemini-3.5-flash-lite with automatic fallback to gemini-4-hydrogen."
+            subtitle = "Works out of the box via Firebase AI Logic",
+            freeHint = "Runs directly on the app's Firebase project using gemini-3.5-flash-lite and gemini-4-hydrogen — no API key or sign-in required."
         ),
         AiProviderType.GEMINI to ProviderStrings(
             name = "Gemini API (Personal Key)",
-            subtitle = "Direct without Firebase — best for personal phone use",
-            freeHint = "Most reliable option on device because it bypasses Firebase App Check. Get a key at aistudio.google.com/apikey."
+            subtitle = "Direct via Google AI Studio with your own key",
+            freeHint = "Completely independent option powered by your personal API key from aistudio.google.com/apikey."
         ),
         AiProviderType.OPENROUTER to ProviderStrings(
             name = "OpenRouter API",

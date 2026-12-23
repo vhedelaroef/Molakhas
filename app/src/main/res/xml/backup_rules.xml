@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Privacy Policy (Android <= 11 Auto Backup):
+    Automatic OS cloud backup is disabled by default so private user databases,
+    encrypted API credentials, session metadata, notes, AI chat histories, and
+    recorded lecture audio files are never uploaded automatically.
+    Users retain full control via explicit manual JSON export/restore (LocalBackupManager).
+-->
 <full-backup-content>
-    <exclude domain="sharedpref" path="mulakhis_api_prefs.xml" />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="external" path="." />
 </full-backup-content>

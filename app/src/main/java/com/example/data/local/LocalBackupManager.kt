@@ -1,7 +1,12 @@
 package com.example.data.local
 
+import androidx.room.withTransaction
+import com.example.data.model.SummaryLength
+import com.example.data.model.SummaryStyle
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -11,12 +16,20 @@ data class BackupImportReport(
     val highlightsImported: Int
 )
 
+class BackupValidationException(message: String) : IllegalArgumentException(message)
+
 /**
  * Fully offline JSON backup & restore for saved summaries (with folders/tags/notes),
  * reading highlights, and saved AI chat conversations (with sources & pin status).
  */
 object LocalBackupManager {
-    private const val BACKUP_FORMAT_VERSION = 1
+    const val EXPECTED_APP_ID = "ArtificialSummarizer"
+    const val MIN_SUPPORTED_VERSION = 1
+    const val BACKUP_FORMAT_VERSION = 1
+    const val MAX_BACKUP_BYTES = 25 * 1024 * 1024 // 25 MB safety ceiling
+
+    private val ALLOWED_STYLE_NAMES = SummaryStyle.entries.map { it.name }.toSet()
+    private val ALLOWED_LENGTH_NAMES = SummaryLength.entries.map { it.name }.toSet()
 
     fun exportToStream(
         outputStream: OutputStream,
@@ -25,7 +38,7 @@ object LocalBackupManager {
         highlights: List<HighlightNoteEntity>
     ) {
         val root = JSONObject()
-            .put("app", "ArtificialSummarizer")
+            .put("app", EXPECTED_APP_ID)
             .put("version", BACKUP_FORMAT_VERSION)
             .put("exportedAtMillis", System.currentTimeMillis())
 
@@ -89,48 +102,216 @@ object LocalBackupManager {
         }
     }
 
+    /**
+     * Validates and atomically imports a backup JSON stream inside a single Room database transaction.
+     * Any validation failure or SQL error rolls back the entire import so no partial data is persisted.
+     */
+    suspend fun importFromStream(
+        inputStream: InputStream,
+        database: MulakhisDatabase,
+        maxBackupBytes: Int = MAX_BACKUP_BYTES
+    ): BackupImportReport {
+        val raw = readBoundedUtf8(inputStream, maxBackupBytes)
+        val parsed = parseAndValidateBackup(raw)
+        val summaryDao = database.summaryDao()
+        val chatRepo = AiChatHistoryRepository(database.aiChatSessionDao())
+        val highlightDao = database.highlightNoteDao()
+
+        return database.withTransaction {
+            importValidatedIntoDaos(parsed, summaryDao, chatRepo, highlightDao)
+        }
+    }
+
     suspend fun importFromStream(
         inputStream: InputStream,
         summaryDao: SummaryDao,
         chatRepo: AiChatHistoryRepository,
-        highlightDao: HighlightNoteDao
+        highlightDao: HighlightNoteDao,
+        maxBackupBytes: Int = MAX_BACKUP_BYTES
     ): BackupImportReport {
-        val raw = inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        val root = JSONObject(raw)
+        val raw = readBoundedUtf8(inputStream, maxBackupBytes)
+        val parsed = parseAndValidateBackup(raw)
+        return importValidatedIntoDaos(parsed, summaryDao, chatRepo, highlightDao)
+    }
 
-        val existingTitles = summaryDao.getAllOnce()
-            .map { "${it.documentTitle}|${it.createdAtMillis}" }
-            .toHashSet()
-        val sumArr = root.optJSONArray("summaries") ?: JSONArray()
-        val newSummaries = mutableListOf<SummaryEntity>()
+    internal fun readBoundedUtf8(inputStream: InputStream, maxBytes: Int = MAX_BACKUP_BYTES): String {
+        val buffer = ByteArray(16 * 1024)
+        val out = ByteArrayOutputStream()
+        var total = 0
+        while (true) {
+            val read = inputStream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw BackupValidationException("Backup file exceeds maximum safe size limit (${maxBytes / (1024 * 1024)} MB).")
+            }
+            out.write(buffer, 0, read)
+        }
+        if (total == 0) {
+            throw BackupValidationException("Backup file is empty.")
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    private data class ParsedBackupPayload(
+        val summaries: List<SummaryEntity>,
+        val chats: List<AiChatSessionEntity>,
+        val highlights: List<HighlightNoteEntity>
+    )
+
+    private fun parseAndValidateBackup(raw: String): ParsedBackupPayload {
+        val root = try {
+            JSONObject(raw)
+        } catch (e: JSONException) {
+            throw BackupValidationException("Corrupted backup JSON: ${e.message}")
+        }
+
+        val appId = root.optString("app", "")
+        if (appId != EXPECTED_APP_ID) {
+            throw BackupValidationException("Unrecognized backup file header (expected app='$EXPECTED_APP_ID').")
+        }
+        if (!root.has("version") || root.isNull("version")) {
+            throw BackupValidationException("Missing backup format version.")
+        }
+        val version = root.optInt("version", -1)
+        if (version < MIN_SUPPORTED_VERSION || version > BACKUP_FORMAT_VERSION) {
+            throw BackupValidationException("Unsupported backup version: $version (supported: $MIN_SUPPORTED_VERSION..$BACKUP_FORMAT_VERSION).")
+        }
+
+        val hasAnySection = root.has("summaries") || root.has("aiChats") || root.has("highlights")
+        if (!hasAnySection) {
+            throw BackupValidationException("Backup file contains no recognizable data sections.")
+        }
+
+        val sumArr = requireOptionalArray(root, "summaries")
+        val chatArr = requireOptionalArray(root, "aiChats")
+        val hlArr = requireOptionalArray(root, "highlights")
+
+        val nowFallback = System.currentTimeMillis()
+        val parsedSummaries = mutableListOf<SummaryEntity>()
+        val seenSummaryKeys = HashSet<String>()
         for (i in 0 until sumArr.length()) {
-            val obj = sumArr.optJSONObject(i) ?: continue
-            val title = obj.optString("documentTitle", "")
-            val created = obj.optLong("createdAtMillis", System.currentTimeMillis())
-            if (title.isBlank() || "$title|$created" in existingTitles) continue
-            newSummaries.add(
+            val obj = sumArr.optJSONObject(i)
+                ?: throw BackupValidationException("Invalid summary entry at index $i.")
+            val title = obj.optString("documentTitle", "").trim()
+            if (title.isBlank()) continue
+            val created = obj.optLong("createdAtMillis", nowFallback).coerceAtLeast(0L)
+            val dedupeKey = "$title|$created"
+            if (!seenSummaryKeys.add(dedupeKey)) continue
+
+            val rawStyle = obj.optString("styleName", SummaryStyle.BULLET_POINTS.name)
+            val safeStyle = if (rawStyle in ALLOWED_STYLE_NAMES) rawStyle else SummaryStyle.BULLET_POINTS.name
+            val rawLength = obj.optString("lengthName", SummaryLength.MEDIUM.name)
+            val safeLength = if (rawLength in ALLOWED_LENGTH_NAMES) rawLength else SummaryLength.MEDIUM.name
+
+            parsedSummaries.add(
                 SummaryEntity(
                     id = 0L,
-                    documentTitle = title,
-                    formatLabel = obj.optString("formatLabel", ""),
-                    scopeLabel = obj.optString("scopeLabel", ""),
-                    styleName = obj.optString("styleName", "BULLET_POINTS"),
-                    lengthName = obj.optString("lengthName", "MEDIUM"),
-                    customInstructions = obj.optString("customInstructions", ""),
-                    providerLabel = obj.optString("providerLabel", ""),
-                    modelName = obj.optString("modelName", ""),
+                    documentTitle = title.take(500),
+                    formatLabel = obj.optString("formatLabel", "").take(64),
+                    scopeLabel = obj.optString("scopeLabel", "").take(200),
+                    styleName = safeStyle,
+                    lengthName = safeLength,
+                    customInstructions = obj.optString("customInstructions", "").take(8000),
+                    providerLabel = obj.optString("providerLabel", "").take(128),
+                    modelName = obj.optString("modelName", "").take(128),
                     markdownContent = obj.optString("markdownContent", ""),
-                    sourceWords = obj.optInt("sourceWords", 0),
-                    chunksProcessed = obj.optInt("chunksProcessed", 1),
+                    sourceWords = obj.optInt("sourceWords", 0).coerceAtLeast(0),
+                    chunksProcessed = obj.optInt("chunksProcessed", 1).coerceAtLeast(0),
                     usedMapReduce = obj.optBoolean("usedMapReduce", false),
                     createdAtMillis = created,
                     sourceContext = obj.optString("sourceContext", ""),
                     isFavorite = obj.optBoolean("isFavorite", false),
-                    folder = obj.optString("folder", ""),
-                    tags = obj.optString("tags", ""),
-                    notes = obj.optString("notes", "")
+                    folder = obj.optString("folder", "").take(120),
+                    tags = obj.optString("tags", "").take(500),
+                    notes = obj.optString("notes", "").take(10_000)
                 )
             )
+        }
+
+        val parsedChats = mutableListOf<AiChatSessionEntity>()
+        val seenChatKeys = HashSet<String>()
+        for (i in 0 until chatArr.length()) {
+            val obj = chatArr.optJSONObject(i)
+                ?: throw BackupValidationException("Invalid chat entry at index $i.")
+            val title = obj.optString("title", "AI Chat").trim().ifBlank { "AI Chat" }.take(200)
+            val created = obj.optLong("createdAtMillis", nowFallback).coerceAtLeast(0L)
+            val dedupeKey = "$title|$created"
+            if (!seenChatKeys.add(dedupeKey)) continue
+
+            val messagesJson = obj.optString("messagesJson", "[]")
+            val parsedArray = try {
+                JSONArray(messagesJson)
+            } catch (e: JSONException) {
+                throw BackupValidationException("Invalid chat messages JSON at index $i: ${e.message}")
+            }
+
+            parsedChats.add(
+                AiChatSessionEntity(
+                    id = 0L,
+                    title = title,
+                    messagesJson = messagesJson,
+                    messageCount = obj.optInt("messageCount", parsedArray.length()).coerceAtLeast(0),
+                    webSearchEnabled = obj.optBoolean("webSearchEnabled", true),
+                    verifiedOnly = obj.optBoolean("verifiedOnly", false),
+                    createdAtMillis = created,
+                    updatedAtMillis = obj.optLong("updatedAtMillis", created).coerceAtLeast(created),
+                    isPinned = obj.optBoolean("isPinned", false)
+                )
+            )
+        }
+
+        val parsedHighlights = mutableListOf<HighlightNoteEntity>()
+        val seenHighlightKeys = HashSet<String>()
+        for (i in 0 until hlArr.length()) {
+            val obj = hlArr.optJSONObject(i)
+                ?: throw BackupValidationException("Invalid highlight entry at index $i.")
+            val key = obj.optString("summaryKey", "").trim()
+            val excerpt = obj.optString("excerpt", "").trim()
+            if (key.isBlank() || excerpt.isBlank()) continue
+            val dedupeKey = "$key|$excerpt"
+            if (!seenHighlightKeys.add(dedupeKey)) continue
+
+            parsedHighlights.add(
+                HighlightNoteEntity(
+                    id = 0L,
+                    summaryKey = key.take(500),
+                    excerpt = excerpt.take(10_000),
+                    note = obj.optString("note", "").take(10_000),
+                    colorIndex = obj.optInt("colorIndex", 0).coerceIn(0, 10),
+                    createdAtMillis = obj.optLong("createdAtMillis", nowFallback).coerceAtLeast(0L)
+                )
+            )
+        }
+
+        return ParsedBackupPayload(
+            summaries = parsedSummaries,
+            chats = parsedChats,
+            highlights = parsedHighlights
+        )
+    }
+
+    private fun requireOptionalArray(root: JSONObject, key: String): JSONArray {
+        if (!root.has(key) || root.isNull(key)) return JSONArray()
+        return root.optJSONArray(key)
+            ?: throw BackupValidationException("Expected JSON array for field '$key'.")
+    }
+
+    private suspend fun importValidatedIntoDaos(
+        payload: ParsedBackupPayload,
+        summaryDao: SummaryDao,
+        chatRepo: AiChatHistoryRepository,
+        highlightDao: HighlightNoteDao
+    ): BackupImportReport {
+        val existingTitles = summaryDao.getAllOnce()
+            .map { "${it.documentTitle}|${it.createdAtMillis}" }
+            .toHashSet()
+        val newSummaries = mutableListOf<SummaryEntity>()
+        for (summary in payload.summaries) {
+            val key = "${summary.documentTitle}|${summary.createdAtMillis}"
+            if (existingTitles.add(key)) {
+                newSummaries.add(summary)
+            }
         }
         if (newSummaries.isNotEmpty()) {
             summaryDao.insertAll(newSummaries)
@@ -139,50 +320,25 @@ object LocalBackupManager {
         val existingChatKeys = chatRepo.getAllOnce()
             .map { "${it.title}|${it.createdAtMillis}" }
             .toHashSet()
-        val chatArr = root.optJSONArray("aiChats") ?: JSONArray()
         var chatsImported = 0
-        for (i in 0 until chatArr.length()) {
-            val obj = chatArr.optJSONObject(i) ?: continue
-            val title = obj.optString("title", "AI Chat")
-            val created = obj.optLong("createdAtMillis", System.currentTimeMillis())
-            if ("$title|$created" in existingChatKeys) continue
-            chatRepo.importSession(
-                AiChatSessionEntity(
-                    id = 0L,
-                    title = title,
-                    messagesJson = obj.optString("messagesJson", "[]"),
-                    messageCount = obj.optInt("messageCount", 0),
-                    webSearchEnabled = obj.optBoolean("webSearchEnabled", true),
-                    verifiedOnly = obj.optBoolean("verifiedOnly", false),
-                    createdAtMillis = created,
-                    updatedAtMillis = obj.optLong("updatedAtMillis", created),
-                    isPinned = obj.optBoolean("isPinned", false)
-                )
-            )
-            chatsImported++
+        for (chat in payload.chats) {
+            val key = "${chat.title}|${chat.createdAtMillis}"
+            if (existingChatKeys.add(key)) {
+                chatRepo.importSession(chat)
+                chatsImported++
+            }
         }
 
         val existingHighlights = highlightDao.getAllOnce()
             .map { "${it.summaryKey}|${it.excerpt}" }
             .toHashSet()
-        val hlArr = root.optJSONArray("highlights") ?: JSONArray()
         var highlightsImported = 0
-        for (i in 0 until hlArr.length()) {
-            val obj = hlArr.optJSONObject(i) ?: continue
-            val key = obj.optString("summaryKey", "")
-            val excerpt = obj.optString("excerpt", "")
-            if (key.isBlank() || excerpt.isBlank() || "$key|$excerpt" in existingHighlights) continue
-            highlightDao.insert(
-                HighlightNoteEntity(
-                    id = 0L,
-                    summaryKey = key,
-                    excerpt = excerpt,
-                    note = obj.optString("note", ""),
-                    colorIndex = obj.optInt("colorIndex", 0),
-                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
-                )
-            )
-            highlightsImported++
+        for (highlight in payload.highlights) {
+            val key = "${highlight.summaryKey}|${highlight.excerpt}"
+            if (existingHighlights.add(key)) {
+                highlightDao.insert(highlight)
+                highlightsImported++
+            }
         }
 
         return BackupImportReport(

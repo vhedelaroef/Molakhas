@@ -226,16 +226,28 @@ object SearchEngineHelper {
     }
 
     fun isSafePublicUrl(url: String): Boolean = runCatching {
-        val uri = URI(url)
+        val uri = URI(url.trim())
         val scheme = uri.scheme?.lowercase()
-        val host = uri.host?.lowercase().orEmpty()
-        (scheme == "http" || scheme == "https") &&
-            host.isNotBlank() &&
-            host != "localhost" &&
-            !host.startsWith("127.") &&
-            !host.startsWith("10.") &&
-            !host.startsWith("192.168.") &&
-            !host.startsWith("169.254.")
+        val rawHost = uri.host?.trim()?.trimEnd('.')?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return@runCatching false
+        if (!uri.userInfo.isNullOrEmpty() || rawHost.isBlank()) return@runCatching false
+        val host = rawHost.removeSurrounding("[", "]")
+        if (host == "localhost" || host == "0.0.0.0" || host == "::1" || host == "::") return@runCatching false
+        if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) return@runCatching false
+        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
+            return@runCatching false
+        }
+        val octets = host.split('.')
+        if (octets.size == 4) {
+            val first = octets[0].toIntOrNull()
+            val second = octets[1].toIntOrNull()
+            if (first == 172 && second != null && second in 16..31) return@runCatching false
+            if (first == 100 && second != null && second in 64..127) return@runCatching false
+        }
+        if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
+            return@runCatching false
+        }
+        true
     }.getOrDefault(false)
 
     /**

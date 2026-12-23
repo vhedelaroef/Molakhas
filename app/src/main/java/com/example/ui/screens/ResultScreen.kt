@@ -104,6 +104,8 @@ fun ResultScreen(
     onOpenNotes: () -> Unit = {},
     onOpenSpeedReader: () -> Unit = {},
     onOpenRewriteLevel: () -> Unit = {},
+    isRetryingExpansion: Boolean = false,
+    onRetryExpansion: () -> Unit = {},
     ttsState: TtsUiState,
     onReadAloud: () -> Unit,
     onToggleTtsPlayPause: () -> Unit,
@@ -275,6 +277,75 @@ fun ResultScreen(
                             MetaPill("Map-Reduce")
                         }
                         MetaPill(result.modelName)
+                    }
+                }
+
+                val targetGoal = result.targetWordsGoal
+                if (targetGoal != null && (result.expansionIncomplete || result.expansionError != null)) {
+                    item {
+                        val actualWords = remember(result.markdownContent, result.actualOutputWords) {
+                            if (result.actualOutputWords > 0) {
+                                result.actualOutputWords
+                            } else {
+                                result.markdownContent.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("expansion_status_card"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.extra.expansionTargetIncompleteTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = strings.extra.expansionTargetStatus(actualWords, targetGoal),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (!result.expansionError.isNullOrBlank()) {
+                                    Text(
+                                        text = result.expansionError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onRetryExpansion,
+                                    enabled = !isRetryingExpansion,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("retry_expansion_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isRetryingExpansion) strings.extra.expansionRetryingLabel else strings.extra.expansionRetryBtn,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

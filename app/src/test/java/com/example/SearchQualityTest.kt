@@ -210,7 +210,7 @@ class SearchQualityTest {
         val withRefs = engine.ensureReferencesSection(reportWithoutUrls, sources, "References")
         assertTrue(withRefs.contains("## References"))
         assertTrue(withRefs.contains("[Nature Energy Review](https://nature.com/articles/123)"))
-        assertTrue(withRefs.contains("[Academic]"))
+        assertTrue(withRefs.contains("[Peer-Reviewed / Academic]"))
     }
 
     @Test
@@ -297,8 +297,8 @@ class SearchQualityTest {
     @Test
     fun source_trust_classifier_assigns_expected_verified_tiers() {
         assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, SourceTrustClassifier.classify("https://cs.stanford.edu/papers/1"))
-        assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, SourceTrustClassifier.classify("https://arxiv.org/abs/2401.0001"))
-        assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, SourceTrustClassifier.classify("https://example.org/p", "OpenAlex"))
+        assertEquals(SourceTrustTier.ACADEMIC_PREPRINT, SourceTrustClassifier.classify("https://arxiv.org/abs/2401.0001"))
+        assertEquals(SourceTrustTier.GENERAL_WEB, SourceTrustClassifier.classify("https://example.org/p", "OpenAlex"))
         assertEquals(SourceTrustTier.VERIFIED_OFFICIAL, SourceTrustClassifier.classify("https://www.nih.gov/research"))
         assertEquals(SourceTrustTier.VERIFIED_OFFICIAL, SourceTrustClassifier.classify("https://www.who.int/news-room"))
         assertEquals(SourceTrustTier.TRUSTED_ENCYCLOPEDIA, SourceTrustClassifier.classify("https://en.wikipedia.org/wiki/Kotlin"))
@@ -355,17 +355,17 @@ class SearchQualityTest {
             WebPageItem(
                 id = "academic",
                 title = "Formal Verification of AI Systems",
-                url = "https://arxiv.org/abs/2502.11111",
-                domain = "arxiv.org",
+                url = "https://www.nature.com/articles/s41586-025-0001",
+                domain = "nature.com",
                 snippet = "Formal empirical evaluation of safety constraints in neural models.",
                 trustTier = SourceTrustTier.VERIFIED_ACADEMIC,
-                sourceEngine = "arXiv"
+                sourceEngine = "Nature"
             )
         )
 
         val selected = engine.selectTopResearchCandidates(null, listOf(mixedResults), maxSources = 2)
         assertEquals(2, selected.size)
-        assertEquals("https://arxiv.org/abs/2502.11111", selected[0].url)
+        assertEquals("https://www.nature.com/articles/s41586-025-0001", selected[0].url)
         assertEquals(SourceTrustTier.VERIFIED_ACADEMIC, selected[0].trustTier)
     }
 

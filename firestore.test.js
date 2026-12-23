@@ -162,3 +162,27 @@ test("Rejects cross-user access, extra @DocumentId field, immutable mutations, a
     })
   );
 });
+
+test("Enforces string length bounds accurately for multi-byte Arabic text", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  // 145 Arabic chars = 290 UTF-8 bytes (<= 300 chars and <= 300 UTF-8 bytes) -> succeeds
+  const validArabicTitle = "م".repeat(145);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("summaries").doc("ar_ok").set({
+      ...validSummary(ts),
+      documentTitle: validArabicTitle,
+    })
+  );
+
+  // 301 Arabic chars > 300 ceiling -> fails
+  const oversizedArabicTitle = "م".repeat(301);
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("summaries").doc("ar_too_long").set({
+      ...validSummary(ts),
+      documentTitle: oversizedArabicTitle,
+    })
+  );
+});
+

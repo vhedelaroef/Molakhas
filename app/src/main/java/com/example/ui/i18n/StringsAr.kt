@@ -237,7 +237,7 @@ internal val stringsAr = UiStrings(
     firebaseNotReadyCd = "Firebase غير مهيّأ في هذه النسخة",
     readyNoKeyCd = "جاهز بدون مفتاح",
     keySavedCd = "مفتاح محفوظ",
-    missingFirebaseBanner = "هذا الـ APK مبني بدون ملف app/google-services.json، لذلك «Gemini المدمج» غير مهيّأ هنا. للعمل فوراً بدون Firebase انتقل إلى «Gemini API (مفتاح خاص)».",
+    missingFirebaseBanner = "هذا الـ APK مبني بدون ملف app/google-services.json، لذلك يتعذر تهيئة «Gemini المدمج» في هذه النسخة.",
     switchToGeminiApiBtn = "التبديل إلى Gemini API (مفتاح خاص)",
     apiKeyLabel = { p -> "مفتاح API ($p)" },
     customKeyPlaceholder = "اختياري للخوادم المحلية (Ollama)",
@@ -297,13 +297,13 @@ internal val stringsAr = UiStrings(
     providers = mapOf(
         AiProviderType.BUILT_IN_GEMINI to ProviderStrings(
             name = "Gemini المدمج (بدون مفتاح API)",
-            subtitle = "فائق السرعة • يعمل عبر Firebase App Check",
-            freeHint = "يعمل عبر gemini-3.5-flash-lite مع تبديل تلقائي إلى gemini-4-hydrogen."
+            subtitle = "جاهز تلقائياً فور التثبيت عبر Firebase AI Logic",
+            freeHint = "يعمل مباشرة عبر مشروع التطبيق في Firebase باستخدام gemini-3.5-flash-lite وgemini-4-hydrogen دون الحاجة لمفتاح API أو تسجيل دخول."
         ),
         AiProviderType.GEMINI to ProviderStrings(
             name = "Gemini API (مفتاح خاص)",
-            subtitle = "مباشر بدون Firebase — الأنسب للاستخدام الشخصي على الهاتف",
-            freeHint = "أكثر خيار موثوق على الهاتف لأنه يتجاوز Firebase App Check بالكامل. احصل على مفتاح من aistudio.google.com/apikey."
+            subtitle = "مباشر عبر Google AI Studio باستخدام مفتاحك الشخصي",
+            freeHint = "خيار مستقل تماماً يعتمد على مفتاحك الشخصي من aistudio.google.com/apikey ولا يرتبط بإعدادات Gemini المدمج."
         ),
         AiProviderType.OPENROUTER to ProviderStrings(
             name = "OpenRouter API",
@@ -455,18 +455,20 @@ internal val stringsAr = UiStrings(
         emptyTopicError = "اكتب موضوع البحث أو السؤال أولاً لبدء البحث المعمّق.",
         noSourcesFoundError = "تعذّر العثور على مصادر كافية لهذا الموضوع. جرّب صياغة كلمات البحث بشكل أوضح.",
         strictVerifiedToggle = "مصادر موثوقة فقط",
-        verifiedPriorityDesc = "يعطي الأولوية لـ .edu و .gov والأبحاث المحكمة و OpenAlex و arXiv و Wikipedia",
-        tierAcademic = "أكاديمي",
+        verifiedPriorityDesc = "يقتصر على الجامعات، الدوريات المحكّمة، المواقع الحكومية الرسمية والموسوعات المعتمدة",
+        tierAcademic = "أكاديمي محكّم",
         tierOfficial = "رسمي",
         tierReference = "موسوعي",
+        tierPreprint = "مسودة بحثية",
         tierTrusted = "إعلام موثوق",
         tierWeb = "ويب",
         filterAllLabel = { n -> "الكل ($n)" },
-        tierAcademicDesc = "أبحاث محكّمة وجامعات ومصادر .edu",
+        tierAcademicDesc = "دوريات علمية محكّمة وجامعات ومصادر .edu / .ac",
         tierOfficialDesc = "جهات حكومية ومنظمات رسمية و.gov",
         tierReferenceDesc = "موسوعات ومراجع علمية ومعايير معتمدة",
+        tierPreprintDesc = "أبحاث أولية قبل التحكيم العلمي (arXiv وbioRxiv وSSRN)",
         tierTrustedDesc = "منصات إخبارية وصحفية راسخة وموثوقة",
-        tierWebDesc = "مواقع ويب عامة ومقالات مستقلة",
+        tierWebDesc = "مواقع ويب عامة وفهارس ومدونات مستقلة",
         groupedByTrustHint = "المصادر مقسّمة حسب درجة الموثوقية",
         groupCountLabel = { n -> when (n) { 1 -> "مصدر واحد"; 2 -> "مصدران"; in 3..10 -> "$n مصادر"; else -> "$n مصدراً" } }
     ),
@@ -642,6 +644,11 @@ internal val stringsAr = UiStrings(
         lockScreenTitle = "المكتبة مقفلة",
         lockScreenSubtitle = "تحقق من هويتك لفتح ملخصاتك ومحادثاتك المحفوظة",
         unlockButton = "فتح القفل",
-        ankiExportOk = "تم تصدير ملف Anki CSV بنجاح"
+        ankiExportOk = "تم تصدير ملف Anki CSV بنجاح",
+        expansionTargetIncompleteTitle = "لم يكتمل بلوغ الحجم المستهدف بالكامل",
+        expansionTargetStatus = { actual, target -> "النتيجة الفعلية: $actual كلمة • المستهدف: $target كلمة" },
+        expansionRetryBtn = "إعادة محاولة التوسيع",
+        expansionRetryingLabel = "جارٍ استكمال التوسيع...",
+        expansionRetryOk = "تم استكمال التوسيع"
     )
 )

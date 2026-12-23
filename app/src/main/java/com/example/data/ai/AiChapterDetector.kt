@@ -48,25 +48,26 @@ class AiChapterDetector(private val aiClient: MultiProviderAiClient) {
         onStatus("جارٍ فحص بنية الصفحات والفهرس (${totalPages} صفحة)...")
         val preview = buildPdfIndexPreview(pages)
 
-        val systemPrompt = """
-أنت خبير تحليل بنية الكتب والمراجع العربية والإنجليزية.
-مهمتك استخراج تقسيم منطقي دقيق لفصول الكتاب بالاعتماد على الفهرس أو عناوين الصفحات المعطاة.
-أعد النتيجة بصيغة JSON Array صالحة فقط بدون أي نص قبلها أو بعدها وبدون شرح:
-[{"title":"عنوان الفصل","start":1,"end":12}]
-القواعد:
-- استخدم أرقام الصفحات الفعلية (من 1 إلى $totalPages).
-- غطّ الكتاب كاملاً دون فجوات أو تداخلات قدر الإمكان وبترتيب تصاعدي.
-- احتفظ بعناوين الفصول الحقيقية الموجودة في النص/الفهرس واكتبها باختصار واضح بالعربية (أو بلغة الكتاب إن كان إنجليزياً).
-- إذا لم يوجد فهرس واضح، اقسم الكتاب منطقياً إلى أقسام موضوعية متوازنة (يفضل من 4 إلى 25 قسماً).
-""".trimIndent()
+        val systemPrompt = PromptSafety.hardenSystemPrompt(
+            """
+            أنت خبير تحليل بنية الكتب والمراجع العربية والإنجليزية.
+            مهمتك استخراج تقسيم منطقي دقيق لفصول الكتاب بالاعتماد على الفهرس أو عناوين الصفحات المعطاة داخل <${PromptSafety.DATA_TAG}>.
+            أعد النتيجة بصيغة JSON Array صالحة فقط بدون أي نص قبلها أو بعدها وبدون شرح:
+            [{"title":"عنوان الفصل","start":1,"end":12}]
+            القواعد:
+            - استخدم أرقام الصفحات الفعلية (من 1 إلى $totalPages).
+            - غطّ الكتاب كاملاً دون فجوات أو تداخلات قدر الإمكان وبترتيب تصاعدي.
+            - احتفظ بعناوين الفصول الحقيقية الموجودة في النص/الفهرس واكتبها باختصار واضح بالعربية (أو بلغة الكتاب إن كان إنجليزياً).
+            - إذا لم يوجد فهرس واضح، اقسم الكتاب منطقياً إلى أقسام موضوعية متوازنة (يفضل من 4 إلى 25 قسماً).
+            """.trimIndent()
+        )
 
         val userPrompt = """
-عنوان الكتاب: ${document.title}
-إجمالي الصفحات: $totalPages
+            عنوان الكتاب: ${PromptSafety.sanitizeAttribute(document.title, 140)}
+            إجمالي الصفحات: $totalPages
 
-مقتطفات مفهرسة من الصفحات:
-$preview
-""".trimIndent()
+            ${PromptSafety.wrapUntrustedSource("pdf_pages_preview", preview)}
+        """.trimIndent()
 
         onStatus("جارٍ تحديد الفصول بالذكاء الاصطناعي...")
         val raw = aiClient.generateText(
@@ -149,24 +150,25 @@ $preview
         }
 
         val preview = buildBlockPreview(blocks)
-        val systemPrompt = """
-أنت خبير تحليل بنية الكتب والمقالات.
-أمامك مقاطع مرقمة من مستند (من 1 إلى $totalBlocks).
-حدد الفصول والأقسام المنطقية وأعد JSON Array صالحة فقط بدون أي كلام إضافي:
-[{"title":"عنوان القسم أو الفصل","start":1,"end":8}]
-القواعد:
-- الأرقام start و end تمثل أرقام المقاطع (من 1 إلى $totalBlocks).
-- رتبها تصاعدياً بدون تداخل وغطّ كامل المستند قدر الإمكان.
-- استنتج عناوين واضحة ومعبرة لكل قسم.
-""".trimIndent()
+        val systemPrompt = PromptSafety.hardenSystemPrompt(
+            """
+            أنت خبير تحليل بنية الكتب والمقالات.
+            أمامك مقاطع مرقمة من مستند (من 1 إلى $totalBlocks) داخل <${PromptSafety.DATA_TAG}>.
+            حدد الفصول والأقسام المنطقية وأعد JSON Array صالحة فقط بدون أي كلام إضافي:
+            [{"title":"عنوان القسم أو الفصل","start":1,"end":8}]
+            القواعد:
+            - الأرقام start و end تمثل أرقام المقاطع (من 1 إلى $totalBlocks).
+            - رتبها تصاعدياً بدون تداخل وغطّ كامل المستند قدر الإمكان.
+            - استنتج عناوين واضحة ومعبرة لكل قسم.
+            """.trimIndent()
+        )
 
         val userPrompt = """
-عنوان المستند: ${document.title}
-عدد المقاطع: $totalBlocks
+            عنوان المستند: ${PromptSafety.sanitizeAttribute(document.title, 140)}
+            عدد المقاطع: $totalBlocks
 
-معاينة المقاطع:
-$preview
-""".trimIndent()
+            ${PromptSafety.wrapUntrustedSource("document_blocks_preview", preview)}
+        """.trimIndent()
 
         onStatus("جارٍ تحليل وتقسيم الفصول بالذكاء الاصطناعي...")
         val raw = aiClient.generateText(

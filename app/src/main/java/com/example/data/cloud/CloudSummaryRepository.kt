@@ -14,6 +14,8 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
@@ -41,30 +43,36 @@ class CloudSummaryRepository(
         return uid
     }
 
-    fun observeCloudSummaries(userId: String): Flow<List<CloudSummary>> =
-        db.collection("users")
-            .document(userId)
-            .collection("summaries")
-            .orderBy("createdAtMillis", Query.Direction.DESCENDING)
-            .snapshots()
-            .map { snapshot ->
-                snapshot.toObjects(
-                    CloudSummary::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            }
+    fun observeCloudSummaries(userId: String): Flow<List<CloudSummary>> = flow {
+        val uid = requireSignedInUid(userId)
+        emitAll(
+            db.collection("users")
+                .document(uid)
+                .collection("summaries")
+                .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CloudSummary::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+        )
+    }
 
     suspend fun upsertUserProfile(user: FirebaseUser): Result<Unit> =
         try {
             val uid = requireSignedInUid(user.uid)
             val docRef = db.collection("users").document(uid)
             val existing = docRef.get().await()
-            val displayName = user.displayName?.trim().orEmpty().take(120)
-            val email = user.email?.trim().orEmpty().take(256)
-            val photoUrl = user.photoUrl?.toString()?.take(512)?.takeIf { it.isNotBlank() }
+            val displayName = CloudSummary.truncateUtf8Bytes(user.displayName?.trim().orEmpty(), 120)
+            val email = CloudSummary.truncateUtf8Bytes(user.email?.trim().orEmpty(), 256)
+            val photoUrl = user.photoUrl?.toString()
+                ?.let { CloudSummary.truncateUtf8Bytes(it, 512) }
+                ?.takeIf { it.isNotBlank() }
 
-            if (!existing.exists()) {
-                val createPayload = mutableMapOf<String, Any>(
+            val payload = if (!existing.exists()) {
+                mutableMapOf<String, Any>(
                     "uid" to uid,
                     "displayName" to displayName,
                     "email" to email,
@@ -73,16 +81,22 @@ class CloudSummaryRepository(
                 ).apply {
                     if (photoUrl != null) put("photoUrl", photoUrl)
                 }
-                docRef.set(createPayload).await()
             } else {
-                val updatePayload = mutableMapOf<String, Any>(
+                mutableMapOf<String, Any>(
                     "displayName" to displayName,
                     "email" to email,
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).apply {
                     if (photoUrl != null) put("photoUrl", photoUrl)
                 }
-                docRef.update(updatePayload).await()
+            }
+            check(CloudSummary.estimateDocumentUtf8Bytes(payload) <= CloudSummary.MAX_SAFE_DOCUMENT_BYTES) {
+                "User profile payload exceeds safe document size limit."
+            }
+            if (!existing.exists()) {
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -101,10 +115,18 @@ class CloudSummaryRepository(
                 .collection("summaries")
                 .document(docId)
             val snap = docRef.get().await()
-            if (!snap.exists()) {
-                docRef.set(CloudSummary.toCreateMap(entity)).await()
+            val payload = if (!snap.exists()) {
+                CloudSummary.toCreateMap(entity)
             } else {
-                docRef.update(CloudSummary.toUpdateMap(entity)).await()
+                CloudSummary.toUpdateMap(entity)
+            }
+            check(CloudSummary.estimateDocumentUtf8Bytes(payload) <= CloudSummary.MAX_SAFE_DOCUMENT_BYTES) {
+                "Summary document exceeds safe UTF-8 byte limit for cloud sync."
+            }
+            if (!snap.exists()) {
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
             }
             Result.success(docId)
         } catch (e: CancellationException) {

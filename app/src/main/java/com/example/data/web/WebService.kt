@@ -379,18 +379,7 @@ object WebService {
         URI(url).host.orEmpty().removePrefix("www.")
     }.getOrDefault("")
 
-    private fun isSafePublicUrl(url: String): Boolean = runCatching {
-        val uri = URI(url)
-        val scheme = uri.scheme?.lowercase()
-        val host = uri.host?.lowercase().orEmpty()
-        (scheme == "http" || scheme == "https") &&
-            host.isNotBlank() &&
-            host != "localhost" &&
-            !host.startsWith("127.") &&
-            !host.startsWith("10.") &&
-            !host.startsWith("192.168.") &&
-            !host.startsWith("169.254.")
-    }.getOrDefault(false)
+    private fun isSafePublicUrl(url: String): Boolean = SearchEngineHelper.isSafePublicUrl(url)
 
     private fun countWords(text: String): Int {
         if (text.isBlank()) return 0

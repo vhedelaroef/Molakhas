@@ -722,6 +722,8 @@ private fun MulakhisApp(
                             showRewriteSheet = true
                             viewModel.rewriteActiveSummary(ReadingLevel.SIMPLE)
                         },
+                        isRetryingExpansion = state.isRetryingExpansion,
+                        onRetryExpansion = { viewModel.retryActiveExpansion() },
                         ttsState = ttsState,
                         onReadAloud = {
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {

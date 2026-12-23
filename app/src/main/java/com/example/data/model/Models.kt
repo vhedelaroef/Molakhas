@@ -86,22 +86,22 @@ enum class AiProviderType(
 ) {
     BUILT_IN_GEMINI(
         displayNameAr = "Gemini المدمج (بدون مفتاح API)",
-        subtitleAr = "فائق السرعة • يعمل عبر Firebase App Check",
+        subtitleAr = "جاهز تلقائياً فور التثبيت عبر Firebase AI Logic",
         defaultBaseUrl = "",
         defaultModel = "gemini-3.5-flash-lite",
         supportsVision = true,
         requiresApiKey = false,
-        freeHintAr = "يعمل عبر gemini-3.5-flash-lite مع تبديل تلقائي إلى gemini-4-hydrogen. في نسخ APK المثبتة خارج AI Studio، لو رفض Firebase التحقق (App Check/403) استخدم مفتاحك الشخصي من «Gemini API» بالأسفل لتفادي ذلك نهائياً.",
+        freeHintAr = "يعمل مباشرة عبر مشروع التطبيق في Firebase باستخدام gemini-3.5-flash-lite وgemini-4-hydrogen دون الحاجة لمفتاح API أو تسجيل دخول.",
         presetModels = emptyList()
     ),
     GEMINI(
         displayNameAr = "Gemini API (مفتاح خاص)",
-        subtitleAr = "مباشر بدون Firebase — الأنسب للاستخدام الشخصي على الهاتف",
+        subtitleAr = "مباشر عبر Google AI Studio باستخدام مفتاحك الشخصي",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta",
         defaultModel = "gemini-3.5-flash-lite",
         supportsVision = true,
         requiresApiKey = true,
-        freeHintAr = "أكثر خيار موثوق على الهاتف لأنه يتجاوز Firebase App Check بالكامل. احصل على مفتاح من aistudio.google.com/apikey.",
+        freeHintAr = "خيار مستقل تماماً يعتمد على مفتاحك الشخصي من aistudio.google.com/apikey ولا يرتبط بإعدادات Gemini المدمج.",
         presetModels = listOf(
             "gemini-3.5-flash-lite" to "Gemini 3.5 Flash-Lite (أسرع)",
             "gemini-3.8-flash" to "Gemini 3.8 Flash (الأقوى)",
@@ -617,7 +617,11 @@ data class ActiveSummaryResult(
     val targetSizeLabel: String = "",
     val outputMode: OutputMode = OutputMode.SUMMARIZE,
     val sourceContext: String = "",
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val targetWordsGoal: Int? = null,
+    val actualOutputWords: Int = 0,
+    val expansionIncomplete: Boolean = false,
+    val expansionError: String? = null
 )
 
 enum class ResearchDepth(val sourceLimit: Int, val queryCount: Int) {
@@ -630,6 +634,7 @@ enum class SourceTrustTier(val authorityBonus: Int, val isVerified: Boolean) {
     VERIFIED_ACADEMIC(110, true),
     VERIFIED_OFFICIAL(95, true),
     TRUSTED_ENCYCLOPEDIA(75, true),
+    ACADEMIC_PREPRINT(65, false),
     REPUTABLE_MEDIA(45, true),
     GENERAL_WEB(0, false)
 }

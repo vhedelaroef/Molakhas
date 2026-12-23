@@ -197,11 +197,7 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                     }
                     val words = countWords(usableText)
                     val resolvedUrl = fetched?.item?.url?.ifBlank { item.url } ?: item.url
-                    val resolvedTier = if (item.trustTier.isVerified) {
-                        item.trustTier
-                    } else {
-                        SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
-                    }
+                    val resolvedTier = SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
                     ResearchSource(
                         index = idx + 1,
                         title = fetched?.item?.title?.ifBlank { item.title } ?: item.title,
@@ -340,18 +336,21 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         } else {
             "Cover authoritative encyclopedic/overview, empirical studies/data, official reports, and recent developments."
         }
+        val safeTopic = PromptSafety.wrapUntrustedSource("research_topic", topic)
         val prompt = """
-            Generate $targetCount complementary web search queries to thoroughly research the topic below.
+            Generate $targetCount complementary web search queries to thoroughly research the topic inside <${PromptSafety.DATA_TAG}>.
             Return ONLY a JSON array of short search strings (max 8 words each).
             $verifiedGuidance
             Match the language of the topic, and ALWAYS include at least 1 crisp English query (2 if depth has >= 4 queries) so academic indexes like OpenAlex, arXiv, PubMed, .edu, and .gov return primary evidence.
-            Topic: "$topic"
+            $safeTopic
         """.trimIndent()
 
         val aiResponse = try {
             aiClient.generateText(
                 settings = settings,
-                systemPrompt = "You are a search query strategist. Output ONLY a valid JSON array of strings.",
+                systemPrompt = PromptSafety.hardenSystemPrompt(
+                    "You are a search query strategist. Output ONLY a valid JSON array of strings."
+                ),
                 userPrompt = prompt,
                 maxOutputTokens = 400
             )
@@ -464,11 +463,7 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                 val cleanUrl = item.url.substringBefore('#').trim()
                 if (!SearchEngineHelper.isSafePublicUrl(cleanUrl)) return@forEachIndexed
                 val isNewsWrapper = cleanUrl.contains("news.google.com/rss/articles", ignoreCase = true)
-                val tier = if (item.trustTier.isVerified) {
-                    item.trustTier
-                } else {
-                    SourceTrustClassifier.classify(cleanUrl, item.sourceEngine)
-                }
+                val tier = SourceTrustClassifier.classify(cleanUrl, item.sourceEngine)
                 val baseWeight = (if (qIdx == 0) 200 else 150) +
                     (tier.authorityBonus * 2) -
                     (rIdx * 10) -
@@ -558,30 +553,34 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
 
         return buildString {
             sources.forEach { src ->
+                val rawBody = buildString {
+                    appendLine("Title: ${PromptSafety.sanitizeDelimiterTags(src.title)}")
+                    appendLine("Domain: ${src.domain}")
+                    appendLine("Trust Tier: ${tierBadgeLabel(src.trustTier, researchStrings)}")
+                    if (src.sourceEngine.isNotBlank()) {
+                        appendLine("Discovery Engine: ${src.sourceEngine}")
+                    }
+                    appendLine("URL: ${src.url}")
+                    appendLine("Extracted Content:")
+                    val trimmedBody = if (src.extractedText.length > perSourceBodyBudget) {
+                        src.extractedText.take(perSourceBodyBudget)
+                    } else {
+                        src.extractedText
+                    }
+                    appendLine(trimmedBody)
+                }.trim()
                 appendLine("=== SOURCE [${src.index}] ===")
-                appendLine("Title: ${src.title}")
-                appendLine("Domain: ${src.domain}")
-                appendLine("Trust Tier: ${tierBadgeLabel(src.trustTier, researchStrings)}")
-                if (src.sourceEngine.isNotBlank()) {
-                    appendLine("Discovery Engine: ${src.sourceEngine}")
-                }
-                appendLine("URL: ${src.url}")
-                appendLine("Extracted Content:")
-                val trimmedBody = if (src.extractedText.length > perSourceBodyBudget) {
-                    src.extractedText.take(perSourceBodyBudget)
-                } else {
-                    src.extractedText
-                }
-                appendLine(trimmedBody)
+                appendLine(PromptSafety.wrapUntrustedSource("research_source_${src.index}_${src.domain}", rawBody))
                 appendLine()
             }
         }.trim()
     }
 
     private fun tierBadgeLabel(tier: SourceTrustTier, researchStrings: ResearchStrings?): String = when (tier) {
-        SourceTrustTier.VERIFIED_ACADEMIC -> researchStrings?.tierAcademic ?: "Academic"
+        SourceTrustTier.VERIFIED_ACADEMIC -> researchStrings?.tierAcademic ?: "Peer-Reviewed / Academic"
         SourceTrustTier.VERIFIED_OFFICIAL -> researchStrings?.tierOfficial ?: "Official"
         SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> researchStrings?.tierReference ?: "Reference"
+        SourceTrustTier.ACADEMIC_PREPRINT -> researchStrings?.tierPreprint ?: "Preprint"
         SourceTrustTier.REPUTABLE_MEDIA -> researchStrings?.tierTrusted ?: "Trusted Media"
         SourceTrustTier.GENERAL_WEB -> researchStrings?.tierWeb ?: "Web"
     }
@@ -593,18 +592,20 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         outputMode: OutputMode,
         customInstructions: String,
         targetSizeInstruction: String?
-    ): String = buildString {
-        appendLine("You are an elite Deep Research analyst synthesizing multiple real web sources into a rigorous, well-structured Markdown report.")
-        appendLine("CRITICAL LANGUAGE RULE: Write the entire report exclusively in $languageName.")
-        appendLine("STRICT GROUNDING RULE: Base all factual claims strictly on the numbered sources provided in the dossier. Cite evidence inline right next to claims using bracket numbers like [1] or [2][4]. Never invent URLs, statistics, quotes, or facts not supported by the sources.")
-        appendLine("STYLE GUIDANCE: Format style preference = ${style.titleAr}. Depth/coverage mode = ${outputMode.titleAr}. Detail baseline = ${length.instructionAr}")
-        if (!targetSizeInstruction.isNullOrBlank()) {
-            appendLine("TARGET LENGTH CONSTRAINT: $targetSizeInstruction")
-        }
-        if (customInstructions.isNotBlank()) {
-            appendLine("USER RESEARCH FOCUS: $customInstructions")
-        }
-    }.trim()
+    ): String = PromptSafety.hardenSystemPrompt(
+        buildString {
+            appendLine("You are an elite Deep Research analyst synthesizing multiple real web sources into a rigorous, well-structured Markdown report.")
+            appendLine("CRITICAL LANGUAGE RULE: Write the entire report exclusively in $languageName.")
+            appendLine("STRICT GROUNDING RULE: Base all factual claims strictly on the numbered sources provided inside <${PromptSafety.DATA_TAG}> blocks in the dossier. Cite evidence inline right next to claims using bracket numbers like [1] or [2][4]. Prefer peer-reviewed/official sources over preprints or general web when claims conflict. Never invent URLs, statistics, quotes, or facts not supported by the sources.")
+            appendLine("STYLE GUIDANCE: Format style preference = ${style.titleAr}. Depth/coverage mode = ${outputMode.titleAr}. Detail baseline = ${length.instructionAr}")
+            if (!targetSizeInstruction.isNullOrBlank()) {
+                appendLine("TARGET LENGTH CONSTRAINT: $targetSizeInstruction")
+            }
+            if (customInstructions.isNotBlank()) {
+                appendLine("USER RESEARCH FOCUS: $customInstructions")
+            }
+        }.trim()
+    )
 
     private fun buildResearchUserPrompt(
         topic: String,
@@ -613,8 +614,9 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         plannedQueries: List<String>,
         languageName: String
     ): String = buildString {
-        appendLine("Research Topic: $topic")
-        appendLine("Search Angles Explored: ${plannedQueries.joinToString(" | ")}")
+        appendLine("Research Topic:")
+        appendLine(PromptSafety.wrapUntrustedSource("research_topic", topic))
+        appendLine("Search Angles Explored: ${PromptSafety.sanitizeDelimiterTags(plannedQueries.joinToString(" | "))}")
         appendLine("Output Language: $languageName")
         appendLine()
         appendLine("Produce a comprehensive, cohesive Deep Research Report in Markdown containing:")
@@ -626,7 +628,7 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
         appendLine()
         appendLine("Available Sources Index:")
         sources.forEach { src ->
-            appendLine("[${src.index}] ${src.title} | ${src.url}")
+            appendLine("[${src.index}] ${PromptSafety.sanitizeDelimiterTags(src.title)} | ${src.url}")
         }
         appendLine()
         appendLine("=== EVIDENCE DOSSIER ===")

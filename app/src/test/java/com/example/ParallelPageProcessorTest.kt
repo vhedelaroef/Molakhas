@@ -54,11 +54,13 @@ class ParallelPageProcessorTest {
             )
             val parMs = (System.nanoTime() - parStart) / 1_000_000L
 
+            val batchCallCount = AtomicInteger(0)
             val batchStart = System.nanoTime()
             val batchResult = ParallelPageProcessor.processPagesInParallel(
                 targetPageIndices = pages,
                 config = PageExtractionConfig(maxConcurrency = 4, maxRetries = 1, batchSize = 2),
                 extractBatch = { batch ->
+                    batchCallCount.incrementAndGet()
                     delay(batch2LatencyMs)
                     batch.associateWith { idx -> "Page ${idx + 1} text" }
                 },
@@ -75,8 +77,8 @@ class ParallelPageProcessorTest {
             assertEquals(pages, parResult.pageTextsByIndex.keys.toList())
             assertEquals(pages, batchResult.pageTextsByIndex.keys.toList())
             assertTrue("Expected bounded concurrency <= 4, got ${maxInFlight.get()}", maxInFlight.get() <= 4)
-            assertTrue("Parallel should be faster than sequential for $count pages", parMs < seqMs)
-            assertTrue("Batch+parallel should be faster than sequential for $count pages", batchMs < seqMs)
+            assertTrue("Expected concurrent execution > 1, got ${maxInFlight.get()}", maxInFlight.get() > 1)
+            assertEquals((count + 1) / 2, batchCallCount.get())
 
             val parSpeedup = if (parMs > 0) seqMs.toDouble() / parMs.toDouble() else 0.0
             val batchSpeedup = if (batchMs > 0) seqMs.toDouble() / batchMs.toDouble() else 0.0

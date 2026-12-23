@@ -396,7 +396,7 @@ class SummaryTtsManager(
     private suspend fun fetchOrGetCachedGeminiAudio(index: Int, text: String): SynthesizedAudio {
         val voice = _state.value.voice
         val lang = currentSettings.appLanguage
-        val key = "${voice.voiceName}|${lang.code}|$index|${text.hashCode()}"
+        val key = "${currentSettings.activeProvider.name}|${voice.voiceName}|${lang.code}|$index|${text.hashCode()}"
         synchronized(audioCache) {
             audioCache[key]?.let { return it }
         }
@@ -462,49 +462,43 @@ class SummaryTtsManager(
             AppLanguage.AM -> "am-ET"
         }
 
-        val savedGeminiKey = currentSettings.configs[AiProviderType.GEMINI]?.apiKey.orEmpty()
-        val useDirectKey = currentSettings.activeProvider == AiProviderType.GEMINI &&
-            currentSettings.effectiveApiKey.isNotBlank()
+        val activeProvider = currentSettings.activeProvider
+        val directApiKey = currentSettings.effectiveApiKey
 
         val result = withContext(Dispatchers.IO) {
-            if (useDirectKey) {
-                synthesizeViaGeminiRest(
-                    apiKey = currentSettings.effectiveApiKey,
-                    text = text,
-                    voiceName = voice.voiceName,
-                    languageCode = bcp47
-                )
-            } else if (isFirebaseInitialized(appContext)) {
-                try {
+            when (activeProvider) {
+                AiProviderType.BUILT_IN_GEMINI -> {
+                    if (!isFirebaseInitialized(appContext)) {
+                        throw AiApiException(
+                            "توليد الصوت عبر «Gemini المدمج» يتطلب تهيئة Firebase في النسخة. يمكنك التبديل إلى «صوت الجهاز» للعمل فوراً."
+                        )
+                    }
                     firebaseAi.synthesizeSpeech(
                         text = text,
                         voiceName = voice.voiceName,
                         languageCode = bcp47
                     )
-                } catch (e: AiApiException) {
-                    val isAppCheck = e.isQuotaOrAuth || e.message.contains("App Check", ignoreCase = true) || e.message.contains("403")
-                    if (isAppCheck && savedGeminiKey.isNotBlank()) {
-                        synthesizeViaGeminiRest(
-                            apiKey = savedGeminiKey,
-                            text = text,
-                            voiceName = voice.voiceName,
-                            languageCode = bcp47
-                        )
-                    } else {
-                        throw e
-                    }
                 }
-            } else if (savedGeminiKey.isNotBlank()) {
-                synthesizeViaGeminiRest(
-                    apiKey = savedGeminiKey,
-                    text = text,
-                    voiceName = voice.voiceName,
-                    languageCode = bcp47
-                )
-            } else {
-                throw AiApiException(
-                    "توليد الصوت بـ Gemini يتطلب تهيئة Firebase أو إضافة مفتاح Gemini API شخصي في الإعدادات. يمكنك التبديل إلى «صوت الجهاز» للعمل فوراً بدون اتصال."
-                )
+                AiProviderType.GEMINI -> {
+                    if (directApiKey.isBlank()) {
+                        throw AiApiException(
+                            "أدخل مفتاح «Gemini API (مفتاح خاص)» في الإعدادات لتشغيل صوت Gemini، أو بدّل إلى «صوت الجهاز»."
+                        )
+                    }
+                    synthesizeViaGeminiRest(
+                        apiKey = directApiKey,
+                        text = text,
+                        voiceName = voice.voiceName,
+                        languageCode = bcp47
+                    )
+                }
+                AiProviderType.OPENROUTER,
+                AiProviderType.DEEPSEEK,
+                AiProviderType.CUSTOM -> {
+                    throw AiApiException(
+                        "صوت Gemini بالذكاء الاصطناعي يعمل عند اختيار «Gemini المدمج» أو «Gemini API (مفتاح خاص)» في الإعدادات. يمكنك التبديل إلى «صوت الجهاز» للقراءة الفورية."
+                    )
+                }
             }
         }
 
@@ -520,7 +514,7 @@ class SummaryTtsManager(
         voiceName: String,
         languageCode: String?
     ): SynthesizedAudio {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_TTS_REST_MODEL:generateContent?key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_TTS_REST_MODEL:generateContent"
         val voiceConfig = JSONObject().put(
             "prebuiltVoiceConfig",
             JSONObject().put("voiceName", voiceName)
@@ -548,6 +542,8 @@ class SummaryTtsManager(
 
         val request = Request.Builder()
             .url(url)
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 

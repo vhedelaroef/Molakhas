@@ -157,6 +157,7 @@ fun WebScreen(
             SourceTrustTier.VERIFIED_ACADEMIC,
             SourceTrustTier.VERIFIED_OFFICIAL,
             SourceTrustTier.TRUSTED_ENCYCLOPEDIA,
+            SourceTrustTier.ACADEMIC_PREPRINT,
             SourceTrustTier.REPUTABLE_MEDIA,
             SourceTrustTier.GENERAL_WEB
         )
@@ -1140,6 +1141,7 @@ private fun trustTierIcon(tier: SourceTrustTier) = when (tier) {
     SourceTrustTier.VERIFIED_ACADEMIC -> Icons.Rounded.School
     SourceTrustTier.VERIFIED_OFFICIAL -> Icons.Rounded.VerifiedUser
     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> Icons.AutoMirrored.Rounded.MenuBook
+    SourceTrustTier.ACADEMIC_PREPRINT -> Icons.Rounded.Analytics
     SourceTrustTier.REPUTABLE_MEDIA -> Icons.Rounded.Newspaper
     SourceTrustTier.GENERAL_WEB -> Icons.Rounded.Public
 }
@@ -1149,6 +1151,7 @@ private fun trustTierContainerColor(tier: SourceTrustTier) = when (tier) {
     SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.primaryContainer
     SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.secondaryContainer
     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.tertiaryContainer
+    SourceTrustTier.ACADEMIC_PREPRINT -> MaterialTheme.colorScheme.surfaceContainerHighest
     SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.surfaceContainerHighest
     SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.surfaceContainerHigh
 }
@@ -1158,6 +1161,7 @@ private fun trustTierContentColor(tier: SourceTrustTier) = when (tier) {
     SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.onPrimaryContainer
     SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.onSecondaryContainer
     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.onTertiaryContainer
+    SourceTrustTier.ACADEMIC_PREPRINT -> MaterialTheme.colorScheme.tertiary
     SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.primary
     SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.onSurfaceVariant
 }
@@ -1166,6 +1170,7 @@ private fun resolveTrustTierLabel(tier: SourceTrustTier, research: ResearchStrin
     SourceTrustTier.VERIFIED_ACADEMIC -> research.tierAcademic
     SourceTrustTier.VERIFIED_OFFICIAL -> research.tierOfficial
     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> research.tierReference
+    SourceTrustTier.ACADEMIC_PREPRINT -> research.tierPreprint
     SourceTrustTier.REPUTABLE_MEDIA -> research.tierTrusted
     SourceTrustTier.GENERAL_WEB -> research.tierWeb
 }
@@ -1174,6 +1179,7 @@ private fun resolveTrustTierDescription(tier: SourceTrustTier, research: Researc
     SourceTrustTier.VERIFIED_ACADEMIC -> research.tierAcademicDesc
     SourceTrustTier.VERIFIED_OFFICIAL -> research.tierOfficialDesc
     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> research.tierReferenceDesc
+    SourceTrustTier.ACADEMIC_PREPRINT -> research.tierPreprintDesc
     SourceTrustTier.REPUTABLE_MEDIA -> research.tierTrustedDesc
     SourceTrustTier.GENERAL_WEB -> research.tierWebDesc
 }

@@ -1,19 +1,15 @@
 package com.example.data.web
 
 import com.example.data.model.SourceTrustTier
+import java.net.IDN
 import java.net.URI
 
 object SourceTrustClassifier {
 
-    private val ACADEMIC_EXACT_OR_SUFFIX = setOf(
-        "arxiv.org",
-        "openalex.org",
-        "crossref.org",
-        "doi.org",
-        "semanticscholar.org",
-        "ncbi.nlm.nih.gov",
+    private val PEER_REVIEWED_OR_UNIVERSITY_HOSTS = setOf(
         "pubmed.ncbi.nlm.nih.gov",
         "pmc.ncbi.nlm.nih.gov",
+        "ncbi.nlm.nih.gov",
         "nature.com",
         "science.org",
         "cell.com",
@@ -38,15 +34,19 @@ object SourceTrustClassifier {
         "oup.com",
         "academic.oup.com",
         "cambridge.org",
-        "biorxiv.org",
-        "medrxiv.org",
-        "ssrn.com",
-        "mdpi.com",
-        "researchgate.net",
         "sagepub.com",
         "aps.org",
         "rsc.org",
         "acs.org"
+    )
+
+    // Preprint servers host non-peer-reviewed preliminary manuscripts and must stay separate
+    // from verified peer-reviewed academic publishers and accredited universities.
+    private val PREPRINT_HOSTS = setOf(
+        "arxiv.org",
+        "biorxiv.org",
+        "medrxiv.org",
+        "ssrn.com"
     )
 
     private val OFFICIAL_EXACT_OR_SUFFIX = setOf(
@@ -116,58 +116,71 @@ object SourceTrustClassifier {
         "pbs.org"
     )
 
-    fun extractHost(url: String): String =
-        runCatching { URI(url).host?.lowercase().orEmpty().removePrefix("www.") }.getOrDefault("")
+    private val VALID_HOST_REGEX = Regex("""^[a-z0-9-]+(?:\.[a-z0-9-]+)+$""")
+    private val ACADEMIC_TLD_REGEX = Regex("""(?:^|\.)(?:edu|edu\.[a-z]{2}|ac\.[a-z]{2})$""")
+    private val OFFICIAL_TLD_REGEX = Regex("""(?:^|\.)(?:gov|gob|gouv|mil)(?:\.[a-z]{2})?$""")
+    private val GOOGLE_SCHOLAR_REGEX = Regex("""^scholar\.google\.(?:com|[a-z]{2}|com\.[a-z]{2}|co\.[a-z]{2})$""")
+
+    fun extractHost(url: String): String = runCatching {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return@runCatching ""
+        val uri = URI(trimmed)
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return@runCatching ""
+        if (!uri.userInfo.isNullOrEmpty()) return@runCatching ""
+        val rawHost = uri.host?.trim()?.trimEnd('.').orEmpty()
+        if (rawHost.isEmpty()) return@runCatching ""
+        val asciiHost = IDN.toASCII(rawHost, IDN.ALLOW_UNASSIGNED)
+            .lowercase()
+            .removePrefix("www.")
+        if (VALID_HOST_REGEX.matches(asciiHost)) asciiHost else ""
+    }.getOrDefault("")
 
     private fun hostMatches(host: String, domainSet: Set<String>): Boolean {
         if (host.isBlank()) return false
         return domainSet.any { d -> host == d || host.endsWith(".$d") }
     }
 
-    fun classify(url: String, sourceEngine: String = ""): SourceTrustTier {
-        val engineLower = sourceEngine.lowercase()
-        if (engineLower.contains("openalex") || engineLower.contains("arxiv") || engineLower.contains("crossref")) {
-            return SourceTrustTier.VERIFIED_ACADEMIC
-        }
-        if (engineLower.contains("wikipedia")) {
-            return SourceTrustTier.TRUSTED_ENCYCLOPEDIA
-        }
-
+    /**
+     * Classifies source trustworthiness strictly by normalized URL host and anchored TLD/SLD
+     * suffixes. Never promotes results solely from search engine name (OpenAlex/Crossref/arXiv)
+     * or unreviewed platforms such as ResearchGate.
+     */
+    fun classify(url: String, @Suppress("UNUSED_PARAMETER") sourceEngine: String = ""): SourceTrustTier {
         val host = extractHost(url)
         if (host.isBlank()) return SourceTrustTier.GENERAL_WEB
 
-        // 1) Academic & peer-reviewed domains (.edu, .ac.*, scholar, indexed journals)
-        if (host.endsWith(".edu") ||
-            host.contains(".edu.") ||
-            host.endsWith(".ac.uk") ||
-            Regex("""\.ac\.[a-z]{2}$""").containsMatchIn(host) ||
-            host.startsWith("scholar.google.") ||
-            hostMatches(host, ACADEMIC_EXACT_OR_SUFFIX)
+        // 1) Preprints (arXiv, bioRxiv, medRxiv, SSRN) separated from peer-reviewed venues
+        if (hostMatches(host, PREPRINT_HOSTS)) {
+            return SourceTrustTier.ACADEMIC_PREPRINT
+        }
+
+        // 2) Accredited universities & peer-reviewed scientific publishers
+        if (ACADEMIC_TLD_REGEX.containsMatchIn(host) ||
+            GOOGLE_SCHOLAR_REGEX.matches(host) ||
+            hostMatches(host, PEER_REVIEWED_OR_UNIVERSITY_HOSTS)
         ) {
             return SourceTrustTier.VERIFIED_ACADEMIC
         }
 
-        // 2) Government, intergovernmental, standards & official technical docs
-        if (host.endsWith(".gov") ||
-            host.contains(".gov.") ||
-            host.contains(".gob.") ||
-            host.contains(".gouv.") ||
-            host.endsWith(".mil") ||
+        // 3) Government, intergovernmental, standards & official technical docs
+        if (OFFICIAL_TLD_REGEX.containsMatchIn(host) ||
             hostMatches(host, OFFICIAL_EXACT_OR_SUFFIX)
         ) {
             return SourceTrustTier.VERIFIED_OFFICIAL
         }
 
-        // 3) Curated encyclopedias & medical/educational references
+        // 4) Curated encyclopedias & medical/educational references
         if (hostMatches(host, ENCYCLOPEDIA_HOSTS)) {
             return SourceTrustTier.TRUSTED_ENCYCLOPEDIA
         }
 
-        // 4) Reputable news & science journalism
+        // 5) Reputable news & science journalism
         if (hostMatches(host, REPUTABLE_MEDIA_HOSTS)) {
             return SourceTrustTier.REPUTABLE_MEDIA
         }
 
+        // Metadata indexers (OpenAlex/Crossref/DOI/SemanticScholar), ResearchGate, and unknown hosts
         return SourceTrustTier.GENERAL_WEB
     }
 }

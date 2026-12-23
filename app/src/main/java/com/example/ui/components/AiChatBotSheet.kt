@@ -1261,6 +1261,7 @@ private fun SourceCitationChipCard(
                     SourceTrustTier.VERIFIED_ACADEMIC -> researchStrings.tierAcademic
                     SourceTrustTier.VERIFIED_OFFICIAL -> researchStrings.tierOfficial
                     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> researchStrings.tierReference
+                    SourceTrustTier.ACADEMIC_PREPRINT -> researchStrings.tierPreprint
                     SourceTrustTier.REPUTABLE_MEDIA -> researchStrings.tierTrusted
                     SourceTrustTier.GENERAL_WEB -> researchStrings.tierWeb
                 }
@@ -1268,6 +1269,7 @@ private fun SourceCitationChipCard(
                     SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.primaryContainer
                     SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.secondaryContainer
                     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.tertiaryContainer
+                    SourceTrustTier.ACADEMIC_PREPRINT -> MaterialTheme.colorScheme.surfaceContainerHighest
                     SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.surfaceContainerHighest
                     SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.surfaceContainer
                 }
@@ -1275,6 +1277,7 @@ private fun SourceCitationChipCard(
                     SourceTrustTier.VERIFIED_ACADEMIC -> MaterialTheme.colorScheme.onPrimaryContainer
                     SourceTrustTier.VERIFIED_OFFICIAL -> MaterialTheme.colorScheme.onSecondaryContainer
                     SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> MaterialTheme.colorScheme.onTertiaryContainer
+                    SourceTrustTier.ACADEMIC_PREPRINT -> MaterialTheme.colorScheme.tertiary
                     SourceTrustTier.REPUTABLE_MEDIA -> MaterialTheme.colorScheme.primary
                     SourceTrustTier.GENERAL_WEB -> MaterialTheme.colorScheme.onSurfaceVariant
                 }

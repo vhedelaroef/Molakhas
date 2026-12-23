@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Privacy Policy (Android 12+ Cloud Backup & Device-to-Device Transfer):
+    Excludes sensitive user data—including API credentials, Room database
+    (summaries, chats, highlights, flashcards, prompts), session files, and
+    lecture audio recordings—from both automatic cloud backup and unencrypted
+    device transfer by default. Manual export/restore via SAF JSON remains available.
+-->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="mulakhis_api_prefs.xml" />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="mulakhis_api_prefs.xml" />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

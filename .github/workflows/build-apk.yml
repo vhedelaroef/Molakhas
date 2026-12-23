@@ -125,6 +125,19 @@ jobs:
           PY
           fi
 
+      - name: Run Unit & Security Tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug --no-daemon
+
+      - name: Verify Firestore Security Rules
+        if: hashFiles('firestore.rules', 'firestore.test.js') != ''
+        run: |
+          npm install --no-save firebase-tools @firebase/rules-unit-testing
+          npx firebase emulators:exec --only firestore "node --test firestore.test.js"
+          rm -f firestore-debug.log
+
       - name: Build Signed Release APK (App Check enabled)
         id: release_build
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_target != 'debug' }}

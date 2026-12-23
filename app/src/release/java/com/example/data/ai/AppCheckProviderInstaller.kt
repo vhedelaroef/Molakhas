@@ -56,8 +56,9 @@ internal fun trySwitchReleaseAppCheckFallback(context: Context): String? {
 
     return when (current) {
         ReleaseProviderChoice.RECAPTCHA -> {
-            Log.w(TAG, "Switching release App Check provider from reCAPTCHA Enterprise to Play Integrity...")
-            installPlayIntegrityProvider()
+            // Distributed APKs without USE_PLAY_INTEGRITY_APP_CHECK=true rely on reCAPTCHA Enterprise;
+            // do not replace it mid-session with Play Integrity (which requires Play Store distribution).
+            null
         }
         ReleaseProviderChoice.PLAY_INTEGRITY -> {
             val switched = installRecaptchaProvider(appCtx)

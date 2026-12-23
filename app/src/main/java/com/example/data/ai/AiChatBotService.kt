@@ -28,12 +28,19 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         webSearchEnabled: Boolean,
         verifiedOnly: Boolean,
         settings: ApiSettings,
+        attachmentContext: String = "",
         onStatus: (String) -> Unit = {},
         onSourcesReady: (List<AiChatSourceRef>) -> Unit = {},
         onStreamDelta: (String) -> Unit = {}
     ): Pair<String, List<AiChatSourceRef>> = coroutineScope {
         val cleanMsg = userMessage.trim()
         val s = stringsFor(settings.appLanguage)
+        val useFastMode = settings.searchSpeedMode == com.example.data.model.SearchSpeedMode.FAST
+        val effectiveUserMessage = if (attachmentContext.isNotBlank()) {
+            "$cleanMsg\n\n=== ATTACHED CONTENT ===\n${attachmentContext.take(7500)}"
+        } else {
+            cleanMsg
+        }
 
         val priorHistory = history
             .filter { !it.isError && it.text.isNotBlank() }
@@ -52,7 +59,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 settings = settings,
                 systemPrompt = sysPrompt,
                 history = priorHistory,
-                userMessage = cleanMsg,
+                userMessage = effectiveUserMessage,
                 maxOutputTokens = 2048,
                 onStreamDelta = onStreamDelta
             )
@@ -62,14 +69,17 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         // Live Web Search Grounding flow
         onStatus(s.aiChat.searchingWebStatus)
         val searchQuery = buildSearchQueryFromMessage(cleanMsg, history)
+        val searchTimeoutMs = if (useFastMode) 4_200L else 9_000L
+        val maxSources = if (useFastMode) 3 else 5
 
         var candidates: List<WebPageItem> = try {
-            withTimeoutOrNull(8_500L) {
+            withTimeoutOrNull(searchTimeoutMs) {
                 WebService.search(
                     query = searchQuery,
                     page = 1,
                     preferredLangCode = settings.appLanguage.code,
-                    strictVerifiedOnly = verifiedOnly
+                    strictVerifiedOnly = verifiedOnly,
+                    fastMode = useFastMode
                 ).results
             }.orEmpty()
         } catch (ce: CancellationException) {
@@ -78,15 +88,16 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             emptyList()
         }
 
-        // If strict verified filter returned empty, fall back gracefully to standard multi-engine ranking (still sorted by trust)
+        // Only run fallback search when strict verified mode truly returned nothing
         if (candidates.isEmpty() && verifiedOnly) {
             candidates = try {
-                withTimeoutOrNull(7_000L) {
+                withTimeoutOrNull(if (useFastMode) 3_500L else 7_000L) {
                     WebService.search(
                         query = searchQuery,
                         page = 1,
                         preferredLangCode = settings.appLanguage.code,
-                        strictVerifiedOnly = false
+                        strictVerifiedOnly = false,
+                        fastMode = useFastMode
                     ).results
                 }.orEmpty()
             } catch (ce: CancellationException) {
@@ -96,7 +107,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             }
         }
 
-        val topCandidates = selectTopChatSources(candidates, limit = 4)
+        val topCandidates = selectTopChatSources(candidates, limit = maxSources)
 
         if (topCandidates.isEmpty()) {
             val fallbackSys = """
@@ -108,21 +119,31 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 settings = settings,
                 systemPrompt = fallbackSys,
                 history = priorHistory,
-                userMessage = cleanMsg,
+                userMessage = effectiveUserMessage,
                 maxOutputTokens = 2048,
                 onStreamDelta = onStreamDelta
             )
             return@coroutineScope reply to emptyList()
         }
 
-        // Concurrent bounded extraction of top 4 candidate pages with strict per-page timeout
-        val semaphore = Semaphore(4)
+        // Concurrent extraction respecting FAST vs THOROUGH mode
+        val semaphore = Semaphore(if (useFastMode) 3 else 4)
         val extractedList = topCandidates.mapIndexed { idx, item ->
             async {
                 semaphore.withPermit {
+                    val hasRichSnippet = item.snippet.length >= 110
+                    val fetchTimeout = if (useFastMode) {
+                        if (hasRichSnippet) 1_900L else 2_400L
+                    } else {
+                        5_000L
+                    }
                     val fetched = try {
-                        withTimeoutOrNull(4_500L) {
-                            WebService.fetchWebPageContent(item)
+                        withTimeoutOrNull(fetchTimeout) {
+                            WebService.fetchWebPageContent(
+                                item = item,
+                                allowReaderFallback = !useFastMode,
+                                fastMode = useFastMode
+                            )
                         }
                     } catch (ce: CancellationException) {
                         throw ce
@@ -139,7 +160,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     }
                     val body = fetched?.extractedText?.trim().orEmpty()
                     val usableContent = if (body.length >= 100) {
-                        body.take(2_800)
+                        body.take(1_600)
                     } else {
                         item.snippet.ifBlank { resolvedTitle }
                     }
@@ -193,7 +214,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             settings = settings,
             systemPrompt = groundedSystemPrompt,
             history = priorHistory,
-            userMessage = cleanMsg,
+            userMessage = effectiveUserMessage,
             maxOutputTokens = 2048,
             onStreamDelta = onStreamDelta
         )

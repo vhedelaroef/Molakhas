@@ -10,10 +10,27 @@ import com.example.data.ai.DeepResearchEngine
 import com.example.data.ai.MapReduceSummarizer
 import com.example.data.ai.MultiProviderAiClient
 import com.example.data.ai.NetworkHelper
+import com.example.data.ai.StudyToolsService
 import com.example.data.audio.SummaryTtsManager
+import com.example.data.local.AiChatHistoryRepository
+import com.example.data.local.AiChatSerializer
+import com.example.data.local.AiChatSessionEntity
 import com.example.data.local.ApiSettingsStore
+import com.example.data.local.FlashcardReviewEntity
+import com.example.data.local.HighlightNoteEntity
+import com.example.data.local.LocalBackupManager
 import com.example.data.local.MulakhisDatabase
+import com.example.data.local.SavedPromptEntity
+import com.example.data.local.StudyStatsStore
 import com.example.data.local.SummaryEntity
+import com.example.data.model.ChatAttachment
+import com.example.data.model.FlashcardItem
+import com.example.data.model.GlossaryEntry
+import com.example.data.model.MindMapNode
+import com.example.data.model.QuizQuestion
+import com.example.data.model.ReadingLevel
+import com.example.data.model.SearchSpeedMode
+import com.example.data.model.StudyStatsSnapshot
 import com.example.data.model.ActiveSummaryResult
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiProviderType
@@ -62,7 +79,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
@@ -140,7 +159,23 @@ data class MainUiState(
     val aiChatWebSearch: Boolean = true,
     val aiChatVerifiedOnly: Boolean = false,
     val isAiChatBusy: Boolean = false,
-    val aiChatStatusText: String = ""
+    val aiChatStatusText: String = "",
+    val activeAiChatSessionId: Long? = null,
+    val pendingChatAttachment: ChatAttachment? = null,
+    val isExtractingChatAttachment: Boolean = false,
+    // Study Tools (Flashcards, Quiz, Mind Map, Compare)
+    val studyFlashcards: List<FlashcardItem> = emptyList(),
+    val studyQuiz: List<QuizQuestion> = emptyList(),
+    val studyMindMap: MindMapNode? = null,
+    val studyGlossary: List<GlossaryEntry> = emptyList(),
+    val studyComparisonMarkdown: String = "",
+    val isStudyToolLoading: Boolean = false,
+    val studyToolError: String? = null,
+    val rewriteMarkdown: String = "",
+    val isRewritingLevel: Boolean = false,
+    val rewriteError: String? = null,
+    val isTranscribingLecture: Boolean = false,
+    val lectureError: String? = null
 ) {
     val activeDocuments: List<ParsedDocument>
         get() = loadedDocuments.filter { it.id in activeDocumentIds }
@@ -163,16 +198,27 @@ class MulakhisViewModel(
     private val summarizer = MapReduceSummarizer(aiClient)
     private val deepResearchEngine = DeepResearchEngine(aiClient)
     private val aiChatBotService = AiChatBotService(aiClient)
-    private val summaryDao = MulakhisDatabase.getInstance(appContext).summaryDao()
+    private val studyToolsService = StudyToolsService(aiClient)
+    private val database = MulakhisDatabase.getInstance(appContext)
+    private val summaryDao = database.summaryDao()
+    private val highlightDao = database.highlightNoteDao()
+    private val flashcardReviewDao = database.flashcardReviewDao()
+    private val savedPromptDao = database.savedPromptDao()
+    private val studyStatsStore = StudyStatsStore(appContext)
+    private val aiChatRepo = AiChatHistoryRepository(database.aiChatSessionDao())
     private val ttsManager = SummaryTtsManager(appContext)
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
     val ttsState: StateFlow<TtsUiState> = ttsManager.state
+    private val _statsBump = MutableStateFlow(0)
 
     init {
         viewModelScope.launch {
             val loadedSettings = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val cutoff = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+                runCatching { summaryDao.purgeExpiredTrash(cutoff) }
+                runCatching { aiChatRepo.purgeExpiredTrash(cutoff) }
                 settingsStore.load()
             }
             _uiState.update { it.copy(settings = loadedSettings) }
@@ -183,6 +229,44 @@ class MulakhisViewModel(
     val savedSummaries: StateFlow<List<SummaryEntity>> = summaryDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val trashedSummaries: StateFlow<List<SummaryEntity>> = summaryDao.observeTrash()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val savedAiChats: StateFlow<List<AiChatSessionEntity>> = aiChatRepo.sessions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val trashedAiChats: StateFlow<List<AiChatSessionEntity>> = aiChatRepo.trashedSessions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allHighlights: StateFlow<List<HighlightNoteEntity>> = highlightDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val savedPrompts: StateFlow<List<SavedPromptEntity>> = savedPromptDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val dueFlashcardsCount: StateFlow<Int> = flashcardReviewDao.observeDueCount(System.currentTimeMillis())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    val studyStats: StateFlow<StudyStatsSnapshot> = kotlinx.coroutines.flow.combine(
+        savedSummaries,
+        dueFlashcardsCount,
+        _statsBump
+    ) { summaries, dueCount, _ ->
+        val p = studyStatsStore.load()
+        val avg = if (p.totalQuizzesTaken > 0) p.totalQuizScorePercentSum / p.totalQuizzesTaken else 0
+        StudyStatsSnapshot(
+            totalSummaries = summaries.size,
+            totalWordsSummarized = summaries.sumOf { it.sourceWords.toLong() },
+            totalQuizzesTaken = p.totalQuizzesTaken,
+            averageQuizPercent = avg,
+            totalFlashcardsReviewed = p.totalFlashcardsReviewed,
+            dueFlashcardsCount = dueCount,
+            currentStreakDays = p.currentStreakDays,
+            longestStreakDays = p.longestStreakDays
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StudyStatsSnapshot())
+
+    private val aiChatPersistMutex = Mutex()
     private var activeJob: Job? = null
     private var chatJob: Job? = null
     private var aiChatBotJob: Job? = null
@@ -207,7 +291,17 @@ class MulakhisViewModel(
     fun stopAiChat() {
         aiChatBotJob?.cancel()
         aiChatBotJob = null
-        _uiState.update { it.copy(isAiChatBusy = false, aiChatStatusText = "") }
+        val snapshot = _uiState.updateAndGet {
+            it.copy(isAiChatBusy = false, aiChatStatusText = "")
+        }
+        if (snapshot.aiChatMessages.isNotEmpty()) {
+            persistCurrentAiChatAsync(
+                sessionId = snapshot.activeAiChatSessionId,
+                messages = snapshot.aiChatMessages,
+                webSearchEnabled = snapshot.aiChatWebSearch,
+                verifiedOnly = snapshot.aiChatVerifiedOnly
+            )
+        }
     }
 
     fun selectTab(tab: AppTab) {
@@ -455,6 +549,264 @@ class MulakhisViewModel(
                 }
             }
         }
+    }
+
+    fun generateGlossary(title: String, markdown: String) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val entries = withContext(Dispatchers.IO) {
+                    studyToolsService.generateGlossary(title, markdown, settings)
+                }
+                _uiState.update {
+                    it.copy(
+                        studyGlossary = entries,
+                        isStudyToolLoading = false,
+                        studyToolError = if (entries.isEmpty()) "Could not extract glossary entries. Please retry." else null
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error") }
+            }
+        }
+    }
+
+    fun saveFlashcardsToDeck(summaryKey: String, cards: List<FlashcardItem>) {
+        if (cards.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = flashcardReviewDao.getForSummary(summaryKey).map { it.front }.toHashSet()
+            val now = System.currentTimeMillis()
+            val toInsert = cards.filter { it.front !in existing }.map { c ->
+                FlashcardReviewEntity(
+                    summaryKey = summaryKey,
+                    front = c.front,
+                    back = c.back,
+                    nextReviewAtMillis = now
+                )
+            }
+            if (toInsert.isNotEmpty()) flashcardReviewDao.insertAll(toInsert)
+            studyStatsStore.saveCardsForWidget(cards)
+            runCatching { com.example.widget.DailyFlashcardWidgetProvider.refreshAll(appContext) }
+            _statsBump.value++
+            _uiState.update { st ->
+                st.copy(snackbarMessage = stringsFor(st.settings.appLanguage).extra.deckSavedSnack(toInsert.size.ifZero(cards.size)))
+            }
+        }
+    }
+
+    private fun Int.ifZero(fallback: Int): Int = if (this == 0) fallback else this
+
+    fun rateFlashcard(summaryKey: String, card: FlashcardItem, quality: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val existing = flashcardReviewDao.getForSummary(summaryKey).firstOrNull { it.front == card.front }
+            if (existing != null) {
+                val upd = com.example.data.export.SpacedRepetitionMath.computeNext(existing, quality, now)
+                flashcardReviewDao.updateSchedule(
+                    id = existing.id,
+                    easeFactor = upd.easeFactor,
+                    intervalDays = upd.intervalDays,
+                    repetitions = upd.repetitions,
+                    nextReviewAtMillis = upd.nextReviewAtMillis,
+                    lastRatedAtMillis = now
+                )
+            } else {
+                val upd = com.example.data.export.SpacedRepetitionMath.computeNext(2.5f, 0, 0, quality, now)
+                flashcardReviewDao.insert(
+                    FlashcardReviewEntity(
+                        summaryKey = summaryKey,
+                        front = card.front,
+                        back = card.back,
+                        easeFactor = upd.easeFactor,
+                        intervalDays = upd.intervalDays,
+                        repetitions = upd.repetitions,
+                        nextReviewAtMillis = upd.nextReviewAtMillis,
+                        lastRatedAtMillis = now
+                    )
+                )
+            }
+            studyStatsStore.recordFlashcardReview()
+            _statsBump.value++
+        }
+    }
+
+    fun recordQuizCompleted(correct: Int, total: Int) {
+        studyStatsStore.recordQuizResult(correct, total)
+        _statsBump.value++
+    }
+
+    fun exportAnkiCsvToUri(uri: Uri, cards: List<FlashcardItem>, deckTag: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                val csv = com.example.data.export.AnkiExporter.toCsv(cards, deckTag)
+                appContext.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                    it.write(csv)
+                }
+            }.isSuccess
+            _uiState.update { st ->
+                val s = stringsFor(st.settings.appLanguage).extra
+                st.copy(snackbarMessage = if (ok) s.ankiExportOk else s.backupFailed)
+            }
+        }
+    }
+
+    fun rewriteActiveSummary(level: ReadingLevel) {
+        val active = _uiState.value.activeResult ?: return
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRewritingLevel = true, rewriteError = null, rewriteMarkdown = "") }
+            try {
+                val md = withContext(Dispatchers.IO) {
+                    studyToolsService.rewriteAtLevel(active.documentTitle, active.markdownContent, level, settings)
+                }
+                _uiState.update { it.copy(rewriteMarkdown = md, isRewritingLevel = false) }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isRewritingLevel = false, rewriteError = e.localizedMessage ?: "Error") }
+            }
+        }
+    }
+
+    fun saveRewrittenSummaryCopy(level: ReadingLevel, markdown: String) {
+        val base = _uiState.value.activeResult ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val copyTitle = "${base.documentTitle} (${level.name.lowercase().replaceFirstChar { it.uppercase() }})"
+            val id = summaryDao.insert(
+                SummaryEntity(
+                    documentTitle = copyTitle,
+                    formatLabel = base.formatLabel,
+                    scopeLabel = base.scopeLabel,
+                    styleName = base.style.name,
+                    lengthName = base.length.name,
+                    customInstructions = base.customInstructions,
+                    providerLabel = base.providerLabel,
+                    modelName = base.modelName,
+                    markdownContent = markdown,
+                    sourceWords = base.sourceWords,
+                    chunksProcessed = 1,
+                    usedMapReduce = false,
+                    createdAtMillis = System.currentTimeMillis(),
+                    sourceContext = base.sourceContext
+                )
+            )
+            studyStatsStore.recordStudyActivity()
+            _statsBump.value++
+            _uiState.update { st ->
+                st.copy(snackbarMessage = stringsFor(st.settings.appLanguage).summarySavedSnack)
+            }
+        }
+    }
+
+    fun synthesizeSelectedSummaries(selected: List<SummaryEntity>) {
+        if (selected.size < 2) return
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(snackbarMessage = stringsFor(settings.appLanguage).extra.synthesizingSnack)
+            }
+            try {
+                val md = withContext(Dispatchers.IO) {
+                    studyToolsService.synthesizeSummaries(
+                        sources = selected.map { it.documentTitle to it.markdownContent },
+                        settings = settings
+                    )
+                }
+                val title = "Synthesis: ${selected.first().documentTitle.take(28)} +${selected.size - 1}"
+                val now = System.currentTimeMillis()
+                val newId = withContext(Dispatchers.IO) {
+                    summaryDao.insert(
+                        SummaryEntity(
+                            documentTitle = title,
+                            formatLabel = "Synthesis",
+                            scopeLabel = "${selected.size} sources",
+                            styleName = SummaryStyle.NARRATIVE.name,
+                            lengthName = SummaryLength.MEDIUM.name,
+                            customInstructions = "",
+                            providerLabel = settings.activeProvider.displayNameAr,
+                            modelName = settings.effectiveModel,
+                            markdownContent = md,
+                            sourceWords = selected.sumOf { it.sourceWords },
+                            chunksProcessed = selected.size,
+                            usedMapReduce = true,
+                            createdAtMillis = now
+                        )
+                    )
+                }
+                studyStatsStore.recordStudyActivity()
+                _statsBump.value++
+                _uiState.update {
+                    it.copy(
+                        activeResult = ActiveSummaryResult(
+                            localId = newId,
+                            documentTitle = title,
+                            formatLabel = "Synthesis",
+                            scopeLabel = "${selected.size} sources",
+                            style = SummaryStyle.NARRATIVE,
+                            length = SummaryLength.MEDIUM,
+                            customInstructions = "",
+                            providerLabel = settings.activeProvider.displayNameAr,
+                            modelName = settings.effectiveModel,
+                            markdownContent = md,
+                            sourceWords = selected.sumOf { s -> s.sourceWords },
+                            chunksProcessed = selected.size,
+                            createdAtMillis = now,
+                            usedMapReduce = true
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.localizedMessage ?: "Synthesis failed") }
+            }
+        }
+    }
+
+    fun addSavedPrompt(title: String, promptText: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            savedPromptDao.upsert(SavedPromptEntity(title = title.trim(), promptText = promptText.trim()))
+        }
+    }
+
+    fun deleteSavedPrompt(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            savedPromptDao.deleteById(id)
+        }
+    }
+
+    fun transcribeRecordedLecture(audioBytes: ByteArray) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTranscribingLecture = true, lectureError = null) }
+            try {
+                val transcript = withContext(Dispatchers.IO) {
+                    aiClient.transcribeAudio(
+                        settings = settings,
+                        audioBytes = audioBytes,
+                        mimeType = "audio/mp4",
+                        languageName = settings.appLanguage.aiLanguageName
+                    )
+                }
+                if (transcript.isBlank()) {
+                    _uiState.update {
+                        it.copy(isTranscribingLecture = false, lectureError = "No speech detected in recording.")
+                    }
+                } else {
+                    _uiState.update { it.copy(isTranscribingLecture = false, lectureError = null) }
+                    handleDirectText("Lecture Recording", transcript)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isTranscribingLecture = false, lectureError = e.localizedMessage ?: "Transcription failed")
+                }
+            }
+        }
+    }
+
+    fun updateBiometricLockEnabled(enabled: Boolean) {
+        updateAndPersistSettings { it.copy(biometricLockEnabled = enabled) }
+    }
+
+    fun clearRewriteState() {
+        _uiState.update { it.copy(rewriteMarkdown = "", rewriteError = null, isRewritingLevel = false) }
     }
 
     fun handlePickedImages(uris: List<Uri>) {
@@ -1288,14 +1640,45 @@ class MulakhisViewModel(
 
     fun deleteSavedSummary(entity: SummaryEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            summaryDao.delete(entity)
+            summaryDao.moveToTrash(entity.id, System.currentTimeMillis())
             _uiState.update { state ->
                 val clearActive = if (state.activeResult?.localId == entity.id) null else state.activeResult
                 state.copy(
                     activeResult = clearActive,
-                    snackbarMessage = stringsFor(state.settings.appLanguage).summaryDeletedSnack
+                    snackbarMessage = stringsFor(state.settings.appLanguage).extra.movedToTrashSnack
                 )
             }
+        }
+    }
+
+    fun restoreSummaryFromTrash(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            summaryDao.restoreFromTrash(id)
+        }
+    }
+
+    fun deleteSummaryForever(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            summaryDao.deleteById(id)
+        }
+    }
+
+    fun restoreAiChatFromTrash(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatRepo.restoreFromTrash(id)
+        }
+    }
+
+    fun deleteAiChatForever(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatRepo.deleteSession(id)
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch(Dispatchers.IO) {
+            summaryDao.emptyTrash()
+            aiChatRepo.emptyTrash()
         }
     }
 
@@ -2430,13 +2813,368 @@ class MulakhisViewModel(
 
     fun clearAiChat() {
         aiChatBotJob?.cancel()
+        aiChatBotJob = null
         _uiState.update {
             it.copy(
                 aiChatMessages = emptyList(),
                 aiChatInput = "",
                 isAiChatBusy = false,
-                aiChatStatusText = ""
+                aiChatStatusText = "",
+                activeAiChatSessionId = null
             )
+        }
+    }
+
+    fun openSavedAiChat(session: AiChatSessionEntity) {
+        aiChatBotJob?.cancel()
+        aiChatBotJob = null
+        val decoded = AiChatSerializer.decode(session.messagesJson)
+        _uiState.update {
+            it.copy(
+                aiChatMessages = decoded,
+                aiChatInput = "",
+                isAiChatBusy = false,
+                aiChatStatusText = "",
+                aiChatWebSearch = session.webSearchEnabled,
+                aiChatVerifiedOnly = session.verifiedOnly,
+                activeAiChatSessionId = session.id
+            )
+        }
+    }
+
+    fun deleteSavedAiChat(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatRepo.moveToTrash(id)
+        }
+        _uiState.update { st ->
+            if (st.activeAiChatSessionId == id) {
+                st.copy(
+                    aiChatMessages = emptyList(),
+                    aiChatInput = "",
+                    isAiChatBusy = false,
+                    aiChatStatusText = "",
+                    activeAiChatSessionId = null
+                )
+            } else {
+                st
+            }
+        }
+    }
+
+    fun togglePinAiChat(id: Long, pinned: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatRepo.setPinned(id, pinned)
+        }
+    }
+
+    fun renameAiChat(id: Long, newTitle: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatRepo.renameSession(id, newTitle)
+        }
+    }
+
+    fun clearChatAttachment() {
+        _uiState.update { it.copy(pendingChatAttachment = null, isExtractingChatAttachment = false) }
+    }
+
+    fun attachDocumentToAiChat(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExtractingChatAttachment = true) }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val doc = parser.parseUri(uri, maxChunkWords = 1500)
+                    val text = doc.chunks.joinToString("\n\n") { it.text }.take(12_000)
+                    ChatAttachment(
+                        name = doc.title.ifBlank { "Document" },
+                        isImage = false,
+                        extractedText = text
+                    )
+                }.getOrNull()
+            }
+            _uiState.update {
+                it.copy(
+                    pendingChatAttachment = result,
+                    isExtractingChatAttachment = false,
+                    snackbarMessage = if (result == null) "Unable to read attachment" else null
+                )
+            }
+        }
+    }
+
+    fun attachImageToAiChat(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExtractingChatAttachment = true) }
+            val settings = _uiState.value.settings
+            val attachment = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: return@runCatching null
+                    val ocr = runCatching {
+                        aiClient.extractTextFromImage(settings, bytes)
+                    }.getOrDefault("")
+                    ChatAttachment(
+                        name = "Image",
+                        isImage = true,
+                        extractedText = ocr,
+                        imageBytes = bytes
+                    )
+                }.getOrNull()
+            }
+            _uiState.update {
+                it.copy(
+                    pendingChatAttachment = attachment,
+                    isExtractingChatAttachment = false,
+                    snackbarMessage = if (attachment == null) "Unable to read image" else null
+                )
+            }
+        }
+    }
+
+    fun updateSearchSpeedMode(mode: SearchSpeedMode) {
+        updateAndPersistSettings { it.copy(searchSpeedMode = mode) }
+    }
+
+    fun updateSummaryOrganization(summaryId: Long, folder: String, tags: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            summaryDao.updateOrganization(summaryId, folder.trim(), tags.trim())
+        }
+    }
+
+    fun observeHighlights(summaryKey: String): kotlinx.coroutines.flow.Flow<List<HighlightNoteEntity>> =
+        highlightDao.observeForSummary(summaryKey)
+
+    fun addHighlight(summaryKey: String, excerpt: String, note: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            highlightDao.insert(
+                HighlightNoteEntity(
+                    summaryKey = summaryKey,
+                    excerpt = excerpt.trim(),
+                    note = note.trim()
+                )
+            )
+        }
+    }
+
+    fun deleteHighlight(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            highlightDao.deleteById(id)
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        val s = stringsFor(_uiState.value.settings.appLanguage)
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                val sums = summaryDao.getAllOnce()
+                val chats = aiChatRepo.getAllOnce()
+                val hls = highlightDao.getAllOnce()
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    LocalBackupManager.exportToStream(out, sums, chats, hls)
+                } ?: error("Cannot open stream")
+            }.isSuccess
+            _uiState.update {
+                it.copy(snackbarMessage = if (ok) s.backupExportOk else s.backupFailed)
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        val s = stringsFor(_uiState.value.settings.appLanguage)
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    LocalBackupManager.importFromStream(input, summaryDao, aiChatRepo, highlightDao)
+                } ?: error("Cannot open stream")
+            }.getOrNull()
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (report != null) {
+                        s.backupImportOk(report.summariesImported, report.chatsImported, report.highlightsImported)
+                    } else {
+                        s.backupFailed
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearStudyToolsCache() {
+        _uiState.update {
+            it.copy(
+                studyFlashcards = emptyList(),
+                studyQuiz = emptyList(),
+                studyMindMap = null,
+                studyGlossary = emptyList(),
+                studyComparisonMarkdown = "",
+                studyToolError = null,
+                isStudyToolLoading = false
+            )
+        }
+    }
+
+    fun generateFlashcards(title: String, markdown: String) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val cards = withContext(Dispatchers.IO) {
+                    studyToolsService.generateFlashcards(title, markdown, settings)
+                }
+                if (cards.isNotEmpty()) {
+                    studyStatsStore.saveCardsForWidget(cards)
+                    studyStatsStore.recordStudyActivity()
+                    _statsBump.value++
+                    runCatching { com.example.widget.DailyFlashcardWidgetProvider.refreshAll(appContext) }
+                }
+                _uiState.update {
+                    it.copy(
+                        studyFlashcards = cards,
+                        isStudyToolLoading = false,
+                        studyToolError = if (cards.isEmpty()) "Could not generate flashcards. Please retry." else null
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun generateQuiz(title: String, markdown: String) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val qs = withContext(Dispatchers.IO) {
+                    studyToolsService.generateQuiz(title, markdown, settings)
+                }
+                _uiState.update {
+                    it.copy(
+                        studyQuiz = qs,
+                        isStudyToolLoading = false,
+                        studyToolError = if (qs.isEmpty()) "Could not generate quiz. Please retry." else null
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun generateMindMap(title: String, markdown: String) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val root = withContext(Dispatchers.IO) {
+                    studyToolsService.generateMindMap(title, markdown, settings)
+                }
+                _uiState.update { it.copy(studyMindMap = root, isStudyToolLoading = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun compareActiveWith(firstTitle: String, firstMarkdown: String, other: SummaryEntity) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val md = withContext(Dispatchers.IO) {
+                    studyToolsService.compareSummaries(
+                        firstTitle = firstTitle,
+                        firstMarkdown = firstMarkdown,
+                        secondTitle = other.documentTitle,
+                        secondMarkdown = other.markdownContent,
+                        settings = settings
+                    )
+                }
+                _uiState.update { it.copy(studyComparisonMarkdown = md, isStudyToolLoading = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun regenerateLastAiChatMessage() {
+        val msgs = _uiState.value.aiChatMessages
+        val lastUserIdx = msgs.indexOfLast { it.isUser }
+        if (lastUserIdx < 0 || _uiState.value.isAiChatBusy) return
+        val prompt = msgs[lastUserIdx].text
+        val trimmedHistory = msgs.take(lastUserIdx)
+        _uiState.update { it.copy(aiChatMessages = trimmedHistory) }
+        sendAiChatMessage(overridePrompt = prompt)
+    }
+
+    fun exportAiChatMarkdown(): String {
+        val msgs = _uiState.value.aiChatMessages
+        return buildString {
+            appendLine("# AI Chat Conversation")
+            appendLine()
+            msgs.forEach { m ->
+                appendLine(if (m.isUser) "## User" else "## Assistant")
+                appendLine(m.text)
+                if (m.sources.isNotEmpty()) {
+                    appendLine()
+                    appendLine("**Sources:**")
+                    m.sources.forEach { s ->
+                        appendLine("- [${s.index}] [${s.title}](${s.url}) (${s.domain})")
+                    }
+                }
+                appendLine()
+            }
+        }
+    }
+
+    fun clearAllSavedAiChats() {
+        aiChatBotJob?.cancel()
+        aiChatBotJob = null
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatRepo.clearAll()
+        }
+        _uiState.update {
+            it.copy(
+                aiChatMessages = emptyList(),
+                aiChatInput = "",
+                isAiChatBusy = false,
+                aiChatStatusText = "",
+                activeAiChatSessionId = null
+            )
+        }
+    }
+
+    private fun persistCurrentAiChatAsync(
+        sessionId: Long?,
+        messages: List<AiChatMessage>,
+        webSearchEnabled: Boolean,
+        verifiedOnly: Boolean
+    ) {
+        if (messages.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            aiChatPersistMutex.withLock {
+                val effectiveId = sessionId ?: _uiState.value.activeAiChatSessionId
+                val savedId = runCatching {
+                    aiChatRepo.saveSession(
+                        existingId = effectiveId,
+                        messages = messages,
+                        webSearchEnabled = webSearchEnabled,
+                        verifiedOnly = verifiedOnly
+                    )
+                }.getOrNull()
+                if (savedId != null && savedId > 0L && _uiState.value.activeAiChatSessionId == null && _uiState.value.aiChatMessages.isNotEmpty()) {
+                    _uiState.update { st ->
+                        if (st.activeAiChatSessionId == null) st.copy(activeAiChatSessionId = savedId) else st
+                    }
+                }
+            }
         }
     }
 
@@ -2464,10 +3202,15 @@ class MulakhisViewModel(
         }
 
         val now = System.currentTimeMillis()
+        val attachment = state.pendingChatAttachment
+        val attachmentContext = if (attachment != null) {
+            "File: ${attachment.name}\n${attachment.extractedText}"
+        } else ""
+        val displayUserText = if (attachment != null) "📎 ${attachment.name}\n$userText" else userText
         val userMsg = AiChatMessage(
             id = "bot_u_$now",
             isUser = true,
-            text = userText,
+            text = displayUserText,
             timestampMillis = now
         )
         val assistantId = "bot_a_${now + 1}"
@@ -2475,14 +3218,22 @@ class MulakhisViewModel(
         val webEnabled = state.aiChatWebSearch
         val verifiedOnly = state.aiChatVerifiedOnly
 
-        _uiState.update {
+        val afterUserState = _uiState.updateAndGet {
             it.copy(
                 aiChatMessages = it.aiChatMessages + userMsg,
                 aiChatInput = if (overridePrompt == null) "" else it.aiChatInput,
+                pendingChatAttachment = null,
                 isAiChatBusy = true,
                 aiChatStatusText = ""
             )
         }
+        val activeSessionIdAtStart = afterUserState.activeAiChatSessionId
+        persistCurrentAiChatAsync(
+            sessionId = activeSessionIdAtStart,
+            messages = afterUserState.aiChatMessages,
+            webSearchEnabled = webEnabled,
+            verifiedOnly = verifiedOnly
+        )
 
         aiChatBotJob?.cancel()
         aiChatBotJob = viewModelScope.launch {
@@ -2495,6 +3246,7 @@ class MulakhisViewModel(
                     webSearchEnabled = webEnabled,
                     verifiedOnly = verifiedOnly,
                     settings = settings,
+                    attachmentContext = attachmentContext,
                     onStatus = { status ->
                         _uiState.update { st -> st.copy(aiChatStatusText = status) }
                     },
@@ -2542,7 +3294,7 @@ class MulakhisViewModel(
                     }
                 )
 
-                _uiState.update { st ->
+                val finalState = _uiState.updateAndGet { st ->
                     val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
                     val finalMsg = AiChatMessage(
                         id = assistantId,
@@ -2563,12 +3315,18 @@ class MulakhisViewModel(
                         aiChatStatusText = ""
                     )
                 }
+                persistCurrentAiChatAsync(
+                    sessionId = finalState.activeAiChatSessionId ?: activeSessionIdAtStart,
+                    messages = finalState.aiChatMessages,
+                    webSearchEnabled = webEnabled,
+                    verifiedOnly = verifiedOnly
+                )
             } catch (ce: CancellationException) {
                 _uiState.update { it.copy(isAiChatBusy = false, aiChatStatusText = "") }
                 throw ce
             } catch (e: Exception) {
                 val errText = e.message ?: "Unable to send message right now."
-                _uiState.update { st ->
+                val errorState = _uiState.updateAndGet { st ->
                     val filtered = st.aiChatMessages.filterNot { it.id == assistantId }
                     st.copy(
                         aiChatMessages = filtered + AiChatMessage(
@@ -2582,6 +3340,12 @@ class MulakhisViewModel(
                         aiChatStatusText = ""
                     )
                 }
+                persistCurrentAiChatAsync(
+                    sessionId = errorState.activeAiChatSessionId ?: activeSessionIdAtStart,
+                    messages = errorState.aiChatMessages,
+                    webSearchEnabled = webEnabled,
+                    verifiedOnly = verifiedOnly
+                )
             }
         }
     }

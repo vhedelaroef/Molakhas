@@ -22,5 +22,9 @@ data class SummaryEntity(
     val createdAtMillis: Long,
     val sourceContext: String = "",
     val isFavorite: Boolean = false,
-    val cloudId: String = ""
+    val cloudId: String = "",
+    val folder: String = "",
+    val tags: String = "",
+    val notes: String = "",
+    val deletedAtMillis: Long? = null
 )

@@ -95,8 +95,22 @@ import com.example.ui.MulakhisViewModel
 import com.example.ui.components.AiChatBotSheet
 import com.example.ui.components.AudioPlayerSheet
 import com.example.ui.components.ChatBottomSheet
+import com.example.ui.components.CitationsSheet
+import com.example.ui.components.GlobalSearchSheet
+import com.example.ui.components.HighlightsNotesSheet
+import com.example.ui.components.LectureRecorderSheet
+import com.example.ui.components.RewriteLevelSheet
+import com.example.ui.components.SavedPromptsSheet
 import com.example.ui.components.SettingsContent
 import com.example.ui.components.ShareSummarySheet
+import com.example.ui.components.SpeedReaderSheet
+import com.example.ui.components.StudyToolTab
+import com.example.ui.components.StudyToolsSheet
+import com.example.ui.components.TrashSheet
+import com.example.data.model.AiChatSourceRef
+import com.example.data.model.FlashcardItem
+import com.example.data.model.ReadingLevel
+import com.example.security.BiometricLockHelper
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
@@ -104,16 +118,47 @@ import com.example.ui.screens.ResultScreen
 import com.example.ui.screens.VideosScreen
 import com.example.ui.screens.WebScreen
 import com.example.ui.theme.MulakhisTheme
+import com.example.widget.QuickActionWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingWidgetAction by mutableStateOf<String?>(null)
+    private var pendingSharedText by mutableStateOf<String?>(null)
+    private var pendingSharedUri by mutableStateOf<android.net.Uri?>(null)
+
+    private fun extractIncomingIntent(intent: android.content.Intent?) {
+        if (intent == null) return
+        val widgetAction = intent.getStringExtra(QuickActionWidgetProvider.EXTRA_LAUNCH_ACTION)
+        if (widgetAction != null) {
+            pendingWidgetAction = widgetAction
+            intent.removeExtra(QuickActionWidgetProvider.EXTRA_LAUNCH_ACTION)
+        }
+        if (intent.action == android.content.Intent.ACTION_SEND) {
+            val type = intent.type.orEmpty()
+            if (type.startsWith("text/")) {
+                val shared = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)?.trim()
+                if (!shared.isNullOrEmpty()) pendingSharedText = shared
+            } else if (type == "application/pdf") {
+                val streamUri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(android.content.Intent.EXTRA_STREAM)
+                }
+                if (streamUri != null) pendingSharedUri = streamUri
+            }
+            intent.action = android.content.Intent.ACTION_MAIN
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Must run with launch intent before any UI, ViewModel, or Firebase AI/Firestore operations.
         configureAppCheck(this, intent)
+        extractIncomingIntent(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -145,7 +190,15 @@ class MainActivity : ComponentActivity() {
                 appFontScale = state.settings.formatConfig.appFontScale
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    MulakhisApp(viewModel = viewModel)
+                    MulakhisApp(
+                        viewModel = viewModel,
+                        pendingWidgetAction = pendingWidgetAction,
+                        onWidgetActionConsumed = { pendingWidgetAction = null },
+                        pendingSharedText = pendingSharedText,
+                        onSharedTextConsumed = { pendingSharedText = null },
+                        pendingSharedUri = pendingSharedUri,
+                        onSharedUriConsumed = { pendingSharedUri = null }
+                    )
                     val dimLevel = state.settings.formatConfig.nightDimLevel
                     if (dimLevel > 0.01f) {
                         val dimBase = if (isAmoled) {
@@ -163,15 +216,34 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractIncomingIntent(intent)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MulakhisApp(
-    viewModel: MulakhisViewModel
+    viewModel: MulakhisViewModel,
+    pendingWidgetAction: String? = null,
+    onWidgetActionConsumed: () -> Unit = {},
+    pendingSharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
+    pendingSharedUri: android.net.Uri? = null,
+    onSharedUriConsumed: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedSummaries by viewModel.savedSummaries.collectAsStateWithLifecycle()
+    val trashedSummaries by viewModel.trashedSummaries.collectAsStateWithLifecycle()
+    val savedAiChats by viewModel.savedAiChats.collectAsStateWithLifecycle()
+    val trashedAiChats by viewModel.trashedAiChats.collectAsStateWithLifecycle()
+    val allHighlights by viewModel.allHighlights.collectAsStateWithLifecycle()
+    val savedPrompts by viewModel.savedPrompts.collectAsStateWithLifecycle()
+    val dueFlashcardsCount by viewModel.dueFlashcardsCount.collectAsStateWithLifecycle()
+    val studyStats by viewModel.studyStats.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -181,9 +253,172 @@ private fun MulakhisApp(
     // Pending content to write for SAF export or Share sheet
     var pendingExportText by remember { mutableStateOf("") }
     var pendingExportResult by remember { mutableStateOf<ActiveSummaryResult?>(null) }
+    var pendingAnkiCards by remember { mutableStateOf<List<FlashcardItem>>(emptyList()) }
+    var pendingAnkiDeckTag by remember { mutableStateOf("StudyDeck") }
     var shareSheetTarget by remember { mutableStateOf<ActiveSummaryResult?>(null) }
     var isSharingFile by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
+    var showStudyToolsSheet by remember { mutableStateOf(false) }
+    var studyInitialTab by remember { mutableStateOf(StudyToolTab.FLASHCARDS) }
+    var showNotesSheet by remember { mutableStateOf(false) }
+    var showSpeedReaderSheet by remember { mutableStateOf(false) }
+    var showRewriteSheet by remember { mutableStateOf(false) }
+    var rewriteLevel by remember { mutableStateOf(ReadingLevel.SIMPLE) }
+    var showGlobalSearchSheet by remember { mutableStateOf(false) }
+    var showTrashSheet by remember { mutableStateOf(false) }
+    var showPromptsSheet by remember { mutableStateOf(false) }
+    var citationsTarget by remember { mutableStateOf<List<AiChatSourceRef>?>(null) }
+    var showRecorderSheet by remember { mutableStateOf(false) }
+    var isUnlocked by remember { mutableStateOf(false) }
+
+    // Trigger Biometric App Lock prompt on launch when enabled
+    LaunchedEffect(state.settings.biometricLockEnabled) {
+        if (!state.settings.biometricLockEnabled) {
+            isUnlocked = true
+        } else if (!isUnlocked) {
+            val activity = context as? android.app.Activity
+            if (activity != null && BiometricLockHelper.isDeviceAuthAvailable(context)) {
+                BiometricLockHelper.authenticate(
+                    activity = activity,
+                    title = strings.extra.biometricTitle,
+                    subtitle = strings.extra.lockScreenSubtitle,
+                    cancelLabel = strings.cancel,
+                    onSuccess = { isUnlocked = true },
+                    onError = { /* keep locked with manual Unlock button */ }
+                )
+            } else {
+                isUnlocked = true
+            }
+        }
+    }
+
+    // Handle Home Screen Widget & App Shortcuts deep-link launch action
+    LaunchedEffect(pendingWidgetAction) {
+        when (pendingWidgetAction) {
+            QuickActionWidgetProvider.LAUNCH_AI_CHAT -> {
+                viewModel.openAiChat()
+                onWidgetActionConsumed()
+            }
+            QuickActionWidgetProvider.LAUNCH_SUMMARIZE -> {
+                viewModel.selectTab(AppTab.SUMMARIZE)
+                onWidgetActionConsumed()
+            }
+            "open_library" -> {
+                viewModel.selectTab(AppTab.LIBRARY)
+                onWidgetActionConsumed()
+            }
+        }
+    }
+
+    // Handle incoming Android Share Sheet (ACTION_SEND) text/URL/PDF
+    LaunchedEffect(pendingSharedText) {
+        val text = pendingSharedText
+        if (!text.isNullOrBlank()) {
+            if (text.startsWith("http://") || text.startsWith("https://")) {
+                viewModel.selectTab(AppTab.WEB)
+                viewModel.updateWebLinksInput(text)
+            } else {
+                viewModel.selectTab(AppTab.SUMMARIZE)
+                viewModel.handleDirectText("Shared Note", text)
+            }
+            onSharedTextConsumed()
+        }
+    }
+    LaunchedEffect(pendingSharedUri) {
+        val uri = pendingSharedUri
+        if (uri != null) {
+            viewModel.selectTab(AppTab.SUMMARIZE)
+            viewModel.handlePickedUris(listOf(uri))
+            onSharedUriConsumed()
+        }
+    }
+
+    // Anki CSV Flashcards Export Launcher
+    val exportAnkiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null && pendingAnkiCards.isNotEmpty()) {
+            viewModel.exportAnkiCsvToUri(uri, pendingAnkiCards, pendingAnkiDeckTag)
+        }
+    }
+
+    if (state.settings.biometricLockEnabled && !isUnlocked) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(strings.extra.lockScreenTitle, style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    strings.extra.lockScreenSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(22.dp))
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val activity = context as? android.app.Activity
+                        if (activity != null) {
+                            BiometricLockHelper.authenticate(
+                                activity = activity,
+                                title = strings.extra.biometricTitle,
+                                subtitle = strings.extra.lockScreenSubtitle,
+                                cancelLabel = strings.cancel,
+                                onSuccess = { isUnlocked = true },
+                                onError = { }
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("biometric_unlock_button")
+                ) {
+                    Text(strings.extra.unlockButton)
+                }
+            }
+        }
+        return
+    }
+
+    // Manual JSON Backup Export / Restore launchers (offline, zero account needed)
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportBackupToUri(uri)
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importBackupFromUri(uri)
+    }
+
+    // AI Chat Attachment launchers
+    val attachChatDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.attachDocumentToAiChat(uri)
+    }
+
+    val attachChatImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.attachImageToAiChat(uri)
+    }
+
+    // Runtime notification permission for background TTS playback on Android 13+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* playback still runs cleanly whether granted or denied */ }
 
     // Zero-permission SAF Multi-Document Picker (PDF, EPUB, DOCX, TXT, MD)
     val openDocumentLauncher = rememberLauncherForActivityResult(
@@ -474,8 +709,26 @@ private fun MulakhisApp(
                             viewModel.resummarizeSameScope(style, len, extra, targetUnit, targetValue, mode)
                         },
                         onOpenChat = { viewModel.openChat() },
+                        onOpenStudyTools = {
+                            studyInitialTab = StudyToolTab.FLASHCARDS
+                            viewModel.clearStudyToolsCache()
+                            showStudyToolsSheet = true
+                        },
+                        onOpenNotes = { showNotesSheet = true },
+                        onOpenSpeedReader = { showSpeedReaderSheet = true },
+                        onOpenRewriteLevel = {
+                            viewModel.clearRewriteState()
+                            rewriteLevel = ReadingLevel.SIMPLE
+                            showRewriteSheet = true
+                            viewModel.rewriteActiveSummary(ReadingLevel.SIMPLE)
+                        },
                         ttsState = ttsState,
                         onReadAloud = {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                runCatching {
+                                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
                             viewModel.startReadAloud(activeResult.documentTitle, activeResult.markdownContent)
                             showAudioSheet = true
                         },
@@ -534,6 +787,7 @@ private fun MulakhisApp(
                                 )
                             },
                             onPasteText = { title, body -> viewModel.handleDirectText(title, body) },
+                            onOpenRecorder = { showRecorderSheet = true },
                             onLoadSample = { sampleId -> viewModel.loadSampleBook(sampleId) },
                             onToggleDocumentActive = { docId -> viewModel.toggleDocumentActive(docId) },
                             onRemoveDocument = { docId -> viewModel.removeDocument(docId) },
@@ -685,6 +939,14 @@ private fun MulakhisApp(
                                 )
                             },
                             onDeleteSummary = { viewModel.deleteSavedSummary(it) },
+                            onUpdateOrganization = { id, folder, tags -> viewModel.updateSummaryOrganization(id, folder, tags) },
+                            onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
+                            onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            studyStats = studyStats,
+                            trashCount = trashedSummaries.size + trashedAiChats.size,
+                            onOpenGlobalSearch = { showGlobalSearchSheet = true },
+                            onOpenTrash = { showTrashSheet = true },
+                            onSynthesizeSelected = { selected -> viewModel.synthesizeSelectedSummaries(selected) },
                             onGoToSummarize = { viewModel.selectTab(AppTab.SUMMARIZE) },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -707,6 +969,10 @@ private fun MulakhisApp(
                                     onUpdateFontSize = { viewModel.updateFontSize(it) },
                                     onUpdateFormatConfig = { viewModel.updateFormatConfig(it) },
                                     onUpdateLanguage = { viewModel.updateLanguage(it) },
+                                    onUpdateSearchSpeedMode = { viewModel.updateSearchSpeedMode(it) },
+                                    onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
+                                    onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                    onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
                                     onTestConnection = { viewModel.testConnection() },
                                     onClearAllKeys = { viewModel.clearAllApiKeys() },
                                     showHeader = true,
@@ -746,6 +1012,10 @@ private fun MulakhisApp(
                 onUpdateFontSize = { viewModel.updateFontSize(it) },
                 onUpdateFormatConfig = { viewModel.updateFormatConfig(it) },
                 onUpdateLanguage = { viewModel.updateLanguage(it) },
+                onUpdateSearchSpeedMode = { viewModel.updateSearchSpeedMode(it) },
+                onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
+                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
                 onTestConnection = { viewModel.testConnection() },
                 onClearAllKeys = { viewModel.clearAllApiKeys() },
                 showHeader = true,
@@ -758,7 +1028,7 @@ private fun MulakhisApp(
         }
     }
 
-    // Standalone Gemini AI Chatbot Sheet (Talk + Live Web Search)
+    // Standalone Gemini AI Chatbot Sheet (Talk + Live Web Search + Saved History + Attachments + Voice)
     if (state.showAiChatSheet) {
         AiChatBotSheet(
             messages = state.aiChatMessages,
@@ -781,8 +1051,215 @@ private fun MulakhisApp(
                 }
             },
             onClearChat = { viewModel.clearAiChat() },
+            savedSessions = savedAiChats,
+            activeSessionId = state.activeAiChatSessionId,
+            onOpenSession = { session -> viewModel.openSavedAiChat(session) },
+            onDeleteSession = { id -> viewModel.deleteSavedAiChat(id) },
+            onClearAllSessions = { viewModel.clearAllSavedAiChats() },
+            onTogglePinSession = { id, pinned -> viewModel.togglePinAiChat(id, pinned) },
+            onRenameSession = { id, title -> viewModel.renameAiChat(id, title) },
+            onExportChat = {
+                pendingExportText = viewModel.exportAiChatMarkdown()
+                exportMdLauncher.launch("ai_chat_conversation.md")
+            },
+            onRegenerateLast = { viewModel.regenerateLastAiChatMessage() },
+            pendingAttachment = state.pendingChatAttachment,
+            isExtractingAttachment = state.isExtractingChatAttachment,
+            onAttachImage = {
+                attachChatImageLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onAttachDocument = {
+                attachChatDocLauncher.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "application/epub+zip",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "text/plain",
+                        "text/markdown"
+                    )
+                )
+            },
+            onClearAttachment = { viewModel.clearChatAttachment() },
+            onOpenPrompts = { showPromptsSheet = true },
+            onOpenCitations = { srcs -> citationsTarget = srcs },
             onDeepResearchTopic = { topic -> viewModel.deepResearchFromChat(topic) },
             onDismiss = { viewModel.closeAiChat() }
+        )
+    }
+
+    // Study Tools Sheet (Flashcards, Quiz, Mind Map, Compare)
+    val studyResult = state.activeResult
+    if (showStudyToolsSheet && studyResult != null) {
+        val otherSummaries = remember(savedSummaries, studyResult.localId) {
+            savedSummaries.filter { it.id != studyResult.localId }
+        }
+        val studyKey = remember(studyResult.localId, studyResult.documentTitle) {
+            studyResult.localId?.toString() ?: studyResult.documentTitle.take(64)
+        }
+        StudyToolsSheet(
+            initialTab = studyInitialTab,
+            summaryTitle = studyResult.documentTitle,
+            flashcards = state.studyFlashcards,
+            quizQuestions = state.studyQuiz,
+            mindMap = state.studyMindMap,
+            glossaryEntries = state.studyGlossary,
+            dueFlashcardsCount = dueFlashcardsCount,
+            comparisonMarkdown = state.studyComparisonMarkdown,
+            otherSummaries = otherSummaries,
+            isLoading = state.isStudyToolLoading,
+            errorMessage = state.studyToolError,
+            fontSizeSp = state.settings.summaryFontSizeSp,
+            onSelectTab = { studyInitialTab = it },
+            onGenerateFlashcards = {
+                viewModel.generateFlashcards(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateQuiz = {
+                viewModel.generateQuiz(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateMindMap = {
+                viewModel.generateMindMap(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateGlossary = {
+                viewModel.generateGlossary(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onCompareWith = { other ->
+                viewModel.compareActiveWith(studyResult.documentTitle, studyResult.markdownContent, other)
+            },
+            onSaveFlashcardsToDeck = { cards ->
+                viewModel.saveFlashcardsToDeck(studyKey, cards)
+            },
+            onRateFlashcard = { card, q ->
+                viewModel.rateFlashcard(studyKey, card, q)
+            },
+            onExportAnkiCsv = { cards ->
+                pendingAnkiCards = cards
+                pendingAnkiDeckTag = studyResult.documentTitle.take(30)
+                exportAnkiLauncher.launch("flashcards_anki.csv")
+            },
+            onQuizCompleted = { ok, total ->
+                viewModel.recordQuizCompleted(ok, total)
+            },
+            onDismiss = { showStudyToolsSheet = false }
+        )
+    }
+
+    // Speed Reader Sheet (Bionic & RSVP)
+    val speedTarget = state.activeResult
+    if (showSpeedReaderSheet && speedTarget != null) {
+        SpeedReaderSheet(
+            title = speedTarget.documentTitle,
+            markdownText = speedTarget.markdownContent,
+            onDismiss = { showSpeedReaderSheet = false }
+        )
+    }
+
+    // Reading Level Rewrite Sheet (Simple / Standard / Academic)
+    if (showRewriteSheet && state.activeResult != null) {
+        RewriteLevelSheet(
+            currentLevel = rewriteLevel,
+            rewrittenMarkdown = state.rewriteMarkdown,
+            isLoading = state.isRewritingLevel,
+            errorMessage = state.rewriteError,
+            onSelectLevel = { level ->
+                rewriteLevel = level
+                viewModel.rewriteActiveSummary(level)
+            },
+            onCopy = { text ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Rewritten Summary", text))
+                coroutineScope.launch { snackbarHostState.showSnackbar(strings.copiedOk) }
+            },
+            onSaveCopy = { level, md ->
+                viewModel.saveRewrittenSummaryCopy(level, md)
+                showRewriteSheet = false
+            },
+            onDismiss = { showRewriteSheet = false }
+        )
+    }
+
+    // Global Search Sheet (Unified across summaries, chats, highlights)
+    if (showGlobalSearchSheet) {
+        GlobalSearchSheet(
+            summaries = savedSummaries,
+            chats = savedAiChats,
+            highlights = allHighlights,
+            onOpenSummary = { viewModel.openSavedSummary(it) },
+            onOpenChat = {
+                viewModel.openSavedAiChat(it)
+                viewModel.openAiChat()
+            },
+            onDismiss = { showGlobalSearchSheet = false }
+        )
+    }
+
+    // Trash / Undo Delete Sheet (30-day recovery)
+    if (showTrashSheet) {
+        TrashSheet(
+            trashedSummaries = trashedSummaries,
+            trashedChats = trashedAiChats,
+            onRestoreSummary = { viewModel.restoreSummaryFromTrash(it) },
+            onDeleteSummaryForever = { viewModel.deleteSummaryForever(it) },
+            onRestoreChat = { viewModel.restoreAiChatFromTrash(it) },
+            onDeleteChatForever = { viewModel.deleteAiChatForever(it) },
+            onEmptyTrash = { viewModel.emptyTrash() },
+            onDismiss = { showTrashSheet = false }
+        )
+    }
+
+    // Saved Prompts Sheet (Custom reusable AI instructions)
+    if (showPromptsSheet) {
+        SavedPromptsSheet(
+            prompts = savedPrompts,
+            onApplyPrompt = { promptText -> viewModel.updateAiChatInput(promptText) },
+            onAddPrompt = { t, b -> viewModel.addSavedPrompt(t, b) },
+            onDeletePrompt = { id -> viewModel.deleteSavedPrompt(id) },
+            onDismiss = { showPromptsSheet = false }
+        )
+    }
+
+    // Academic Citations Sheet (APA / MLA / IEEE)
+    val citeSources = citationsTarget
+    if (citeSources != null) {
+        CitationsSheet(
+            sources = citeSources,
+            onCopy = { formatted ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Citations", formatted))
+                citationsTarget = null
+                coroutineScope.launch { snackbarHostState.showSnackbar(strings.copiedOk) }
+            },
+            onDismiss = { citationsTarget = null }
+        )
+    }
+
+    // Lecture Audio Recorder & Transcription Sheet
+    if (showRecorderSheet) {
+        LectureRecorderSheet(
+            isTranscribing = state.isTranscribingLecture,
+            errorMessage = state.lectureError,
+            onRecordedAudioReady = { bytes ->
+                viewModel.transcribeRecordedLecture(bytes)
+            },
+            onDismiss = { showRecorderSheet = false }
+        )
+    }
+
+    // Highlights & Personal Notes Sheet
+    val notesResult = state.activeResult
+    if (showNotesSheet && notesResult != null) {
+        val summaryKey = remember(notesResult.localId, notesResult.documentTitle) {
+            notesResult.localId?.toString() ?: notesResult.documentTitle.take(64)
+        }
+        val highlights by remember(summaryKey) {
+            viewModel.observeHighlights(summaryKey)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+        HighlightsNotesSheet(
+            highlights = highlights,
+            onAddHighlight = { excerpt, note -> viewModel.addHighlight(summaryKey, excerpt, note) },
+            onDeleteHighlight = { id -> viewModel.deleteHighlight(id) },
+            onDismiss = { showNotesSheet = false }
         )
     }
 

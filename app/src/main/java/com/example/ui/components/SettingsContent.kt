@@ -98,6 +98,10 @@ fun SettingsContent(
     onUpdateFontSize: (Float) -> Unit,
     onUpdateFormatConfig: (SummaryFormatConfig) -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
+    onUpdateSearchSpeedMode: (com.example.data.model.SearchSpeedMode) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onToggleBiometricLock: (Boolean) -> Unit = {},
     onTestConnection: () -> Unit,
     onClearAllKeys: () -> Unit,
     showHeader: Boolean = true,
@@ -244,6 +248,151 @@ fun SettingsContent(
                 onSelectLanguage = onUpdateLanguage,
                 onDismiss = { showLanguagePicker = false }
             )
+        }
+
+        // Search Speed & Data Mode Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.speedModeTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val fastSelected = settings.searchSpeedMode == com.example.data.model.SearchSpeedMode.FAST
+                    FilterChip(
+                        selected = fastSelected,
+                        onClick = { onUpdateSearchSpeedMode(com.example.data.model.SearchSpeedMode.FAST) },
+                        label = { Text(strings.speedModeFast, maxLines = 1) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("speed_mode_fast_chip")
+                    )
+                    FilterChip(
+                        selected = !fastSelected,
+                        onClick = { onUpdateSearchSpeedMode(com.example.data.model.SearchSpeedMode.THOROUGH) },
+                        label = { Text(strings.speedModeThorough, maxLines = 1) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("speed_mode_thorough_chip")
+                    )
+                }
+                Text(
+                    text = if (settings.searchSpeedMode == com.example.data.model.SearchSpeedMode.FAST) {
+                        strings.speedModeFastDesc
+                    } else {
+                        strings.speedModeThoroughDesc
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Manual Local Backup & Restore Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.backupSectionTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = strings.backupSectionDesc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onExportBackup,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_export_backup_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.backupExportBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackup,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settings_import_backup_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.backupImportBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // Biometric App Lock Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = strings.extra.biometricTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = strings.extra.biometricDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = settings.biometricLockEnabled,
+                    onCheckedChange = { enabled ->
+                        if (!enabled || com.example.security.BiometricLockHelper.isDeviceAuthAvailable(context)) {
+                            onToggleBiometricLock(enabled)
+                        } else {
+                            android.widget.Toast.makeText(
+                                context,
+                                strings.extra.biometricUnavailable,
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_biometric_lock_switch")
+                )
+            }
         }
 
         // Appearance & Night Reading Mode Card

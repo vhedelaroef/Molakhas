@@ -5,6 +5,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -332,6 +333,7 @@ object SearchEngineHelper {
         desiredCount: Int = 14,
         preferredLangCode: String = "ar",
         strictVerifiedOnly: Boolean = false,
+        fastMode: Boolean = false,
         fetcher: (url: String, headers: Map<String, String>) -> String?
     ): List<RawSearchResult> {
         val safePage = page.coerceAtLeast(1)
@@ -344,18 +346,20 @@ object SearchEngineHelper {
 
         val tasks = mutableListOf<Pair<EngineKind, () -> List<RawSearchResult>>>()
         val ddgHeaders = commonHeaders + ("Referer" to "https://duckduckgo.com/")
-        tasks.add(EngineKind.DDG_HTML to { searchDuckDuckGoHtml(query, safePage, ddgHeaders, fetcher) })
         tasks.add(EngineKind.BING_WEB to { searchBing(query, safePage, profile.isArabic, commonHeaders, fetcher) })
-        tasks.add(EngineKind.BRAVE_WEB to { searchBraveHtml(query, safePage, commonHeaders, fetcher) })
-        tasks.add(EngineKind.YAHOO_WEB to { searchYahoo(query, safePage, commonHeaders, fetcher) })
-        tasks.add(EngineKind.DDG_LITE to { searchDuckDuckGoLite(query, safePage, ddgHeaders, fetcher) })
-        tasks.add(EngineKind.MOJEEK_WEB to { searchMojeek(query, safePage, commonHeaders, fetcher) })
+        tasks.add(EngineKind.DDG_HTML to { searchDuckDuckGoHtml(query, safePage, ddgHeaders, fetcher) })
+        if (!fastMode) {
+            tasks.add(EngineKind.BRAVE_WEB to { searchBraveHtml(query, safePage, commonHeaders, fetcher) })
+            tasks.add(EngineKind.YAHOO_WEB to { searchYahoo(query, safePage, commonHeaders, fetcher) })
+            tasks.add(EngineKind.DDG_LITE to { searchDuckDuckGoLite(query, safePage, ddgHeaders, fetcher) })
+            tasks.add(EngineKind.MOJEEK_WEB to { searchMojeek(query, safePage, commonHeaders, fetcher) })
+        }
 
         if (profile.requiredHost == null) {
             val wikiQuery = profile.keywords.joinToString(" ").ifBlank { query }
             tasks.add(EngineKind.WIKIPEDIA to {
                 val primary = searchWikipediaApi(wikiQuery, safePage, wikiLang, fetcher).take(3)
-                if (wikiLang != "en" && safePage == 1 && !profile.isArabic) {
+                if (!fastMode && wikiLang != "en" && safePage == 1 && !profile.isArabic) {
                     (primary + searchWikipediaApi(wikiQuery, safePage, "en", fetcher).take(2)).distinctBy { it.url }
                 } else {
                     primary
@@ -364,34 +368,52 @@ object SearchEngineHelper {
             val academicQuery = buildAcademicQuery(query, profile)
             if (academicQuery.isNotBlank()) {
                 tasks.add(EngineKind.OPENALEX to { searchOpenAlex(academicQuery, safePage, fetcher) })
-                tasks.add(EngineKind.CROSSREF to { searchCrossref(academicQuery, safePage, fetcher) })
-                if (!profile.isArabic) {
-                    tasks.add(EngineKind.ARXIV to { searchArxiv(academicQuery, safePage, fetcher) })
+                if (!fastMode) {
+                    tasks.add(EngineKind.CROSSREF to { searchCrossref(academicQuery, safePage, fetcher) })
+                    if (!profile.isArabic) {
+                        tasks.add(EngineKind.ARXIV to { searchArxiv(academicQuery, safePage, fetcher) })
+                    }
                 }
             }
-            tasks.add(EngineKind.BING_NEWS to { searchBingNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+            if (!fastMode) {
+                tasks.add(EngineKind.BING_NEWS to { searchBingNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
+            }
         }
         if (!strictVerifiedOnly || profile.isNewsIntent) {
             tasks.add(EngineKind.GOOGLE_NEWS to { searchGoogleNewsRss(query, safePage, profile.isArabic, commonHeaders, fetcher) })
         }
 
-        val executor = Executors.newFixedThreadPool(minOf(8, tasks.size.coerceAtLeast(1)))
+        val poolSize = if (fastMode) minOf(6, tasks.size.coerceAtLeast(1)) else minOf(8, tasks.size.coerceAtLeast(1))
+        val executor = Executors.newFixedThreadPool(poolSize)
         val engineResults: List<Pair<EngineKind, List<RawSearchResult>>> = try {
-            val futures: List<Pair<EngineKind, Future<List<RawSearchResult>>>> = tasks.map { (kind, task) ->
-                kind to executor.submit(Callable { runCatching { task() }.getOrDefault(emptyList()) })
+            val completion = ExecutorCompletionService<Pair<EngineKind, List<RawSearchResult>>>(executor)
+            val futures = tasks.map { (kind, task) ->
+                completion.submit(Callable { kind to runCatching { task() }.getOrDefault(emptyList()) })
             }
             val collected = mutableListOf<Pair<EngineKind, List<RawSearchResult>>>()
-            val deadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-            for ((kind, future) in futures) {
-                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()).coerceIn(120L, 11_000L)
-                val items = runCatching {
-                    future.get(remainingMs, TimeUnit.MILLISECONDS)
-                }.getOrElse {
-                    future.cancel(true)
-                    emptyList()
+            var totalRaw = 0
+            val startNs = System.nanoTime()
+            val maxWaitSec = if (fastMode) 3_500L else 12_000L
+            val deadlineNs = startNs + TimeUnit.MILLISECONDS.toNanos(maxWaitSec)
+            var received = 0
+            while (received < futures.size) {
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime())
+                if (remainingMs <= 0L) break
+                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+                // Early exit in fastMode as soon as enough results arrive from fast engines.
+                if (fastMode && received >= 2 && totalRaw >= 6 && elapsedMs >= 1_200L) break
+                if (fastMode && received >= 1 && totalRaw >= 8 && elapsedMs >= 1_800L) break
+                val done = runCatching {
+                    completion.poll(remainingMs, TimeUnit.MILLISECONDS)
+                }.getOrNull() ?: break
+                received++
+                val pair = runCatching { done.get() }.getOrNull()
+                if (pair != null) {
+                    collected.add(pair)
+                    totalRaw += pair.second.size
                 }
-                collected.add(kind to items)
             }
+            futures.forEach { if (!it.isDone) it.cancel(true) }
             collected
         } finally {
             executor.shutdownNow()

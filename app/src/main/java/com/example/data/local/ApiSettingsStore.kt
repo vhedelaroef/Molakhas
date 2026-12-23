@@ -9,6 +9,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.GeminiVoice
 import com.example.data.model.ProviderConfig
 import com.example.data.model.ReadingTheme
+import com.example.data.model.SearchSpeedMode
 import com.example.data.model.SummaryFontFamily
 import com.example.data.model.SummaryFormatConfig
 import com.example.data.model.SummaryTextAlign
@@ -97,6 +98,13 @@ class ApiSettingsStore(context: Context) {
             speed = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.25f, 5.0f)
         )
 
+        val searchSpeedMode = runCatching {
+            SearchSpeedMode.valueOf(
+                prefs.getString(KEY_SEARCH_SPEED_MODE, SearchSpeedMode.FAST.name)
+                    ?: SearchSpeedMode.FAST.name
+            )
+        }.getOrDefault(SearchSpeedMode.FAST)
+
         return ApiSettings(
             activeProvider = activeProvider,
             configs = configs,
@@ -105,7 +113,9 @@ class ApiSettingsStore(context: Context) {
             summaryFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 15.5f).coerceIn(12f, 30f),
             appLanguage = appLanguage,
             formatConfig = formatConfig,
-            ttsSettings = ttsSettings
+            ttsSettings = ttsSettings,
+            searchSpeedMode = searchSpeedMode,
+            biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK_ENABLED, false)
         )
     }
 
@@ -134,6 +144,8 @@ class ApiSettingsStore(context: Context) {
             putString(KEY_TTS_ENGINE, settings.ttsSettings.engine.name)
             putString(KEY_TTS_VOICE, settings.ttsSettings.voice.name)
             putFloat(KEY_TTS_SPEED, settings.ttsSettings.speed.coerceIn(0.25f, 5.0f))
+            putString(KEY_SEARCH_SPEED_MODE, settings.searchSpeedMode.name)
+            putBoolean(KEY_BIOMETRIC_LOCK_ENABLED, settings.biometricLockEnabled)
             apply()
         }
     }
@@ -171,5 +183,7 @@ class ApiSettingsStore(context: Context) {
         private const val KEY_TTS_ENGINE = "tts_engine"
         private const val KEY_TTS_VOICE = "tts_voice"
         private const val KEY_TTS_SPEED = "tts_speed"
+        private const val KEY_SEARCH_SPEED_MODE = "search_speed_mode"
+        private const val KEY_BIOMETRIC_LOCK_ENABLED = "biometric_lock_enabled"
     }
 }

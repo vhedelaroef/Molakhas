@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.mulakhis.kqvtrm"
     minSdk = 24
     targetSdk = 37
-    versionCode = 10
-    versionName = "3.9"
+    versionCode = 11
+    versionName = "4.0"
 
     val usePlayIntegrity = System.getenv("USE_PLAY_INTEGRITY_APP_CHECK")?.lowercase() == "true"
     buildConfigField("boolean", "USE_PLAY_INTEGRITY_APP_CHECK", usePlayIntegrity.toString())

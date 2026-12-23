@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
@@ -128,6 +129,7 @@ fun HomeScreen(
     onPickFile: () -> Unit,
     onPickImage: () -> Unit,
     onPasteText: (title: String, body: String) -> Unit,
+    onOpenRecorder: () -> Unit = {},
     onLoadSample: (String) -> Unit,
     onToggleDocumentActive: (String) -> Unit,
     onRemoveDocument: (String) -> Unit,
@@ -185,6 +187,7 @@ fun HomeScreen(
                     onPickFile = onPickFile,
                     onPickImage = onPickImage,
                     onOpenPaste = { showPasteDialog = true },
+                    onOpenRecorder = onOpenRecorder,
                     onLoadSample = onLoadSample
                 )
             }
@@ -521,6 +524,7 @@ private fun UploadActionsCard(
     onPickFile: () -> Unit,
     onPickImage: () -> Unit,
     onOpenPaste: () -> Unit,
+    onOpenRecorder: () -> Unit,
     onLoadSample: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -617,6 +621,26 @@ private fun UploadActionsCard(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(strings.pasteTextLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
+
+        OutlinedButton(
+            onClick = onOpenRecorder,
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("lecture_recorder_button"),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Icon(
+                imageVector = androidx.compose.material.icons.Icons.Rounded.Mic,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(strings.extra.recorderTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         // Quick clearly-labeled demo books for instant preview testing (no upload required)

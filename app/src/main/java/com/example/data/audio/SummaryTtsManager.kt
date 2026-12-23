@@ -97,6 +97,28 @@ class SummaryTtsManager(
     private var deviceTts: TextToSpeech? = null
     private var deviceTtsReady = false
 
+    init {
+        TtsPlaybackService.onToggleCallback = { scope.launch { togglePlayPause() } }
+        TtsPlaybackService.onNextCallback = { scope.launch { skipNext() } }
+        TtsPlaybackService.onPrevCallback = { scope.launch { skipPrevious() } }
+        TtsPlaybackService.onStopCallback = { scope.launch { stop() } }
+    }
+
+    private fun syncNotification(isPlaying: Boolean) {
+        val st = _state.value
+        if (!st.isActive) {
+            TtsPlaybackService.stop(appContext)
+            return
+        }
+        val subtitle = "${st.currentChunkIndex + 1}/${st.totalChunks.coerceAtLeast(1)}"
+        TtsPlaybackService.startOrUpdate(
+            context = appContext,
+            title = st.activeTitle,
+            subtitle = subtitle,
+            isPlaying = isPlaying
+        )
+    }
+
     fun applySettings(settings: ApiSettings) {
         currentSettings = settings
         _state.update {
@@ -137,6 +159,7 @@ class SummaryTtsManager(
             )
         }
         playFromChunk(0, startOffsetSamples = 0)
+        syncNotification(isPlaying = true)
     }
 
     fun togglePlayPause() {
@@ -148,9 +171,11 @@ class SummaryTtsManager(
         } else if (st.errorMessage != null) {
             _state.update { it.copy(errorMessage = null) }
             playFromChunk(st.currentChunkIndex, startOffsetSamples = 0)
+            syncNotification(isPlaying = true)
         } else {
             isPausedFlag = false
             playFromChunk(st.currentChunkIndex, startOffsetSamples = pausedSampleOffset)
+            syncNotification(isPlaying = true)
         }
     }
 
@@ -161,10 +186,12 @@ class SummaryTtsManager(
         releaseActiveTrack()
         runCatching { deviceTts?.stop() }
         _state.update { it.copy(isPlaying = false, isLoading = false) }
+        syncNotification(isPlaying = false)
     }
 
     fun stop() {
         stopInternal(clearActive = true)
+        TtsPlaybackService.stop(appContext)
     }
 
     fun skipNext() {
@@ -413,6 +440,26 @@ class SummaryTtsManager(
             AppLanguage.TL -> "fil-PH"
             AppLanguage.BN -> "bn-BD"
             AppLanguage.SW -> "sw-KE"
+            AppLanguage.AZ -> "az-AZ"
+            AppLanguage.KK -> "kk-KZ"
+            AppLanguage.UZ -> "uz-UZ"
+            AppLanguage.KA -> "ka-GE"
+            AppLanguage.HY -> "hy-AM"
+            AppLanguage.SQ -> "sq-AL"
+            AppLanguage.MK -> "mk-MK"
+            AppLanguage.SL -> "sl-SI"
+            AppLanguage.SK -> "sk-SK"
+            AppLanguage.ET -> "et-EE"
+            AppLanguage.LV -> "lv-LV"
+            AppLanguage.LT -> "lt-LT"
+            AppLanguage.IS -> "is-IS"
+            AppLanguage.CA -> "ca-ES"
+            AppLanguage.GL -> "gl-ES"
+            AppLanguage.EU -> "eu-ES"
+            AppLanguage.TA -> "ta-IN"
+            AppLanguage.TE -> "te-IN"
+            AppLanguage.ML -> "ml-IN"
+            AppLanguage.AM -> "am-ET"
         }
 
         val savedGeminiKey = currentSettings.configs[AiProviderType.GEMINI]?.apiKey.orEmpty()
@@ -725,6 +772,26 @@ class SummaryTtsManager(
             AppLanguage.TL -> Locale.forLanguageTag("fil-PH")
             AppLanguage.BN -> Locale.forLanguageTag("bn-BD")
             AppLanguage.SW -> Locale.forLanguageTag("sw-KE")
+            AppLanguage.AZ -> Locale.forLanguageTag("az-AZ")
+            AppLanguage.KK -> Locale.forLanguageTag("kk-KZ")
+            AppLanguage.UZ -> Locale.forLanguageTag("uz-UZ")
+            AppLanguage.KA -> Locale.forLanguageTag("ka-GE")
+            AppLanguage.HY -> Locale.forLanguageTag("hy-AM")
+            AppLanguage.SQ -> Locale.forLanguageTag("sq-AL")
+            AppLanguage.MK -> Locale.forLanguageTag("mk-MK")
+            AppLanguage.SL -> Locale.forLanguageTag("sl-SI")
+            AppLanguage.SK -> Locale.forLanguageTag("sk-SK")
+            AppLanguage.ET -> Locale.forLanguageTag("et-EE")
+            AppLanguage.LV -> Locale.forLanguageTag("lv-LV")
+            AppLanguage.LT -> Locale.forLanguageTag("lt-LT")
+            AppLanguage.IS -> Locale.forLanguageTag("is-IS")
+            AppLanguage.CA -> Locale.forLanguageTag("ca-ES")
+            AppLanguage.GL -> Locale.forLanguageTag("gl-ES")
+            AppLanguage.EU -> Locale.forLanguageTag("eu-ES")
+            AppLanguage.TA -> Locale.forLanguageTag("ta-IN")
+            AppLanguage.TE -> Locale.forLanguageTag("te-IN")
+            AppLanguage.ML -> Locale.forLanguageTag("ml-IN")
+            AppLanguage.AM -> Locale.forLanguageTag("am-ET")
         }
         val res = tts.setLanguage(locale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {

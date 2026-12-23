@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -1139,7 +1139,7 @@ private fun TrustTierGroupHeader(
 private fun trustTierIcon(tier: SourceTrustTier) = when (tier) {
     SourceTrustTier.VERIFIED_ACADEMIC -> Icons.Rounded.School
     SourceTrustTier.VERIFIED_OFFICIAL -> Icons.Rounded.VerifiedUser
-    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> Icons.Rounded.MenuBook
+    SourceTrustTier.TRUSTED_ENCYCLOPEDIA -> Icons.AutoMirrored.Rounded.MenuBook
     SourceTrustTier.REPUTABLE_MEDIA -> Icons.Rounded.Newspaper
     SourceTrustTier.GENERAL_WEB -> Icons.Rounded.Public
 }

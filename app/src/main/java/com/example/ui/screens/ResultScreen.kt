@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forum
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -98,6 +100,10 @@ fun ResultScreen(
     onResetFormat: () -> Unit,
     onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String, OutputMode) -> Unit,
     onOpenChat: () -> Unit,
+    onOpenStudyTools: () -> Unit = {},
+    onOpenNotes: () -> Unit = {},
+    onOpenSpeedReader: () -> Unit = {},
+    onOpenRewriteLevel: () -> Unit = {},
     ttsState: TtsUiState,
     onReadAloud: () -> Unit,
     onToggleTtsPlayPause: () -> Unit,
@@ -343,6 +349,52 @@ fun ResultScreen(
                                 Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.chatButton)
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenStudyTools,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_study_tools_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(Icons.Rounded.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.studyToolsTitle, color = MaterialTheme.colorScheme.primary)
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenNotes,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_notes_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+                            ) {
+                                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.notesSheetTitle, color = MaterialTheme.colorScheme.secondary)
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenSpeedReader,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_speed_reader_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.extra.speedReaderTitle)
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenRewriteLevel,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_rewrite_level_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.extra.rewriteLevelTitle)
                             }
 
                             Button(

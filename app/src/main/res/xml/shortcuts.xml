@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_edit"
+        android:shortcutId="new_summary"
+        android:shortcutShortLabel="@string/shortcut_new_summary">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.mulakhis.kqvtrm">
+            <extra
+                android:name="extra_launch_action"
+                android:value="open_summarize" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@android:drawable/ic_dialog_info"
+        android:shortcutId="ai_chat"
+        android:shortcutShortLabel="@string/shortcut_ai_chat">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.mulakhis.kqvtrm">
+            <extra
+                android:name="extra_launch_action"
+                android:value="open_ai_chat" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_agenda"
+        android:shortcutId="study_flashcards"
+        android:shortcutShortLabel="@string/shortcut_flashcards">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.mulakhis.kqvtrm">
+            <extra
+                android:name="extra_launch_action"
+                android:value="open_library" />
+        </intent>
+    </shortcut>
+</shortcuts>

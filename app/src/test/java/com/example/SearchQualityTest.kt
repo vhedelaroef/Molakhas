@@ -441,10 +441,10 @@ class SearchQualityTest {
     }
 
     @Test
-    fun all_38_languages_have_unique_codes_rtl_flags_and_valid_strings() {
+    fun all_58_languages_have_unique_codes_rtl_flags_and_valid_strings() {
         val langs = com.example.data.model.AppLanguage.entries
-        assertEquals(38, langs.size)
-        assertEquals(38, langs.map { it.code }.toSet().size)
+        assertEquals(58, langs.size)
+        assertEquals(58, langs.map { it.code }.toSet().size)
 
         val expectedRtl = setOf(
             com.example.data.model.AppLanguage.AR,
@@ -462,7 +462,181 @@ class SearchQualityTest {
             assertTrue("Blank tierWeb for $lang", s.research.tierWeb.isNotBlank())
             assertTrue("Blank groupedByTrustHint for $lang", s.research.groupedByTrustHint.isNotBlank())
             assertTrue("Blank aiChat title for $lang", s.aiChat.assistantTitle.isNotBlank())
+            assertTrue("Blank savedChatsTitle for $lang", s.aiChat.savedChatsTitle.isNotBlank())
         }
+    }
+
+    @Test
+    fun ai_chat_serializer_round_trips_messages_and_trust_tiers() {
+        val original = listOf(
+            com.example.data.model.AiChatMessage(
+                id = "u1",
+                isUser = true,
+                text = "What is quantum error correction?",
+                timestampMillis = 1_700_000_000_000L
+            ),
+            com.example.data.model.AiChatMessage(
+                id = "a1",
+                isUser = false,
+                text = "Surface codes protect logical qubits [1].",
+                timestampMillis = 1_700_000_001_500L,
+                usedWebSearch = true,
+                sources = listOf(
+                    com.example.data.model.AiChatSourceRef(
+                        index = 1,
+                        title = "Quantum Error Correction Review",
+                        url = "https://arxiv.org/abs/2501.12345",
+                        domain = "arxiv.org",
+                        snippet = "Peer-reviewed survey on surface codes.",
+                        trustTier = com.example.data.model.SourceTrustTier.VERIFIED_ACADEMIC
+                    )
+                )
+            )
+        )
+
+        val encoded = com.example.data.local.AiChatSerializer.encode(original)
+        val decoded = com.example.data.local.AiChatSerializer.decode(encoded)
+
+        assertEquals(2, decoded.size)
+        assertEquals(original[0].text, decoded[0].text)
+        assertTrue(decoded[0].isUser)
+        assertTrue(decoded[1].usedWebSearch)
+        assertEquals(1, decoded[1].sources.size)
+        assertEquals(
+            com.example.data.model.SourceTrustTier.VERIFIED_ACADEMIC,
+            decoded[1].sources[0].trustTier
+        )
+        assertEquals("https://arxiv.org/abs/2501.12345", decoded[1].sources[0].url)
+    }
+
+    @Test
+    fun study_tools_parsers_extract_flashcards_quiz_and_mind_map() {
+        val flashcardsRaw = """
+            ```json
+            [
+              {"front": "What is Coroutines?", "back": "Lightweight concurrency framework in Kotlin."},
+              {"front": "", "back": "Should be skipped"},
+              {"front": "What is Room?", "back": "SQLite abstraction layer for Android."}
+            ]
+            ```
+        """.trimIndent()
+        val cards = com.example.data.ai.StudyToolsService.parseFlashcards(flashcardsRaw)
+        assertEquals(2, cards.size)
+        assertEquals("What is Coroutines?", cards[0].front)
+        assertEquals("SQLite abstraction layer for Android.", cards[1].back)
+
+        val quizRaw = """
+            Here is your quiz:
+            [
+              {
+                "question": "Which class stores UI state in MVVM?",
+                "options": ["Activity", "ViewModel", "Manifest", "Resource"],
+                "correctIndex": 1,
+                "explanation": "ViewModel survives configuration changes."
+              },
+              {
+                "question": "Out of bounds index clamps safely",
+                "options": ["Yes", "No"],
+                "correctIndex": 99,
+                "explanation": "Clamped to lastIndex."
+              }
+            ]
+        """.trimIndent()
+        val quiz = com.example.data.ai.StudyToolsService.parseQuiz(quizRaw)
+        assertEquals(2, quiz.size)
+        assertEquals(1, quiz[0].correctIndex)
+        assertEquals("ViewModel survives configuration changes.", quiz[0].explanation)
+        assertEquals(1, quiz[1].correctIndex)
+
+        val mindMapRaw = """
+            ```json
+            {
+              "title": "Android Architecture",
+              "children": [
+                {"title": "UI Layer", "children": [{"title": "Jetpack Compose"}]},
+                {"title": "Data Layer", "children": [{"title": "Room DB"}]}
+              ]
+            }
+            ```
+        """.trimIndent()
+        val map = com.example.data.ai.StudyToolsService.parseMindMap(mindMapRaw, "Fallback")
+        assertEquals("Android Architecture", map.title)
+        assertEquals(2, map.children.size)
+        assertEquals("Jetpack Compose", map.children[0].children[0].title)
+        assertEquals("Room DB", map.children[1].children[0].title)
+
+        val fallback = com.example.data.ai.StudyToolsService.parseMindMap("not valid json", "Fallback Topic")
+        assertEquals("Fallback Topic", fallback.title)
+        assertTrue(fallback.children.isEmpty())
+    }
+
+    @Test
+    fun spaced_repetition_sm2_anki_csv_bibliography_and_glossary_work() {
+        // SM-2 progression & reset on "Again"
+        val now = 1_700_000_000_000L
+        val firstGood = com.example.data.export.SpacedRepetitionMath.computeNext(2.5f, 0, 0, 4, now)
+        assertEquals(1, firstGood.intervalDays)
+        assertEquals(1, firstGood.repetitions)
+        val secondGood = com.example.data.export.SpacedRepetitionMath.computeNext(
+            firstGood.easeFactor, firstGood.intervalDays, firstGood.repetitions, 4, now
+        )
+        assertEquals(6, secondGood.intervalDays)
+        assertEquals(2, secondGood.repetitions)
+        val resetAgain = com.example.data.export.SpacedRepetitionMath.computeNext(
+            secondGood.easeFactor, secondGood.intervalDays, secondGood.repetitions, 1, now
+        )
+        assertEquals(0, resetAgain.intervalDays)
+        assertEquals(0, resetAgain.repetitions)
+
+        // Anki CSV escaping
+        val csv = com.example.data.export.AnkiExporter.toCsv(
+            listOf(
+                com.example.data.model.FlashcardItem("What is \"MVVM\"?", "Model, View, ViewModel")
+            ),
+            "Android Study"
+        )
+        assertTrue(csv.contains("#separator:Comma"))
+        assertTrue(csv.contains("\"What is \"\"MVVM\"\"?\""))
+        assertTrue(csv.contains("\"Model, View, ViewModel\""))
+        assertTrue(csv.contains("Android_Study"))
+
+        // Bibliography formatting (APA / MLA / IEEE)
+        val src = listOf(
+            com.example.data.model.AiChatSourceRef(
+                index = 1,
+                title = "Deep Residual Learning",
+                url = "https://arxiv.org/abs/1512.03385",
+                domain = "arxiv.org",
+                trustTier = com.example.data.model.SourceTrustTier.VERIFIED_ACADEMIC
+            )
+        )
+        assertTrue(
+            com.example.data.export.BibliographyGenerator.format(src, com.example.data.model.BibliographyStyle.APA)
+                .contains("arxiv.org. (n.d.). Deep Residual Learning.")
+        )
+        assertTrue(
+            com.example.data.export.BibliographyGenerator.format(src, com.example.data.model.BibliographyStyle.MLA)
+                .contains("\"Deep Residual Learning.\" arxiv.org,")
+        )
+        assertTrue(
+            com.example.data.export.BibliographyGenerator.format(src, com.example.data.model.BibliographyStyle.IEEE)
+                .contains("[1] \"Deep Residual Learning,\" arxiv.org. [Online].")
+        )
+
+        // Glossary JSON parsing
+        val glossaryRaw = """
+            ```json
+            [
+              {"term": "Coroutines", "definition": "Structured asynchronous programming in Kotlin.", "category": "Concept"},
+              {"term": "1995", "definition": "Java release year.", "category": "Date"},
+              {"term": "", "definition": "Empty term ignored"}
+            ]
+            ```
+        """.trimIndent()
+        val entries = com.example.data.ai.StudyToolsService.parseGlossary(glossaryRaw)
+        assertEquals(2, entries.size)
+        assertEquals("Coroutines", entries[0].term)
+        assertEquals("Date", entries[1].category)
     }
 }
 

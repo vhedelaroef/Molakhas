@@ -43,7 +43,27 @@ enum class AppLanguage(
     MS("ms", "Bahasa Melayu", "Malay", false),
     TL("tl", "Tagalog", "Filipino (Tagalog)", false),
     BN("bn", "বাংলা", "Bengali", false),
-    SW("sw", "Kiswahili", "Swahili", false)
+    SW("sw", "Kiswahili", "Swahili", false),
+    AZ("az", "Azərbaycan", "Azerbaijani", false),
+    KK("kk", "Қазақша", "Kazakh", false),
+    UZ("uz", "Oʻzbekcha", "Uzbek", false),
+    KA("ka", "ქართული", "Georgian", false),
+    HY("hy", "Հայերեն", "Armenian", false),
+    SQ("sq", "Shqip", "Albanian", false),
+    MK("mk", "Македонски", "Macedonian", false),
+    SL("sl", "Slovenščina", "Slovenian", false),
+    SK("sk", "Slovenčina", "Slovak", false),
+    ET("et", "Eesti", "Estonian", false),
+    LV("lv", "Latviešu", "Latvian", false),
+    LT("lt", "Lietuvių", "Lithuanian", false),
+    IS("is", "Íslenska", "Icelandic", false),
+    CA("ca", "Català", "Catalan", false),
+    GL("gl", "Galego", "Galician", false),
+    EU("eu", "Euskara", "Basque", false),
+    TA("ta", "தமிழ்", "Tamil", false),
+    TE("te", "తెలుగు", "Telugu", false),
+    ML("ml", "മലയാളം", "Malayalam", false),
+    AM("am", "አማርኛ", "Amharic", false)
 }
 
 enum class AppTab(val labelAr: String) {
@@ -242,6 +262,11 @@ data class TtsUiState(
     val errorMessage: String? = null
 )
 
+enum class SearchSpeedMode {
+    FAST,
+    THOROUGH
+}
+
 data class ApiSettings(
     val activeProvider: AiProviderType = AiProviderType.BUILT_IN_GEMINI,
     val configs: Map<AiProviderType, ProviderConfig> = AiProviderType.entries.associateWith {
@@ -256,7 +281,9 @@ data class ApiSettings(
     val summaryFontSizeSp: Float = 15.5f,
     val appLanguage: AppLanguage = AppLanguage.AR,
     val formatConfig: SummaryFormatConfig = SummaryFormatConfig(),
-    val ttsSettings: TtsSettings = TtsSettings()
+    val ttsSettings: TtsSettings = TtsSettings(),
+    val searchSpeedMode: SearchSpeedMode = SearchSpeedMode.FAST,
+    val biometricLockEnabled: Boolean = false
 ) {
     val currentConfig: ProviderConfig
         get() = configs[activeProvider] ?: ProviderConfig(
@@ -624,5 +651,58 @@ data class AiChatMessage(
     val isError: Boolean = false,
     val usedWebSearch: Boolean = false,
     val sources: List<AiChatSourceRef> = emptyList()
+)
+
+data class ChatAttachment(
+    val name: String,
+    val isImage: Boolean,
+    val extractedText: String = "",
+    val imageBytes: ByteArray? = null
+)
+
+data class FlashcardItem(
+    val front: String,
+    val back: String
+)
+
+data class QuizQuestion(
+    val question: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String = ""
+)
+
+data class MindMapNode(
+    val title: String,
+    val children: List<MindMapNode> = emptyList()
+)
+
+enum class ReadingLevel {
+    SIMPLE,
+    STANDARD,
+    ACADEMIC
+}
+
+data class GlossaryEntry(
+    val term: String,
+    val definition: String,
+    val category: String = "Concept"
+)
+
+enum class BibliographyStyle(val label: String) {
+    APA("APA"),
+    MLA("MLA"),
+    IEEE("IEEE")
+}
+
+data class StudyStatsSnapshot(
+    val totalSummaries: Int = 0,
+    val totalWordsSummarized: Long = 0L,
+    val totalQuizzesTaken: Int = 0,
+    val averageQuizPercent: Int = 0,
+    val totalFlashcardsReviewed: Int = 0,
+    val dueFlashcardsCount: Int = 0,
+    val currentStreakDays: Int = 0,
+    val longestStreakDays: Int = 0
 )
 

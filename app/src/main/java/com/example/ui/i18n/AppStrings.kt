@@ -503,7 +503,137 @@ data class AiChatStrings(
     val suggestion3: String = "Explain quantum error correction clearly",
     val suggestion4: String = "Build a 7-day focused deep work plan",
     val inputPlaceholder: String = "Ask Gemini anything or search the web...",
-    val clearConversation: String = "New Chat"
+    val clearConversation: String = "New Chat",
+    val savedChatsTitle: String = "Saved Chats",
+    val savedChatsEmpty: String = "No saved conversations yet",
+    val savedChatsEmptyHint: String = "Your AI chats are saved automatically on this device so you can continue anytime.",
+    val newChatButton: String = "New Chat",
+    val deleteChatTitle: String = "Delete conversation?",
+    val deleteChatConfirm: String = "This saved conversation will be permanently removed from this device.",
+    val messagesCountLabel: (Int) -> String = { n -> "$n messages" },
+    val clearAllChats: String = "Clear all",
+    val backToChat: String = "Back to chat",
+    val searchChatsPlaceholder: String = "Search conversations...",
+    val pinChat: String = "Pin chat",
+    val unpinChat: String = "Unpin chat",
+    val renameChat: String = "Rename chat",
+    val renameChatTitle: String = "Rename conversation",
+    val exportChat: String = "Export chat",
+    val voiceInputCd: String = "Voice input",
+    val voiceUnavailable: String = "Voice recognition is not available on this device",
+    val attachFileCd: String = "Attach image or file",
+    val attachImage: String = "Image (OCR)",
+    val attachDocument: String = "Document (PDF/TXT/DOCX)",
+    val regenerateAction: String = "Regenerate",
+    val shorterAction: String = "Shorter",
+    val expandAction: String = "Expand",
+    val shorterPrompt: String = "Summarize your previous answer concisely into a few crisp bullet points.",
+    val expandPrompt: String = "Expand on your previous answer with deeper details, examples, and structure."
+)
+
+data class ExtraFeatureStrings(
+    val studyToolsTitle: String = "Study Tools",
+    val studyFlashcardsTab: String = "Cards",
+    val studyQuizTab: String = "Quiz",
+    val studyMindMapTab: String = "Map",
+    val studyCompareTab: String = "Compare",
+    val studyGeneratingLabel: String = "Generating with AI...",
+    val studyRetryLabel: String = "Retry",
+    val studyGenerateBtn: String = "Generate now",
+    val studyRegenerateBtn: String = "New set",
+    val studyFlashcardsHint: String = "Turn this summary into interactive flip flashcards for fast revision.",
+    val studyQuizHint: String = "Create a multiple-choice quiz with instant feedback and explanations.",
+    val studyMindMapHint: String = "Build an interactive visual mind map of the main ideas and branches.",
+    val studyComparePickHint: String = "Select another saved summary to generate a structured comparison table:",
+    val studyCompareNeedMore: String = "Save at least one more summary in Library to compare them side by side.",
+    val studyQuestionLabel: String = "Question",
+    val studyAnswerLabel: String = "Answer",
+    val studyTapToFlipHint: String = "Tap card to flip",
+    val studyPrevLabel: String = "Prev",
+    val studyNextLabel: String = "Next",
+    val studyQuizScoreLabel: (Int, Int) -> String = { ok, total -> "Score: $ok / $total" },
+    val studyMindMapVisual: String = "Visual",
+    val studyMindMapOutline: String = "Outline",
+    val notesSheetTitle: String = "Highlights & Notes",
+    val notesExcerptLabel: String = "Highlighted quote or key line",
+    val notesBodyLabel: String = "Your personal note (optional)",
+    val notesSaveButton: String = "Save note",
+    val notesEmptyHint: String = "Save key quotes and personal thoughts while reading this summary.",
+    val folderAllLabel: String = "All Folders",
+    val folderEditTitle: String = "Organize summary",
+    val folderInputLabel: String = "Folder name",
+    val tagsInputLabel: String = "Tags (comma-separated)",
+    val backupSectionTitle: String = "Local Backup & Restore",
+    val backupSectionDesc: String = "Export or restore all summaries, notes, and AI chats as a JSON file — no account needed.",
+    val backupExportBtn: String = "Export Backup",
+    val backupImportBtn: String = "Restore Backup",
+    val backupExportOk: String = "Backup saved successfully",
+    val backupImportOk: (Int, Int, Int) -> String = { s, c, h -> "Restored: $s summaries, $c chats, $h notes" },
+    val backupFailed: String = "Backup operation failed",
+    val speedModeTitle: String = "Search Speed & Data Mode",
+    val speedModeFast: String = "Fast Mode",
+    val speedModeFastDesc: String = "Top 5 engines, early exit, lighter data usage",
+    val speedModeThorough: String = "Thorough Mode",
+    val speedModeThoroughDesc: String = "Deeper sources & full-page extraction",
+    val studyGlossaryTab: String = "Glossary",
+    val studyGlossaryHint: String = "Extract key terms, definitions, people, and dates from this summary.",
+    val exportAnkiBtn: String = "Anki CSV",
+    val saveDeckBtn: String = "Save to Deck",
+    val deckSavedSnack: (Int) -> String = { n -> "Saved $n flashcards for spaced review" },
+    val srAgain: String = "Again",
+    val srHard: String = "Hard",
+    val srGood: String = "Good",
+    val srEasy: String = "Easy",
+    val srDueLabel: (Int) -> String = { n -> "$n due" },
+    val levelSimple: String = "Simple",
+    val levelStandard: String = "Standard",
+    val levelAcademic: String = "Academic",
+    val rewriteLevelTitle: String = "Reading Level",
+    val rewriteSaveCopy: String = "Save copy",
+    val speedReaderTitle: String = "Speed Reader",
+    val bionicMode: String = "Bionic",
+    val rsvpMode: String = "RSVP",
+    val wpmLabel: (Int) -> String = { n -> "$n WPM" },
+    val globalSearchTitle: String = "Global Search",
+    val globalSearchHint: String = "Search summaries, notes, and AI chats...",
+    val globalSearchEmpty: String = "Type a keyword to search across your entire library",
+    val globalSearchNoResults: String = "No matching items found",
+    val trashTitle: String = "Trash (30 days)",
+    val trashEmpty: String = "Trash is empty",
+    val trashEmptyHint: String = "Deleted summaries and AI chats stay here for 30 days before permanent removal.",
+    val trashRestore: String = "Restore",
+    val trashDeleteForever: String = "Delete",
+    val trashEmptyAll: String = "Empty Trash",
+    val movedToTrashSnack: String = "Moved to Trash",
+    val undoAction: String = "Undo",
+    val promptsTitle: String = "Saved Prompts",
+    val promptsEmptyHint: String = "Save your favorite AI instructions for 1-tap reuse.",
+    val promptNameLabel: String = "Short name",
+    val promptBodyLabel: String = "Prompt instruction",
+    val promptSaveBtn: String = "Save Prompt",
+    val synthesizeBtn: String = "Synthesize",
+    val selectMultipleBtn: String = "Select",
+    val synthesizingSnack: String = "Synthesizing selected summaries...",
+    val citationsTitle: String = "Academic Citations",
+    val recorderTitle: String = "Lecture Recorder",
+    val recorderStart: String = "Start Recording",
+    val recorderStop: String = "Stop & Transcribe",
+    val recorderRecording: String = "Recording lecture audio...",
+    val recorderTranscribing: String = "Transcribing audio with Gemini...",
+    val recorderMicDenied: String = "Microphone permission is required to record lectures.",
+    val statsTitle: String = "Study Stats & Streak",
+    val statsStreakDays: (Int) -> String = { n -> "$n day streak" },
+    val statsSummariesLabel: String = "Summaries",
+    val statsWordsLabel: String = "Words",
+    val statsQuizAvgLabel: String = "Quiz Avg",
+    val statsReviewedLabel: String = "Reviewed",
+    val biometricTitle: String = "Biometric App Lock",
+    val biometricDesc: String = "Lock your library, notes, and AI chats with fingerprint or device PIN",
+    val biometricUnavailable: String = "No biometric or screen lock configured on this device",
+    val lockScreenTitle: String = "Library Locked",
+    val lockScreenSubtitle: String = "Authenticate to unlock your saved summaries and chats",
+    val unlockButton: String = "Unlock",
+    val ankiExportOk: String = "Anki CSV exported successfully"
 )
 
 data class UiStrings(
@@ -518,6 +648,7 @@ data class UiStrings(
     val research: ResearchStrings,
     val auth: AuthStrings = AuthStrings(),
     val aiChat: AiChatStrings = AiChatStrings(),
+    val extra: ExtraFeatureStrings = ExtraFeatureStrings(),
     val providers: Map<AiProviderType, ProviderStrings>,
     val styles: Map<SummaryStyle, StyleStrings>,
     val formatImage: String,
@@ -1044,6 +1175,50 @@ data class UiStrings(
         "sample_habits" -> sampleHabitsLabel
         else -> fallback
     }
+
+    val studyToolsTitle: String get() = extra.studyToolsTitle
+    val studyFlashcardsTab: String get() = extra.studyFlashcardsTab
+    val studyQuizTab: String get() = extra.studyQuizTab
+    val studyMindMapTab: String get() = extra.studyMindMapTab
+    val studyCompareTab: String get() = extra.studyCompareTab
+    val studyGeneratingLabel: String get() = extra.studyGeneratingLabel
+    val studyRetryLabel: String get() = extra.studyRetryLabel
+    val studyGenerateBtn: String get() = extra.studyGenerateBtn
+    val studyRegenerateBtn: String get() = extra.studyRegenerateBtn
+    val studyFlashcardsHint: String get() = extra.studyFlashcardsHint
+    val studyQuizHint: String get() = extra.studyQuizHint
+    val studyMindMapHint: String get() = extra.studyMindMapHint
+    val studyComparePickHint: String get() = extra.studyComparePickHint
+    val studyCompareNeedMore: String get() = extra.studyCompareNeedMore
+    val studyQuestionLabel: String get() = extra.studyQuestionLabel
+    val studyAnswerLabel: String get() = extra.studyAnswerLabel
+    val studyTapToFlipHint: String get() = extra.studyTapToFlipHint
+    val studyPrevLabel: String get() = extra.studyPrevLabel
+    val studyNextLabel: String get() = extra.studyNextLabel
+    val studyQuizScoreLabel: (Int, Int) -> String get() = extra.studyQuizScoreLabel
+    val studyMindMapVisual: String get() = extra.studyMindMapVisual
+    val studyMindMapOutline: String get() = extra.studyMindMapOutline
+    val notesSheetTitle: String get() = extra.notesSheetTitle
+    val notesExcerptLabel: String get() = extra.notesExcerptLabel
+    val notesBodyLabel: String get() = extra.notesBodyLabel
+    val notesSaveButton: String get() = extra.notesSaveButton
+    val notesEmptyHint: String get() = extra.notesEmptyHint
+    val folderAllLabel: String get() = extra.folderAllLabel
+    val folderEditTitle: String get() = extra.folderEditTitle
+    val folderInputLabel: String get() = extra.folderInputLabel
+    val tagsInputLabel: String get() = extra.tagsInputLabel
+    val backupSectionTitle: String get() = extra.backupSectionTitle
+    val backupSectionDesc: String get() = extra.backupSectionDesc
+    val backupExportBtn: String get() = extra.backupExportBtn
+    val backupImportBtn: String get() = extra.backupImportBtn
+    val backupExportOk: String get() = extra.backupExportOk
+    val backupImportOk: (Int, Int, Int) -> String get() = extra.backupImportOk
+    val backupFailed: String get() = extra.backupFailed
+    val speedModeTitle: String get() = extra.speedModeTitle
+    val speedModeFast: String get() = extra.speedModeFast
+    val speedModeFastDesc: String get() = extra.speedModeFastDesc
+    val speedModeThorough: String get() = extra.speedModeThorough
+    val speedModeThoroughDesc: String get() = extra.speedModeThoroughDesc
 }
 
 val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.AR }
@@ -1088,4 +1263,24 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
     AppLanguage.TL -> stringsTl
     AppLanguage.BN -> stringsBn
     AppLanguage.SW -> stringsSw
+    AppLanguage.AZ -> stringsAz
+    AppLanguage.KK -> stringsKk
+    AppLanguage.UZ -> stringsUz
+    AppLanguage.KA -> stringsKa
+    AppLanguage.HY -> stringsHy
+    AppLanguage.SQ -> stringsSq
+    AppLanguage.MK -> stringsMk
+    AppLanguage.SL -> stringsSl
+    AppLanguage.SK -> stringsSk
+    AppLanguage.ET -> stringsEt
+    AppLanguage.LV -> stringsLv
+    AppLanguage.LT -> stringsLt
+    AppLanguage.IS -> stringsIs
+    AppLanguage.CA -> stringsCa
+    AppLanguage.GL -> stringsGl
+    AppLanguage.EU -> stringsEu
+    AppLanguage.TA -> stringsTa
+    AppLanguage.TE -> stringsTe
+    AppLanguage.ML -> stringsMl
+    AppLanguage.AM -> stringsAm
 }

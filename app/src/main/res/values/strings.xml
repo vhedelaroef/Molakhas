@@ -14,4 +14,23 @@
     <string name="cd_hero_art">لوحة كتب مضيئة للتلخيص الليلي</string>
     <string name="cd_pick_file">اختيار ملف للتلخيص</string>
     <string name="cd_pick_image">اختيار صورة لقراءتها بـ OCR</string>
+    <string name="widget_summarize">تلخيص</string>
+    <string name="widget_ai_chat">دردشة AI</string>
+    <string name="tts_notification_channel">القراءة الصوتية</string>
+    <string name="tts_notification_channel_desc">التحكم في القراءة الصوتية للملخصات في الخلفية</string>
+    <string name="tts_notification_playing">جارٍ قراءة الملخص...</string>
+    <string name="tts_action_play">تشغيل</string>
+    <string name="tts_action_pause">إيقاف مؤقت</string>
+    <string name="tts_action_next">التالي</string>
+    <string name="tts_action_prev">السابق</string>
+    <string name="tts_action_stop">إيقاف</string>
+    <string name="widget_flashcard_title">بطاقة اليوم</string>
+    <string name="widget_flashcard_question">السؤال</string>
+    <string name="widget_flashcard_answer">الإجابة</string>
+    <string name="widget_flashcard_flip">قلب</string>
+    <string name="widget_flashcard_next">التالي</string>
+    <string name="widget_flashcard_empty">احفظ بطاقات تعليمية من أي ملخص لعرضها هنا.</string>
+    <string name="shortcut_new_summary">تلخيص جديد</string>
+    <string name="shortcut_ai_chat">دردشة AI</string>
+    <string name="shortcut_flashcards">المكتبة</string>
 </resources>

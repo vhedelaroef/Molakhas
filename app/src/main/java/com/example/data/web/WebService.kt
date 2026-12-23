@@ -58,14 +58,44 @@ object WebService {
         .build()
 
     private val searchClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(5, 3, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
-        .callTimeout(11, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
+
+    // Dedicated ultra-fast client for interactive AI chat search grounding
+    private val fastSearchClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(false)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(3200, TimeUnit.MILLISECONDS)
+        .callTimeout(3600, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val chatPageClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(false)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(1800, TimeUnit.MILLISECONDS)
+        .readTimeout(2400, TimeUnit.MILLISECONDS)
+        .callTimeout(2800, TimeUnit.MILLISECONDS)
+        .build()
+
+    private data class CachedSearch(val page: WebSearchPage, val savedAtMs: Long)
+    private val searchCacheLock = Any()
+    private val searchCache = object : LinkedHashMap<String, CachedSearch>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSearch>?): Boolean {
+            return size > 40
+        }
+    }
+    private const val SEARCH_CACHE_TTL_MS = 180_000L
 
     private val faviconCache = object : LruCache<String, Bitmap>(2 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -78,11 +108,22 @@ object WebService {
         query: String,
         page: Int = 1,
         preferredLangCode: String = "ar",
-        strictVerifiedOnly: Boolean = false
+        strictVerifiedOnly: Boolean = false,
+        fastMode: Boolean = false
     ): WebSearchPage = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         val safePage = page.coerceAtLeast(1)
         if (trimmed.isEmpty()) return@withContext WebSearchPage(emptyList(), safePage, false)
+
+        val cacheKey = "${trimmed.lowercase()}|$safePage|$preferredLangCode|$strictVerifiedOnly|$fastMode"
+        val nowMs = System.currentTimeMillis()
+        synchronized(searchCacheLock) {
+            searchCache[cacheKey]?.let { hit ->
+                if (nowMs - hit.savedAtMs < SEARCH_CACHE_TTL_MS && hit.page.results.isNotEmpty()) {
+                    return@withContext hit.page
+                }
+            }
+        }
 
         val out = mutableListOf<WebPageItem>()
         val seen = mutableSetOf<String>()
@@ -116,11 +157,12 @@ object WebService {
         val raw = SearchEngineHelper.searchPage(
             query = trimmed,
             page = safePage,
-            desiredCount = 14,
+            desiredCount = if (fastMode) 8 else 14,
             preferredLangCode = preferredLangCode,
             strictVerifiedOnly = strictVerifiedOnly,
+            fastMode = fastMode,
             fetcher = { url, headers ->
-                runCatching { fetchSearchText(url, headers) }.getOrNull()
+                runCatching { fetchSearchText(url, headers, fastMode = fastMode) }.getOrNull()
             }
         )
 
@@ -142,11 +184,17 @@ object WebService {
 
         val pageItems = out.take(SearchEngineHelper.RESULTS_PER_PAGE)
         val hasNext = out.size > SearchEngineHelper.RESULTS_PER_PAGE || raw.size >= 7
-        WebSearchPage(
+        val resultPage = WebSearchPage(
             results = pageItems,
             page = safePage,
             hasNextPage = hasNext
         )
+        if (resultPage.results.isNotEmpty()) {
+            synchronized(searchCacheLock) {
+                searchCache[cacheKey] = CachedSearch(resultPage, System.currentTimeMillis())
+            }
+        }
+        resultPage
     }
 
     fun extractUrlsFromText(rawText: String): List<WebPageItem> {
@@ -185,7 +233,11 @@ object WebService {
         }
     }
 
-    suspend fun fetchWebPageContent(item: WebPageItem): FetchedWebPageContent = withContext(Dispatchers.IO) {
+    suspend fun fetchWebPageContent(
+        item: WebPageItem,
+        allowReaderFallback: Boolean = true,
+        fastMode: Boolean = false
+    ): FetchedWebPageContent = withContext(Dispatchers.IO) {
         if (!isSafePublicUrl(item.url)) {
             return@withContext FetchedWebPageContent(item, "", 0, note = "Unsupported URL scheme.")
         }
@@ -195,7 +247,7 @@ object WebService {
         var bodyText = ""
         var usedReaderFallback = false
 
-        val (finalUrl, html) = runCatching { fetchTextAndFinalUrl(item.url) }
+        val (finalUrl, html) = runCatching { fetchTextAndFinalUrl(item.url, fastMode = fastMode) }
             .getOrDefault(item.url to null)
 
         if (!html.isNullOrBlank()) {
@@ -211,7 +263,7 @@ object WebService {
         val directWords = countWords(bodyText)
 
         // Fallback to Jina public markdown reader for JS-heavy SPAs or blocked HTML (< 80 words)
-        if (directWords < 80) {
+        if (allowReaderFallback && directWords < 80) {
             val readerText = runCatching {
                 fetchText(
                     "https://r.jina.ai/$finalUrl",
@@ -375,7 +427,11 @@ object WebService {
         }
     }
 
-    private fun fetchSearchText(url: String, extraHeaders: Map<String, String> = emptyMap()): String? {
+    private fun fetchSearchText(
+        url: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+        fastMode: Boolean = false
+    ): String? {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
@@ -385,28 +441,49 @@ object WebService {
             .header("Sec-Fetch-Site", "none")
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
         val req = builder.build()
+        val chosenClient = if (fastMode) fastSearchClient else searchClient
         return try {
-            searchClient.newCall(req).execute().use { resp ->
+            chosenClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                readLimited(resp, MAX_HTML_BYTES).toString(Charsets.UTF_8)
+                val limit = if (fastMode) 500_000 else MAX_HTML_BYTES
+                readLimited(resp, limit).toString(Charsets.UTF_8)
             }
         } catch (e: Exception) {
-            if (e is SSLException || e is ProtocolException || e is SocketTimeoutException || e is EOFException) {
-                http1FallbackClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    readLimited(resp, MAX_HTML_BYTES).toString(Charsets.UTF_8)
-                }
+            // Never stall fast AI chat searches on a 30s HTTP/1.1 retry
+            if (!fastMode && (e is SSLException || e is ProtocolException || e is EOFException)) {
+                runCatching {
+                    searchClient.newBuilder()
+                        .protocols(listOf(Protocol.HTTP_1_1))
+                        .build()
+                        .newCall(req).execute().use { resp ->
+                            if (!resp.isSuccessful) return@use null
+                            readLimited(resp, MAX_HTML_BYTES).toString(Charsets.UTF_8)
+                        }
+                }.getOrNull()
             } else {
                 null
             }
         }
     }
 
-    private fun fetchTextAndFinalUrl(url: String): Pair<String, String?> {
+    private fun fetchTextAndFinalUrl(url: String, fastMode: Boolean = false): Pair<String, String?> {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DESKTOP_UA)
             .build()
+        if (fastMode) {
+            return runCatching {
+                chatPageClient.newCall(req).execute().use { resp ->
+                    val finalUrl = resp.request.url.toString()
+                    if (!resp.isSuccessful) {
+                        finalUrl to null
+                    } else {
+                        val bytes = readLimited(resp, 450_000)
+                        finalUrl to bytes.toString(Charsets.UTF_8)
+                    }
+                }
+            }.getOrDefault(url to null)
+        }
         return executeWithFallback(req) { resp ->
             val finalUrl = resp.request.url.toString()
             if (!resp.isSuccessful) {

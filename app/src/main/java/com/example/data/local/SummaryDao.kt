@@ -9,11 +9,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SummaryDao {
-    @Query("SELECT * FROM summaries ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM summaries WHERE deletedAtMillis IS NULL ORDER BY createdAtMillis DESC")
     fun observeAll(): Flow<List<SummaryEntity>>
 
-    @Query("SELECT * FROM summaries ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM summaries WHERE deletedAtMillis IS NULL ORDER BY createdAtMillis DESC")
     suspend fun getAllOnce(): List<SummaryEntity>
+
+    @Query("SELECT * FROM summaries WHERE deletedAtMillis IS NOT NULL ORDER BY deletedAtMillis DESC")
+    fun observeTrash(): Flow<List<SummaryEntity>>
 
     @Query("SELECT * FROM summaries WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SummaryEntity?
@@ -32,6 +35,27 @@ interface SummaryDao {
 
     @Query("UPDATE summaries SET cloudId = :cloudId WHERE id = :id")
     suspend fun setCloudId(id: Long, cloudId: String)
+
+    @Query("UPDATE summaries SET folder = :folder, tags = :tags WHERE id = :id")
+    suspend fun updateOrganization(id: Long, folder: String, tags: String)
+
+    @Query("UPDATE summaries SET notes = :notes WHERE id = :id")
+    suspend fun updateNotes(id: Long, notes: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<SummaryEntity>)
+
+    @Query("UPDATE summaries SET deletedAtMillis = :deletedAtMillis WHERE id = :id")
+    suspend fun moveToTrash(id: Long, deletedAtMillis: Long)
+
+    @Query("UPDATE summaries SET deletedAtMillis = NULL WHERE id = :id")
+    suspend fun restoreFromTrash(id: Long)
+
+    @Query("DELETE FROM summaries WHERE deletedAtMillis IS NOT NULL")
+    suspend fun emptyTrash()
+
+    @Query("DELETE FROM summaries WHERE deletedAtMillis IS NOT NULL AND deletedAtMillis < :cutoffMillis")
+    suspend fun purgeExpiredTrash(cutoffMillis: Long)
 
     @Query("DELETE FROM summaries WHERE id = :id")
     suspend fun deleteById(id: Long)

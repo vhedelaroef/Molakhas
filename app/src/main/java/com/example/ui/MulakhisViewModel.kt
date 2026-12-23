@@ -90,6 +90,7 @@ import java.util.concurrent.atomic.AtomicInteger
 data class MainUiState(
     val activeTab: AppTab = AppTab.SUMMARIZE,
     val settings: ApiSettings = ApiSettings(),
+    val isSettingsLoaded: Boolean = false,
     val connectionTestState: ConnectionTestState = ConnectionTestState.Idle,
     val showSettingsSheet: Boolean = false,
     val loadedDocuments: List<ParsedDocument> = emptyList(),
@@ -223,7 +224,7 @@ class MulakhisViewModel(
                 runCatching { aiChatRepo.purgeExpiredTrash(cutoff) }
                 settingsStore.load()
             }
-            _uiState.update { it.copy(settings = loadedSettings) }
+            _uiState.update { it.copy(settings = loadedSettings, isSettingsLoaded = true) }
             ttsManager.applySettings(loadedSettings)
         }
     }
@@ -774,7 +775,7 @@ class MulakhisViewModel(
         }
     }
 
-    fun transcribeRecordedLecture(audioBytes: ByteArray) {
+    fun transcribeRecordedLecture(audioBytes: ByteArray, onSuccess: () -> Unit = {}) {
         val settings = _uiState.value.settings
         viewModelScope.launch {
             _uiState.update { it.copy(isTranscribingLecture = true, lectureError = null) }
@@ -794,6 +795,7 @@ class MulakhisViewModel(
                 } else {
                     _uiState.update { it.copy(isTranscribingLecture = false, lectureError = null) }
                     handleDirectText("Lecture Recording", transcript)
+                    onSuccess()
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -2039,7 +2041,14 @@ class MulakhisViewModel(
                 )
             }
             try {
-                val pageResult = VideoService.search(platform, query, langCode, safePage)
+                val pageResult = VideoService.search(
+                    platform = platform,
+                    query = query,
+                    languageCode = langCode,
+                    page = safePage,
+                    searchApiProvider = state.settings.searchApiProvider,
+                    searchApiKey = state.settings.searchApiKey
+                )
                 if (requestId != videoSearchSeq.get() || cachedVideoSearchKey != searchKey) return@launch
                 videoPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
@@ -2476,7 +2485,9 @@ class MulakhisViewModel(
                     query = query,
                     page = safePage,
                     preferredLangCode = langCode,
-                    strictVerifiedOnly = strictVerified
+                    strictVerifiedOnly = strictVerified,
+                    searchApiProvider = state.settings.searchApiProvider,
+                    searchApiKey = state.settings.searchApiKey
                 )
                 if (requestId != webSearchSeq.get() || cachedWebSearchKey != searchKey) return@launch
                 webPageCache[safePage] = pageResult.results to pageResult.hasNextPage
@@ -2983,7 +2994,7 @@ class MulakhisViewModel(
             val settings = _uiState.value.settings
             val attachment = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val bytes = parser.loadImageAsJpeg(uri, maxDimPx = 1600)
                         ?: return@runCatching null
                     val ocr = runCatching {
                         aiClient.extractTextFromImage(settings, bytes)
@@ -3008,6 +3019,18 @@ class MulakhisViewModel(
 
     fun updateSearchSpeedMode(mode: SearchSpeedMode) {
         updateAndPersistSettings { it.copy(searchSpeedMode = mode) }
+    }
+
+    fun updateAutoFallbackEnabled(enabled: Boolean) {
+        updateAndPersistSettings { it.copy(autoFallbackEnabled = enabled) }
+    }
+
+    fun updateSearchApiProvider(provider: com.example.data.model.SearchApiProvider) {
+        updateAndPersistSettings { it.copy(searchApiProvider = provider) }
+    }
+
+    fun updateSearchApiKey(key: String) {
+        updateAndPersistSettings { it.copy(searchApiKey = key) }
     }
 
     fun updateSummaryOrganization(summaryId: Long, folder: String, tags: String) {

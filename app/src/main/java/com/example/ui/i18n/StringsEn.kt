@@ -302,6 +302,26 @@ internal val stringsEn = UiStrings(
             subtitle = "Direct via Google AI Studio with your own key",
             freeHint = "Completely independent option powered by your personal API key from aistudio.google.com/apikey."
         ),
+        AiProviderType.GROQ to ProviderStrings(
+            name = "Groq Cloud (Ultra-Fast)",
+            subtitle = "Blazing-fast responses with generous free tier (Llama & Qwen)",
+            freeHint = "Get a free key at console.groq.com — ideal for fast summaries and chat."
+        ),
+        AiProviderType.OPENAI to ProviderStrings(
+            name = "OpenAI API (GPT)",
+            subtitle = "Direct access to GPT-4.1, GPT-4o & o4-mini",
+            freeHint = "Use your key from platform.openai.com — supports Vision OCR and chat."
+        ),
+        AiProviderType.CLAUDE to ProviderStrings(
+            name = "Anthropic Claude",
+            subtitle = "Refined writing, deep reasoning & long-form synthesis",
+            freeHint = "Use your key from console.anthropic.com — uses official Messages API with vision."
+        ),
+        AiProviderType.PERPLEXITY to ProviderStrings(
+            name = "Perplexity Sonar (Live Search)",
+            subtitle = "Web-grounded answers with citations directly from Perplexity",
+            freeHint = "Use your key from perplexity.ai/settings/api — great for fresh facts and news."
+        ),
         AiProviderType.OPENROUTER to ProviderStrings(
             name = "OpenRouter API",
             subtitle = "Multiple free models through one key",
@@ -312,9 +332,24 @@ internal val stringsEn = UiStrings(
             subtitle = "Direct from DeepSeek platform",
             freeHint = "Fast and strong at summarization • may require low-cost credits."
         ),
+        AiProviderType.MISTRAL to ProviderStrings(
+            name = "Mistral AI",
+            subtitle = "Fast multilingual European models with Vision OCR",
+            freeHint = "Get a key at console.mistral.ai — strong multilingual quality."
+        ),
+        AiProviderType.XAI to ProviderStrings(
+            name = "xAI Grok",
+            subtitle = "Direct access to fast Grok models from xAI",
+            freeHint = "Get a key at console.x.ai — sharp explanations and reasoning."
+        ),
+        AiProviderType.OLLAMA to ProviderStrings(
+            name = "Ollama / LM Studio (Local)",
+            subtitle = "100% private local inference with no API key",
+            freeHint = "Run Ollama on your PC and enter its LAN URL (or 10.0.2.2:11434/v1 for emulator)."
+        ),
         AiProviderType.CUSTOM to ProviderStrings(
             name = "Custom Provider (OpenAI-Compatible)",
-            subtitle = "Groq, Mistral, Together, Ollama or any compatible endpoint",
+            subtitle = "Together, Cerebras, Fireworks or any compatible endpoint",
             freeHint = "Enter Base URL, API key, and model name for any OpenAI-compatible API."
         )
     ),

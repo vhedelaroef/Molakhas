@@ -118,7 +118,9 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
                         query = q,
                         page = 1,
                         preferredLangCode = settings.appLanguage.code,
-                        strictVerifiedOnly = strictVerifiedOnly
+                        strictVerifiedOnly = strictVerifiedOnly,
+                        searchApiProvider = settings.searchApiProvider,
+                        searchApiKey = settings.searchApiKey
                     ).results
                 } catch (ce: CancellationException) {
                     throw ce
@@ -530,7 +532,11 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             }
             val listToAppend = if (hasAnyRefLink) missingSources else sources
             listToAppend.forEach { src ->
-                val cleanTitle = src.title.replace("[", "(").replace("]", ")")
+                val cleanTitle = src.title
+                    .replace(Regex("[\\r\\n]+"), " ")
+                    .replace("[", "(")
+                    .replace("]", ")")
+                    .trim()
                 val domainNote = if (src.domain.isNotBlank()) " — *${src.domain}*" else ""
                 val badge = if (src.trustTier.isVerified) {
                     " `[${tierBadgeLabel(src.trustTier, researchStrings)}]`"
@@ -601,8 +607,9 @@ class DeepResearchEngine(private val aiClient: MultiProviderAiClient) {
             if (!targetSizeInstruction.isNullOrBlank()) {
                 appendLine("TARGET LENGTH CONSTRAINT: $targetSizeInstruction")
             }
-            if (customInstructions.isNotBlank()) {
-                appendLine("USER RESEARCH FOCUS: $customInstructions")
+            val safeInstructions = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
+            if (safeInstructions.isNotBlank()) {
+                appendLine("USER RESEARCH FOCUS: $safeInstructions")
             }
         }.trim()
     )

@@ -305,6 +305,26 @@ internal val stringsAr = UiStrings(
             subtitle = "مباشر عبر Google AI Studio باستخدام مفتاحك الشخصي",
             freeHint = "خيار مستقل تماماً يعتمد على مفتاحك الشخصي من aistudio.google.com/apikey ولا يرتبط بإعدادات Gemini المدمج."
         ),
+        AiProviderType.GROQ to ProviderStrings(
+            name = "Groq Cloud (فائق السرعة)",
+            subtitle = "استجابة فورية مع حصة مجانية سخية (Llama & Qwen)",
+            freeHint = "مفتاح مجاني من console.groq.com — من أسرع المزوّدين في التلخيص والدردشة العربية."
+        ),
+        AiProviderType.OPENAI to ProviderStrings(
+            name = "OpenAI API (GPT)",
+            subtitle = "موديلات GPT-4.1 وGPT-4o وo4-mini مباشرة",
+            freeHint = "أضف مفتاحك من platform.openai.com — يدعم قراءة الصور (OCR) والدردشة الذكية."
+        ),
+        AiProviderType.CLAUDE to ProviderStrings(
+            name = "Anthropic Claude",
+            subtitle = "ممتاز في الصياغة الراقية والتحليل العميق والملخصات الطويلة",
+            freeHint = "مفتاحك من console.anthropic.com — يعمل عبر Messages API الرسمية ويدعم الصور."
+        ),
+        AiProviderType.PERPLEXITY to ProviderStrings(
+            name = "Perplexity Sonar (بحث حي)",
+            subtitle = "إجابات موثّقة مباشرة ببحث ويب حي من Perplexity",
+            freeHint = "مفتاحك من perplexity.ai/settings/api — رائع للأسئلة الحية والأخبار والمراجع."
+        ),
         AiProviderType.OPENROUTER to ProviderStrings(
             name = "OpenRouter API",
             subtitle = "موديلات مجانية متعددة عبر مفتاح واحد",
@@ -315,9 +335,24 @@ internal val stringsAr = UiStrings(
             subtitle = "مباشر من منصة DeepSeek",
             freeHint = "سريع وقوي في التلخيص • قد يتطلب رصيداً منخفض التكلفة."
         ),
+        AiProviderType.MISTRAL to ProviderStrings(
+            name = "Mistral AI",
+            subtitle = "موديلات أوروبية سريعة متعددة اللغات مع دعم الصور",
+            freeHint = "مفتاح من console.mistral.ai — أداء ممتاز متعدد اللغات."
+        ),
+        AiProviderType.XAI to ProviderStrings(
+            name = "xAI Grok",
+            subtitle = "موديلات Grok السريعة والذكية مباشرة من xAI",
+            freeHint = "مفتاح من console.x.ai — قوي في الشرح والتحليل."
+        ),
+        AiProviderType.OLLAMA to ProviderStrings(
+            name = "Ollama / LM Studio (محلي)",
+            subtitle = "خصوصية تامة وبدون مفتاح API على جهازك أو شبكتك",
+            freeHint = "شغّل Ollama على الحاسوب وأدخل عنوانه (أو 10.0.2.2:11434/v1 للمحاكي)."
+        ),
         AiProviderType.CUSTOM to ProviderStrings(
             name = "مزود مخصص (OpenAI-Compatible)",
-            subtitle = "Groq, Mistral, Together, Ollama أو أي بوابة مجانية",
+            subtitle = "Together, Cerebras, Fireworks أو أي بوابة متوافقة",
             freeHint = "أدخل Base URL والمفتاح واسم الموديل لأي خدمة متوافقة مع OpenAI."
         )
     ),

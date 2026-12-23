@@ -99,6 +99,9 @@ fun SettingsContent(
     onUpdateFormatConfig: (SummaryFormatConfig) -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
     onUpdateSearchSpeedMode: (com.example.data.model.SearchSpeedMode) -> Unit = {},
+    onUpdateAutoFallback: (Boolean) -> Unit = {},
+    onUpdateSearchApiProvider: (com.example.data.model.SearchApiProvider) -> Unit = {},
+    onUpdateSearchApiKey: (String) -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onToggleBiometricLock: (Boolean) -> Unit = {},
@@ -527,6 +530,15 @@ fun SettingsContent(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = if (settings.appLanguage.isRtl) {
+                            "في نسخ Release APK يعمل Gemini المدمج تلقائياً عبر reCAPTCHA Enterprise دون إدخال أي رمز. راجع ملف FIREBASE_RELEASE_SETUP.md لإعداد التوقيع لمرة واحدة."
+                        } else {
+                            "In signed Release APKs, Built-in Gemini authenticates automatically via reCAPTCHA Enterprise with no manual token. See FIREBASE_RELEASE_SETUP.md for one-time setup."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
                     if (!appCheckProbeMsg.isNullOrBlank()) {
                         Text(
                             text = appCheckProbeMsg.orEmpty(),
@@ -629,10 +641,10 @@ fun SettingsContent(
             AiProviderType.entries.forEach { provider ->
                 val isSelected = provider == active
                 val isBuiltInUnconfigured = provider == AiProviderType.BUILT_IN_GEMINI && !firebaseReady
-                val isReady = if (provider == AiProviderType.BUILT_IN_GEMINI) {
-                    firebaseReady
-                } else {
-                    settings.configs[provider]?.apiKey?.isNotBlank() == true
+                val isReady = when {
+                    provider == AiProviderType.BUILT_IN_GEMINI -> firebaseReady
+                    !provider.requiresApiKey -> settings.configs[provider]?.baseUrl?.isNotBlank() == true
+                    else -> settings.configs[provider]?.apiKey?.isNotBlank() == true
                 }
                 Surface(
                     modifier = Modifier
@@ -908,6 +920,133 @@ fun SettingsContent(
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline
                     )
                 )
+            }
+        }
+
+        // Auto-Fallback Switch (external configured providers only — preserves Built-in Gemini isolation)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (settings.appLanguage.isRtl) "تحويل تلقائي بين المزوّدين المهيّأين" else "Auto-Fallback Across Configured Providers",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (settings.appLanguage.isRtl) {
+                            "عند اختيار مزوّد بمفتاح API وتوقف الخدمة أو بلوغ الحد، ينتقل تلقائياً لمزوّد آخر محفوظ لديك (لا يشمل Gemini المدمج)."
+                        } else {
+                            "When an external key provider hits rate limits or outages, automatically retry your next configured provider (keeps Built-in Gemini isolated)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = settings.autoFallbackEnabled,
+                    onCheckedChange = onUpdateAutoFallback,
+                    modifier = Modifier.testTag("auto_fallback_switch")
+                )
+            }
+        }
+
+        // Search Engine API Integration Card (Serper Google / Brave / Tavily for faster Web, TikTok, IG & AI Chat)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (settings.appLanguage.isRtl) "محرك البحث المتقدم (الويب • TikTok • Instagram • الدردشة)" else "Enhanced Search API (Web • TikTok • Instagram • AI Chat)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (settings.appLanguage.isRtl) {
+                        settings.searchApiProvider.hintAr
+                    } else {
+                        settings.searchApiProvider.hintEn
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.model.SearchApiProvider.entries.forEach { sp ->
+                        val selected = settings.searchApiProvider == sp
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onUpdateSearchApiProvider(sp) },
+                            label = {
+                                Text(
+                                    text = if (sp == com.example.data.model.SearchApiProvider.AUTO_FREE) {
+                                        if (settings.appLanguage.isRtl) "مجاني تلقائي" else "Auto Free"
+                                    } else sp.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier.testTag("search_api_${sp.name.lowercase()}")
+                        )
+                    }
+                }
+                if (settings.searchApiProvider != com.example.data.model.SearchApiProvider.AUTO_FREE) {
+                    var showSearchKey by remember(settings.searchApiProvider) { mutableStateOf(false) }
+                    LtrInputWrapper {
+                        OutlinedTextField(
+                            value = settings.searchApiKey,
+                            onValueChange = onUpdateSearchApiKey,
+                            label = {
+                                Text(
+                                    if (settings.appLanguage.isRtl) "مفتاح ${settings.searchApiProvider.displayNameAr}" else "${settings.searchApiProvider.displayNameEn} Key"
+                                )
+                            },
+                            placeholder = { Text("API key...") },
+                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            trailingIcon = {
+                                IconButton(onClick = { showSearchKey = !showSearchKey }) {
+                                    Icon(
+                                        imageVector = if (showSearchKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showSearchKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("search_api_key_input"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            )
+                        )
+                    }
+                }
             }
         }
 

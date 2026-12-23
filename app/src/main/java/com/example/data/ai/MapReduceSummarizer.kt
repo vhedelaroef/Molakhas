@@ -145,9 +145,8 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             val totalChunks = selectedChunks.size
             val useParallel = settings.activeProvider == AiProviderType.BUILT_IN_GEMINI && settings.delayBetweenRequestsSec == 0
             val completedCount = AtomicInteger(0)
-            val orderedSummaries = arrayOfNulls<Pair<String, String>>(totalChunks)
 
-            if (useParallel) {
+            val partialSummaries: List<Pair<String, String>> = if (useParallel) {
                 val semaphore = Semaphore(permits = 3)
                 onProgress(
                     PipelineProgress(
@@ -175,7 +174,6 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                                     totalChunks = totalChunks,
                                     fraction = 0.15f + (completedCount.get().toFloat() / totalChunks.toFloat()) * 0.6f
                                 )
-                                orderedSummaries[idx] = chunk.title to summary
                                 val done = completedCount.incrementAndGet()
                                 onProgress(
                                     PipelineProgress(
@@ -187,11 +185,15 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                                         fraction = 0.15f + (done.toFloat() / totalChunks.toFloat()) * 0.6f
                                     )
                                 )
+                                idx to (chunk.title to summary)
                             }
                         }
                     }.awaitAll()
+                        .sortedBy { it.first }
+                        .map { it.second }
                 }
             } else {
+                val sequentialResults = mutableListOf<Pair<String, String>>()
                 selectedChunks.forEachIndexed { idx, chunk ->
                     currentCoroutineContext().ensureActive()
                     val displayIdx = idx + 1
@@ -217,7 +219,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                         totalChunks = totalChunks,
                         fraction = fraction
                     )
-                    orderedSummaries[idx] = chunk.title to summary
+                    sequentialResults.add(chunk.title to summary)
 
                     if (idx < selectedChunks.lastIndex && settings.delayBetweenRequestsSec > 0) {
                         waitSeconds(settings.delayBetweenRequestsSec) { rem ->
@@ -236,11 +238,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                         }
                     }
                 }
-            }
-
-            val partialSummaries = orderedSummaries.indices.map { idx ->
-                orderedSummaries[idx]
-                    ?: throw AiApiException("Missing summary output for chunk ${idx + 1} of $totalChunks.")
+                sequentialResults
             }
 
             // REDUCE PHASE: Merge summaries with live streaming preview

@@ -16,6 +16,9 @@ import androidx.core.content.ContextCompat
 object BiometricLockHelper {
 
     fun isDeviceAuthAvailable(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return false
+        }
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val hasKeyguard = keyguard?.isDeviceSecure == true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

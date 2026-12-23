@@ -44,8 +44,8 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
 
         val priorHistory = history
             .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(8)
-            .map { it.isUser to it.text.take(900) }
+            .takeLast(12)
+            .map { it.isUser to it.text.take(1_200) }
 
         if (!webSearchEnabled) {
             val sysPrompt = PromptSafety.hardenSystemPrompt(
@@ -62,17 +62,24 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 systemPrompt = sysPrompt,
                 history = priorHistory,
                 userMessage = effectiveUserMessage,
-                maxOutputTokens = 2048,
+                maxOutputTokens = 4096,
                 onStreamDelta = onStreamDelta
             )
             return@coroutineScope reply to emptyList()
         }
 
-        // Live Web Search Grounding flow
+        // Live Web Search Grounding flow (with smart query rewrite + optional Search API)
         onStatus(s.aiChat.searchingWebStatus)
-        val searchQuery = buildSearchQueryFromMessage(cleanMsg, history)
-        val searchTimeoutMs = if (useFastMode) 4_200L else 9_000L
-        val maxSources = if (useFastMode) 3 else 5
+        val heuristicQuery = buildSearchQueryFromMessage(cleanMsg, history)
+        val shouldRewrite = (!useFastMode && cleanMsg.length >= 12) || (priorHistory.isNotEmpty() && cleanMsg.length < 36)
+        val searchQuery = if (shouldRewrite) {
+            rewriteSearchQueryWithAi(cleanMsg, priorHistory, settings) ?: heuristicQuery
+        } else {
+            heuristicQuery
+        }
+        val searchTimeoutMs = if (useFastMode) 4_800L else 9_500L
+        val maxSources = if (useFastMode) 4 else 6
+        val contentLimitChars = if (useFastMode) 2_200 else 3_200
 
         var candidates: List<WebPageItem> = try {
             withTimeoutOrNull(searchTimeoutMs) {
@@ -81,7 +88,9 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     page = 1,
                     preferredLangCode = settings.appLanguage.code,
                     strictVerifiedOnly = verifiedOnly,
-                    fastMode = useFastMode
+                    fastMode = useFastMode,
+                    searchApiProvider = settings.searchApiProvider,
+                    searchApiKey = settings.searchApiKey
                 ).results
             }.orEmpty()
         } catch (ce: CancellationException) {
@@ -93,13 +102,15 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         // Only run fallback search when strict verified mode truly returned nothing
         if (candidates.isEmpty() && verifiedOnly) {
             candidates = try {
-                withTimeoutOrNull(if (useFastMode) 3_500L else 7_000L) {
+                withTimeoutOrNull(if (useFastMode) 3_800L else 7_000L) {
                     WebService.search(
                         query = searchQuery,
                         page = 1,
                         preferredLangCode = settings.appLanguage.code,
                         strictVerifiedOnly = false,
-                        fastMode = useFastMode
+                        fastMode = useFastMode,
+                        searchApiProvider = settings.searchApiProvider,
+                        searchApiKey = settings.searchApiKey
                     ).results
                 }.orEmpty()
             } catch (ce: CancellationException) {
@@ -124,20 +135,20 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 systemPrompt = fallbackSys,
                 history = priorHistory,
                 userMessage = effectiveUserMessage,
-                maxOutputTokens = 2048,
+                maxOutputTokens = 4096,
                 onStreamDelta = onStreamDelta
             )
             return@coroutineScope reply to emptyList()
         }
 
         // Concurrent extraction respecting FAST vs THOROUGH mode
-        val semaphore = Semaphore(if (useFastMode) 3 else 4)
+        val semaphore = Semaphore(if (useFastMode) 4 else 5)
         val extractedList = topCandidates.mapIndexed { idx, item ->
             async {
                 semaphore.withPermit {
-                    val hasRichSnippet = item.snippet.length >= 110
+                    val hasRichSnippet = item.snippet.length >= 220
                     val fetchTimeout = if (useFastMode) {
-                        if (hasRichSnippet) 1_900L else 2_400L
+                        if (hasRichSnippet) 1_600L else 2_400L
                     } else {
                         5_000L
                     }
@@ -160,7 +171,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     val resolvedTier = SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
                     val body = fetched?.extractedText?.trim().orEmpty()
                     val usableContent = if (body.length >= 100) {
-                        body.take(1_600)
+                        body.take(contentLimitChars)
                     } else {
                         item.snippet.ifBlank { resolvedTitle }
                     }
@@ -220,11 +231,38 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             systemPrompt = groundedSystemPrompt,
             history = priorHistory,
             userMessage = effectiveUserMessage,
-            maxOutputTokens = 2048,
+            maxOutputTokens = 4096,
             onStreamDelta = onStreamDelta
         )
 
         reply to sourceRefs
+    }
+
+    private suspend fun rewriteSearchQueryWithAi(
+        message: String,
+        history: List<Pair<Boolean, String>>,
+        settings: ApiSettings
+    ): String? = try {
+        withTimeoutOrNull(2_800L) {
+            val contextHint = history.takeLast(4).joinToString("\n") { (isUser, txt) ->
+                (if (isUser) "User: " else "Assistant: ") + txt.take(140)
+            }
+            val rewritten = aiClient.generateText(
+                settings = settings,
+                systemPrompt = "Rewrite the user message into ONE concise web search query (4-9 keywords, no quotes, no explanation, preserve proper nouns/brands/URLs/Arabic or English language). Return ONLY the query.",
+                userPrompt = if (contextHint.isNotBlank()) "Context:\n$contextHint\n\nLatest question:\n$message" else message,
+                maxOutputTokens = 96
+            ).lineSequence().firstOrNull().orEmpty()
+                .replace(Regex("[\"'`]+"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(140)
+            rewritten.takeIf { it.length >= 3 }
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
     }
 
     private fun buildSearchQueryFromMessage(

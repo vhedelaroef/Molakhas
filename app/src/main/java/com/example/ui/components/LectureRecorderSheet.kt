@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,8 +50,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.ai.MultiProviderAiClient
 import com.example.ui.i18n.LocalAppStrings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -65,6 +70,7 @@ fun LectureRecorderSheet(
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -138,6 +144,8 @@ fun LectureRecorderSheet(
     DisposableEffect(Unit) {
         onDispose {
             if (isRecording) releaseRecorder()
+            runCatching { outputFile?.delete() }
+            outputFile = null
         }
     }
 
@@ -231,12 +239,32 @@ fun LectureRecorderSheet(
                     onClick = {
                         isRecording = false
                         releaseRecorder()
-                        val bytes = runCatching { outputFile?.readBytes() }.getOrNull()
-                        runCatching { outputFile?.delete() }
-                        if (bytes != null && bytes.isNotEmpty()) {
-                            onRecordedAudioReady(bytes)
-                        } else {
+                        val file = outputFile
+                        outputFile = null
+                        if (file == null || !file.exists()) {
                             localError = "No audio captured"
+                            return@Button
+                        }
+                        if (file.length() > MultiProviderAiClient.SAFE_INLINE_AUDIO_BYTES) {
+                            runCatching { file.delete() }
+                            localError = "Recording exceeds ${MultiProviderAiClient.SAFE_INLINE_AUDIO_BYTES / (1024 * 1024)} MB safe limit."
+                            return@Button
+                        }
+                        coroutineScope.launch {
+                            val bytes = withContext(Dispatchers.IO) {
+                                try {
+                                    file.readBytes()
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    runCatching { file.delete() }
+                                }
+                            }
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                onRecordedAudioReady(bytes)
+                            } else {
+                                localError = "No audio captured"
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),

@@ -3,12 +3,17 @@ package com.example.data.web
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import com.example.data.model.SearchApiProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.EOFException
 import java.io.IOException
 import java.net.ProtocolException
@@ -95,7 +100,8 @@ object WebService {
             return size > 40
         }
     }
-    private const val SEARCH_CACHE_TTL_MS = 180_000L
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private const val SEARCH_CACHE_TTL_MS = 300_000L
 
     private val faviconCache = object : LruCache<String, Bitmap>(2 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -109,13 +115,16 @@ object WebService {
         page: Int = 1,
         preferredLangCode: String = "ar",
         strictVerifiedOnly: Boolean = false,
-        fastMode: Boolean = false
+        fastMode: Boolean = false,
+        searchApiProvider: SearchApiProvider = SearchApiProvider.AUTO_FREE,
+        searchApiKey: String = ""
     ): WebSearchPage = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         val safePage = page.coerceAtLeast(1)
         if (trimmed.isEmpty()) return@withContext WebSearchPage(emptyList(), safePage, false)
 
-        val cacheKey = "${trimmed.lowercase()}|$safePage|$preferredLangCode|$strictVerifiedOnly|$fastMode"
+        val effectiveApiProvider = if (searchApiKey.isNotBlank()) searchApiProvider else SearchApiProvider.AUTO_FREE
+        val cacheKey = "${trimmed.lowercase()}|$safePage|$preferredLangCode|$strictVerifiedOnly|$fastMode|${effectiveApiProvider.name}"
         val nowMs = System.currentTimeMillis()
         synchronized(searchCacheLock) {
             searchCache[cacheKey]?.let { hit ->
@@ -154,17 +163,35 @@ object WebService {
             }
         }
 
-        val raw = SearchEngineHelper.searchPage(
-            query = trimmed,
-            page = safePage,
-            desiredCount = if (fastMode) 8 else 14,
-            preferredLangCode = preferredLangCode,
-            strictVerifiedOnly = strictVerifiedOnly,
-            fastMode = fastMode,
-            fetcher = { url, headers ->
-                runCatching { fetchSearchText(url, headers, fastMode = fastMode) }.getOrNull()
-            }
-        )
+        val apiResults = if (effectiveApiProvider != SearchApiProvider.AUTO_FREE) {
+            searchViaExternalApi(
+                provider = effectiveApiProvider,
+                apiKey = searchApiKey.trim(),
+                query = trimmed,
+                page = safePage,
+                langCode = preferredLangCode,
+                count = if (fastMode) 8 else 12
+            )
+        } else {
+            emptyList()
+        }
+
+        val raw = if (apiResults.isNotEmpty()) {
+            val filtered = if (strictVerifiedOnly) apiResults.filter { it.trustTier.isVerified } else apiResults
+            filtered.ifEmpty { apiResults }
+        } else {
+            SearchEngineHelper.searchPage(
+                query = trimmed,
+                page = safePage,
+                desiredCount = if (fastMode) 8 else 14,
+                preferredLangCode = preferredLangCode,
+                strictVerifiedOnly = strictVerifiedOnly,
+                fastMode = fastMode,
+                fetcher = { url, headers ->
+                    runCatching { fetchSearchText(url, headers, fastMode = fastMode) }.getOrNull()
+                }
+            )
+        }
 
         raw.forEach { res ->
             val domain = extractDomain(res.url)
@@ -263,7 +290,7 @@ object WebService {
         val directWords = countWords(bodyText)
 
         // Fallback to Jina public markdown reader for JS-heavy SPAs or blocked HTML (< 80 words)
-        if (allowReaderFallback && directWords < 80) {
+        if (allowReaderFallback && directWords < 80 && isSafePublicUrl(finalUrl)) {
             val readerText = runCatching {
                 fetchText(
                     "https://r.jina.ai/$finalUrl",
@@ -400,8 +427,13 @@ object WebService {
         .replace("&hellip;", "…")
         .replace("&raquo;", "»")
         .replace("&laquo;", "«")
+        .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+        }
         .replace(Regex("&#(\\d+);")) { m ->
-            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
 
     private fun fetchText(url: String, extraHeaders: Map<String, String> = emptyMap()): String? {
@@ -496,6 +528,126 @@ object WebService {
             total += n
         }
         return out.toByteArray()
+    }
+
+    /**
+     * Queries a user-configured Search API (Serper/Brave/Tavily) for fast, high-accuracy web and social URLs.
+     * Falls back silently to emptyList() so callers seamlessly degrade to parallel multi-engine search.
+     */
+    internal fun searchViaExternalApi(
+        provider: SearchApiProvider,
+        apiKey: String,
+        query: String,
+        page: Int,
+        langCode: String,
+        count: Int = 10
+    ): List<RawSearchResult> {
+        if (apiKey.isBlank() || provider == SearchApiProvider.AUTO_FREE) return emptyList()
+        return runCatching {
+            when (provider) {
+                SearchApiProvider.AUTO_FREE -> emptyList()
+                SearchApiProvider.SERPER -> {
+                    val bodyJson = JSONObject()
+                        .put("q", query)
+                        .put("num", count.coerceIn(5, 20))
+                        .put("page", page.coerceAtLeast(1))
+                        .apply {
+                            if (langCode.length == 2) put("hl", langCode)
+                        }
+                    val req = Request.Builder()
+                        .url("https://google.serper.dev/search")
+                        .addHeader("X-API-KEY", apiKey)
+                        .addHeader("Content-Type", "application/json")
+                        .post(bodyJson.toString().toRequestBody(JSON_MEDIA))
+                        .build()
+                    searchClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching emptyList()
+                        val root = JSONObject(resp.body?.string().orEmpty())
+                        val organic = root.optJSONArray("organic") ?: return@runCatching emptyList()
+                        buildList {
+                            for (i in 0 until organic.length()) {
+                                val obj = organic.optJSONObject(i) ?: continue
+                                val link = obj.optString("link").trim()
+                                if (!isSafePublicUrl(link)) continue
+                                add(
+                                    RawSearchResult(
+                                        url = link,
+                                        title = obj.optString("title").trim(),
+                                        snippet = obj.optString("snippet").trim(),
+                                        sourceEngine = "Serper",
+                                        trustTier = SourceTrustClassifier.classify(link, "Serper")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                SearchApiProvider.BRAVE -> {
+                    val pageOffset = (page - 1).coerceIn(0, 9)
+                    val encodedQ = URLEncoder.encode(query, "UTF-8")
+                    val req = Request.Builder()
+                        .url("https://api.search.brave.com/res/v1/web/search?q=$encodedQ&count=${count.coerceIn(5, 20)}&offset=$pageOffset")
+                        .addHeader("X-Subscription-Token", apiKey)
+                        .addHeader("Accept", "application/json")
+                        .build()
+                    searchClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching emptyList()
+                        val root = JSONObject(resp.body?.string().orEmpty())
+                        val results = root.optJSONObject("web")?.optJSONArray("results") ?: return@runCatching emptyList()
+                        buildList {
+                            for (i in 0 until results.length()) {
+                                val obj = results.optJSONObject(i) ?: continue
+                                val link = obj.optString("url").trim()
+                                if (!isSafePublicUrl(link)) continue
+                                add(
+                                    RawSearchResult(
+                                        url = link,
+                                        title = obj.optString("title").trim(),
+                                        snippet = obj.optString("description").trim(),
+                                        sourceEngine = "Brave API",
+                                        trustTier = SourceTrustClassifier.classify(link, "Brave API")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                SearchApiProvider.TAVILY -> {
+                    val bodyJson = JSONObject()
+                        .put("api_key", apiKey)
+                        .put("query", query)
+                        .put("search_depth", "basic")
+                        .put("max_results", count.coerceIn(5, 15))
+                        .put("include_answer", false)
+                    val req = Request.Builder()
+                        .url("https://api.tavily.com/search")
+                        .addHeader("Content-Type", "application/json")
+                        .post(bodyJson.toString().toRequestBody(JSON_MEDIA))
+                        .build()
+                    searchClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching emptyList()
+                        val root = JSONObject(resp.body?.string().orEmpty())
+                        val results = root.optJSONArray("results") ?: return@runCatching emptyList()
+                        buildList {
+                            for (i in 0 until results.length()) {
+                                val obj = results.optJSONObject(i) ?: continue
+                                val link = obj.optString("url").trim()
+                                if (!isSafePublicUrl(link)) continue
+                                add(
+                                    RawSearchResult(
+                                        url = link,
+                                        title = obj.optString("title").trim(),
+                                        snippet = obj.optString("content").trim().take(1200),
+                                        sourceEngine = "Tavily",
+                                        trustTier = SourceTrustClassifier.classify(link, "Tavily")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun <T> executeWithFallback(req: Request, block: (okhttp3.Response) -> T): T {

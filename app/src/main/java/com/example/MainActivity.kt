@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -271,8 +272,9 @@ private fun MulakhisApp(
     var showRecorderSheet by remember { mutableStateOf(false) }
     var isUnlocked by remember { mutableStateOf(false) }
 
-    // Trigger Biometric App Lock prompt on launch when enabled
-    LaunchedEffect(state.settings.biometricLockEnabled) {
+    // Trigger Biometric App Lock prompt on launch only after persisted settings finish loading
+    LaunchedEffect(state.isSettingsLoaded, state.settings.biometricLockEnabled) {
+        if (!state.isSettingsLoaded) return@LaunchedEffect
         if (!state.settings.biometricLockEnabled) {
             isUnlocked = true
         } else if (!isUnlocked) {
@@ -340,6 +342,15 @@ private fun MulakhisApp(
         if (uri != null && pendingAnkiCards.isNotEmpty()) {
             viewModel.exportAnkiCsvToUri(uri, pendingAnkiCards, pendingAnkiDeckTag)
         }
+    }
+
+    // Wait for persisted settings before rendering content to prevent flashing locked data
+    if (!state.isSettingsLoaded) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {}
+        return
     }
 
     if (state.settings.biometricLockEnabled && !isUnlocked) {
@@ -442,13 +453,16 @@ private fun MulakhisApp(
     val exportMdLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri ->
-        if (uri != null && pendingExportText.isNotEmpty()) {
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingExportText.toByteArray(Charsets.UTF_8))
-                }
-            }.isSuccess
+        val textToWrite = pendingExportText
+        if (uri != null && textToWrite.isNotEmpty()) {
             coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(textToWrite.toByteArray(Charsets.UTF_8))
+                        } ?: error("Cannot open output stream")
+                    }.isSuccess
+                }
                 snackbarHostState.showSnackbar(
                     if (ok) strings.exportedMdOk else strings.exportFailed
                 )
@@ -460,13 +474,16 @@ private fun MulakhisApp(
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
-        if (uri != null && pendingExportText.isNotEmpty()) {
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingExportText.toByteArray(Charsets.UTF_8))
-                }
-            }.isSuccess
+        val textToWrite = pendingExportText
+        if (uri != null && textToWrite.isNotEmpty()) {
             coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(textToWrite.toByteArray(Charsets.UTF_8))
+                        } ?: error("Cannot open output stream")
+                    }.isSuccess
+                }
                 snackbarHostState.showSnackbar(
                     if (ok) strings.exportedTxtOk else strings.exportFailed
                 )
@@ -542,8 +559,10 @@ private fun MulakhisApp(
         val useRail = maxWidth >= 700.dp && state.activeResult == null
 
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(com.example.ui.theme.LuxuryTokens.ambientBackdropBrush),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
@@ -556,54 +575,85 @@ private fun MulakhisApp(
                                 contentDescription = strings.aiChat.openAssistantFab
                             )
                         },
-                        text = { Text(strings.aiChat.openAssistantFab) },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        text = {
+                            Text(
+                                text = strings.aiChat.openAssistantFab,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("open_ai_chat_fab")
                     )
                 }
             },
             bottomBar = {
                 if (!useRail && state.activeResult == null) {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            tonalElevation = 0.dp
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 560.dp),
+                            shape = RoundedCornerShape(26.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 10.dp,
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                brush = com.example.ui.theme.LuxuryTokens.subtleBorderBrush
+                            )
                         ) {
-                            AppTab.entries.forEach { tab ->
-                                val selected = state.activeTab == tab
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.12f else 1.0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    ),
-                                    label = "nav_icon_scale"
-                                )
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = tabIcon(tab, selected),
-                                            contentDescription = strings.tabLabel(tab),
-                                            modifier = Modifier.graphicsLayer {
-                                                scaleX = iconScale
-                                                scaleY = iconScale
-                                            }
-                                        )
-                                    },
-                                    label = { Text(strings.tabLabel(tab), maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                )
+                            NavigationBar(
+                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                tonalElevation = 0.dp,
+                                windowInsets = WindowInsets(0, 0, 0, 0)
+                            ) {
+                                AppTab.entries.forEach { tab ->
+                                    val selected = state.activeTab == tab
+                                    val iconScale by animateFloatAsState(
+                                        targetValue = if (selected) 1.14f else 1.0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        ),
+                                        label = "nav_icon_scale"
+                                    )
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { viewModel.selectTab(tab) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = tabIcon(tab, selected),
+                                                contentDescription = strings.tabLabel(tab),
+                                                modifier = Modifier.graphicsLayer {
+                                                    scaleX = iconScale
+                                                    scaleY = iconScale
+                                                }
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = strings.tabLabel(tab),
+                                                maxLines = 1,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -972,6 +1022,9 @@ private fun MulakhisApp(
                                     onUpdateFormatConfig = { viewModel.updateFormatConfig(it) },
                                     onUpdateLanguage = { viewModel.updateLanguage(it) },
                                     onUpdateSearchSpeedMode = { viewModel.updateSearchSpeedMode(it) },
+                                    onUpdateAutoFallback = { viewModel.updateAutoFallbackEnabled(it) },
+                                    onUpdateSearchApiProvider = { viewModel.updateSearchApiProvider(it) },
+                                    onUpdateSearchApiKey = { viewModel.updateSearchApiKey(it) },
                                     onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                     onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
@@ -1015,6 +1068,9 @@ private fun MulakhisApp(
                 onUpdateFormatConfig = { viewModel.updateFormatConfig(it) },
                 onUpdateLanguage = { viewModel.updateLanguage(it) },
                 onUpdateSearchSpeedMode = { viewModel.updateSearchSpeedMode(it) },
+                onUpdateAutoFallback = { viewModel.updateAutoFallbackEnabled(it) },
+                onUpdateSearchApiProvider = { viewModel.updateSearchApiProvider(it) },
+                onUpdateSearchApiKey = { viewModel.updateSearchApiKey(it) },
                 onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
@@ -1242,7 +1298,9 @@ private fun MulakhisApp(
             isTranscribing = state.isTranscribingLecture,
             errorMessage = state.lectureError,
             onRecordedAudioReady = { bytes ->
-                viewModel.transcribeRecordedLecture(bytes)
+                viewModel.transcribeRecordedLecture(bytes) {
+                    showRecorderSheet = false
+                }
             },
             onDismiss = { showRecorderSheet = false }
         )

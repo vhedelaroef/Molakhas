@@ -83,7 +83,10 @@ class SummaryTtsManager(
     private var currentSettings: ApiSettings = ApiSettings()
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
+    private val trackLock = Any()
+    @Volatile
     private var activeTrack: AudioTrack? = null
+    @Volatile
     private var isPausedFlag = false
     private var pausedSampleOffset = 0
 
@@ -226,21 +229,14 @@ class SummaryTtsManager(
         )
         _state.update { it.copy(speed = safe) }
 
-        val track = activeTrack
-        if (track != null && _state.value.engine == TtsEngine.GEMINI_AI) {
-            runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    val params = PlaybackParams().setSpeed(safe).setPitch(1.0f)
-                    track.playbackParams = params
-                }
-            }
-            // Note: PCM loop reads _state.value.speed live on every frame if using fallback time-stretch.
-        } else if (_state.value.engine == TtsEngine.DEVICE_TTS) {
+        if (_state.value.engine == TtsEngine.DEVICE_TTS) {
             runCatching { deviceTts?.setSpeechRate(safe) }
             if (_state.value.isPlaying) {
                 playFromChunk(_state.value.currentChunkIndex, startOffsetSamples = 0)
             }
         }
+        // For GEMINI_AI, playPcmWithVariableSpeed reads _state.value.speed on its own loop thread
+        // (avoiding cross-thread AudioTrack mutation / wrong speed during overlap-add stretching).
     }
 
     fun updateVoice(voice: GeminiVoice) {
@@ -347,10 +343,12 @@ class SummaryTtsManager(
                         }
 
                         _state.update { it.copy(isLoading = false, isPlaying = true) }
+                        syncNotification(isPlaying = true)
                         playPcmWithVariableSpeed(audio, offsetSamples)
                         offsetSamples = 0
                     } else {
                         _state.update { it.copy(isLoading = false, isPlaying = true, chunkProgress = 0f) }
+                        syncNotification(isPlaying = true)
                         speakWithDeviceTts(chunkText, _state.value.speed, currentSettings.appLanguage)
                         offsetSamples = 0
                         _state.update { it.copy(chunkProgress = 1f) }
@@ -367,6 +365,7 @@ class SummaryTtsManager(
                             errorMessage = e.message ?: "تعذر تشغيل القراءة الصوتية."
                         )
                     }
+                    syncNotification(isPlaying = false)
                     return@launch
                 }
             }
@@ -380,6 +379,7 @@ class SummaryTtsManager(
                         chunkProgress = 1f
                     )
                 }
+                syncNotification(isPlaying = false)
             }
         }
     }
@@ -492,9 +492,7 @@ class SummaryTtsManager(
                         languageCode = bcp47
                     )
                 }
-                AiProviderType.OPENROUTER,
-                AiProviderType.DEEPSEEK,
-                AiProviderType.CUSTOM -> {
+                else -> {
                     throw AiApiException(
                         "صوت Gemini بالذكاء الاصطناعي يعمل عند اختيار «Gemini المدمج» أو «Gemini API (مفتاح خاص)» في الإعدادات. يمكنك التبديل إلى «صوت الجهاز» للقراءة الفورية."
                     )
@@ -553,13 +551,23 @@ class SummaryTtsManager(
                 throw AiApiException("فشل طلب Gemini TTS (${response.code}). تحقق من صلاحية المفتاح أو بدّل إلى صوت الجهاز.")
             }
             val json = JSONObject(bodyStr)
-            val part = json.optJSONArray("candidates")
+            val parts = json.optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optJSONObject("inlineData")
-                ?: throw AiApiException("لم يُعد خادم Gemini بيانات صوتية.")
+            var part: JSONObject? = null
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val candidate = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                    if (candidate != null && !candidate.isNull("data") && candidate.optString("data").isNotBlank()) {
+                        part = candidate
+                        break
+                    }
+                }
+            }
+            if (part == null) {
+                throw AiApiException("لم يُعد خادم Gemini بيانات صوتية.")
+            }
             val mime = part.optString("mimeType", "audio/L16;codec=pcm;rate=24000")
             val b64 = part.optString("data", "")
             if (b64.isBlank()) throw AiApiException("البيانات الصوتية المستلمة فارغة.")
@@ -611,13 +619,17 @@ class SummaryTtsManager(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
-        activeTrack = track
+        synchronized(trackLock) {
+            activeTrack = track
+        }
 
         try {
             val initialSpeed = _state.value.speed.coerceIn(0.25f, 5.0f)
             val nativeSpeedOk = runCatching {
                 track.playbackParams = PlaybackParams().setSpeed(initialSpeed).setPitch(1.0f)
             }.isSuccess
+            var lastAppliedNativeSpeed = if (nativeSpeedOk) initialSpeed else -1f
+            var wasUsingOverlapAdd = false
 
             track.play()
 
@@ -636,19 +648,28 @@ class SummaryTtsManager(
                 val speed = _state.value.speed.coerceIn(0.25f, 5.0f)
 
                 if (nativeSpeedOk && speed in 0.5f..2.0f) {
+                    wasUsingOverlapAdd = false
                     val count = min(nativeChunk.size, totalSamples - pos)
                     System.arraycopy(samples, pos, nativeChunk, 0, count)
-                    runCatching {
-                        track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1.0f)
+                    if (kotlin.math.abs(speed - lastAppliedNativeSpeed) > 0.01f) {
+                        runCatching {
+                            track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1.0f)
+                            lastAppliedNativeSpeed = speed
+                        }
                     }
                     val written = track.write(nativeChunk, 0, count)
                     if (written <= 0) break
                     pos += written
                 } else {
                     // Pitch-preserving overlap-add time-stretching for full 0.25x - 5.0x range
-                    if (nativeSpeedOk) {
+                    if (!wasUsingOverlapAdd) {
+                        overlap.fill(0f)
+                        wasUsingOverlapAdd = true
+                    }
+                    if (nativeSpeedOk && kotlin.math.abs(lastAppliedNativeSpeed - 1.0f) > 0.01f) {
                         runCatching {
                             track.playbackParams = PlaybackParams().setSpeed(1.0f).setPitch(1.0f)
+                            lastAppliedNativeSpeed = 1.0f
                         }
                     }
                     for (i in 0 until hopOut) {
@@ -674,8 +695,10 @@ class SummaryTtsManager(
                 delay(120)
             }
         } finally {
-            if (activeTrack === track) {
-                activeTrack = null
+            synchronized(trackLock) {
+                if (activeTrack === track) {
+                    activeTrack = null
+                }
             }
             runCatching {
                 track.pause()
@@ -698,12 +721,11 @@ class SummaryTtsManager(
     }
 
     private fun releaseActiveTrack() {
-        val t = activeTrack ?: return
-        activeTrack = null
+        val t = synchronized(trackLock) { activeTrack } ?: return
+        // Only pause/flush here to unblock any concurrent write(); playPcmWithVariableSpeed's finally block releases the track safely.
         runCatching {
             t.pause()
             t.flush()
-            t.release()
         }
     }
 
@@ -715,14 +737,28 @@ class SummaryTtsManager(
         }
         return suspendCancellableCoroutine { cont ->
             lateinit var tts: TextToSpeech
+            var settled = false
             tts = TextToSpeech(appContext) { status ->
+                settled = true
                 if (status == TextToSpeech.SUCCESS) {
-                    deviceTts = tts
-                    deviceTtsReady = true
-                    applyDeviceLocale(tts, language)
-                    if (cont.isActive) cont.resume(tts)
+                    if (cont.isActive) {
+                        deviceTts = tts
+                        deviceTtsReady = true
+                        applyDeviceLocale(tts, language)
+                        cont.resume(tts)
+                    } else {
+                        runCatching { tts.shutdown() }
+                    }
                 } else {
-                    if (cont.isActive) cont.resume(tts)
+                    runCatching { tts.shutdown() }
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(AiApiException("تعذر تهيئة محرك صوت الجهاز (TTS).")))
+                    }
+                }
+            }
+            cont.invokeOnCancellation {
+                if (!settled) {
+                    runCatching { tts.shutdown() }
                 }
             }
         }
@@ -811,12 +847,19 @@ class SummaryTtsManager(
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(id: String?) {
-                    if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                    if (id == utteranceId && cont.isActive) {
+                        cont.resumeWith(Result.failure(AiApiException("حدث خطأ أثناء القراءة بصوت الجهاز.")))
+                    }
+                }
+                override fun onError(id: String?, errorCode: Int) {
+                    if (id == utteranceId && cont.isActive) {
+                        cont.resumeWith(Result.failure(AiApiException("حدث خطأ أثناء القراءة بصوت الجهاز (رمز: $errorCode).")))
+                    }
                 }
             })
             val result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (result != TextToSpeech.SUCCESS && cont.isActive) {
-                cont.resume(Unit)
+                cont.resumeWith(Result.failure(AiApiException("تعذر بدء القراءة بصوت الجهاز.")))
             }
             cont.invokeOnCancellation {
                 runCatching { tts.stop() }

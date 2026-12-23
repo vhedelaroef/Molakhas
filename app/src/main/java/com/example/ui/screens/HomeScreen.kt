@@ -281,54 +281,72 @@ fun HomeScreen(
             // 8. Primary Summarize CTA
             item {
                 val canSummarize = activeDocuments.isNotEmpty() && effectiveSelectedChunks.isNotEmpty() && !isBusy
-                Button(
-                    onClick = {
-                        if (!settings.hasValidKeyOrLocal) {
-                            onOpenSettingsSheet()
-                        } else {
-                            onStartSummarize()
-                        }
-                    },
-                    enabled = canSummarize,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("start_summarize_button"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        .height(58.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            brush = if (canSummarize) {
+                                com.example.ui.theme.LuxuryTokens.goldCtaBrush
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                )
+                            }
+                        )
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = when {
-                            loadedDocuments.isEmpty() -> strings.ctaUploadFirst
-                            activeDocuments.isEmpty() -> strings.ctaSelectBook
-                            !settings.hasValidKeyOrLocal -> strings.ctaSetApiKey
-                            effectiveSelectedChunks.isEmpty() -> strings.ctaSelectChapterOrOcr
-                            activeDocuments.size >= 2 -> if (outputMode == OutputMode.EXPAND) {
-                                strings.ctaExpandMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                    Button(
+                        onClick = {
+                            if (!settings.hasValidKeyOrLocal) {
+                                onOpenSettingsSheet()
                             } else {
-                                strings.ctaSummarizeMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                                onStartSummarize()
                             }
-                            effectiveSelectedChunks.size > 1 -> if (outputMode == OutputMode.EXPAND) {
-                                strings.ctaExpandParts(effectiveSelectedChunks.size)
-                            } else {
-                                strings.ctaSummarizeParts(effectiveSelectedChunks.size)
-                            }
-                            outputMode == OutputMode.EXPAND -> strings.ctaExpandNow
-                            else -> strings.startSummarizeLabel
                         },
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+                        enabled = canSummarize,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("start_summarize_button"),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = when {
+                                loadedDocuments.isEmpty() -> strings.ctaUploadFirst
+                                activeDocuments.isEmpty() -> strings.ctaSelectBook
+                                !settings.hasValidKeyOrLocal -> strings.ctaSetApiKey
+                                effectiveSelectedChunks.isEmpty() -> strings.ctaSelectChapterOrOcr
+                                activeDocuments.size >= 2 -> if (outputMode == OutputMode.EXPAND) {
+                                    strings.ctaExpandMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                                } else {
+                                    strings.ctaSummarizeMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                                }
+                                effectiveSelectedChunks.size > 1 -> if (outputMode == OutputMode.EXPAND) {
+                                    strings.ctaExpandParts(effectiveSelectedChunks.size)
+                                } else {
+                                    strings.ctaSummarizeParts(effectiveSelectedChunks.size)
+                                }
+                                outputMode == OutputMode.EXPAND -> strings.ctaExpandNow
+                                else -> strings.startSummarizeLabel
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
             }
@@ -356,14 +374,15 @@ private fun HeroBannerCard(
     var showLangMenu by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(178.dp)
+                .height(192.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_library_1797611170585),
@@ -371,7 +390,7 @@ private fun HeroBannerCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // Theme-aware scrim for crisp legibility in Dark, AMOLED, Sepia, and Light modes
+            // Luxury multi-stop scrim with warm champagne ambient sheen
             val scrimBase = MaterialTheme.colorScheme.surfaceContainerLow
             Box(
                 modifier = Modifier
@@ -379,9 +398,22 @@ private fun HeroBannerCard(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                scrimBase.copy(alpha = 0.25f),
-                                scrimBase.copy(alpha = 0.80f),
+                                scrimBase.copy(alpha = 0.20f),
+                                scrimBase.copy(alpha = 0.78f),
                                 scrimBase.copy(alpha = 0.96f)
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                Color.Transparent,
+                                scrimBase.copy(alpha = 0.45f)
                             )
                         )
                     )
@@ -389,7 +421,7 @@ private fun HeroBannerCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(

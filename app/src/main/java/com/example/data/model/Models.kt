@@ -109,6 +109,64 @@ enum class AiProviderType(
             "gemini-4-hydrogen" to "Gemini 4 Hydrogen"
         )
     ),
+    GROQ(
+        displayNameAr = "Groq Cloud (فائق السرعة)",
+        subtitleAr = "استجابة فورية مع حصة مجانية سخية عبر Llama & Qwen",
+        defaultBaseUrl = "https://api.groq.com/openai/v1",
+        defaultModel = "llama-3.3-70b-versatile",
+        supportsVision = false,
+        requiresApiKey = true,
+        freeHintAr = "مفتاح مجاني من console.groq.com — من أسرع المزوّدين في التلخيص والدردشة العربية.",
+        presetModels = listOf(
+            "llama-3.3-70b-versatile" to "Llama 3.3 70B (متوازن وسريع)",
+            "qwen/qwen3-32b" to "Qwen 3 32B (قوي بالعربية)",
+            "meta-llama/llama-4-scout-17b-16e-instruct" to "Llama 4 Scout 17B",
+            "llama-3.1-8b-instant" to "Llama 3.1 8B (أسرع ما يمكن)"
+        )
+    ),
+    OPENAI(
+        displayNameAr = "OpenAI API (GPT)",
+        subtitleAr = "موديلات GPT-4.1 وGPT-4o وo4-mini مباشرة",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4.1-mini",
+        supportsVision = true,
+        requiresApiKey = true,
+        freeHintAr = "أضف مفتاحك من platform.openai.com — يدعم قراءة الصور (OCR) والدردشة الذكية.",
+        presetModels = listOf(
+            "gpt-4.1-mini" to "GPT-4.1 Mini (متوازن واقتصادي)",
+            "gpt-4.1" to "GPT-4.1 (دقة عالية)",
+            "gpt-4o-mini" to "GPT-4o Mini (سريع جداً)",
+            "o4-mini" to "o4-mini (تفكير وتحليل)"
+        )
+    ),
+    CLAUDE(
+        displayNameAr = "Anthropic Claude",
+        subtitleAr = "ممتاز في الصياغة الراقية والتحليل العميق والملخصات الطويلة",
+        defaultBaseUrl = "https://api.anthropic.com/v1",
+        defaultModel = "claude-sonnet-4-20250514",
+        supportsVision = true,
+        requiresApiKey = true,
+        freeHintAr = "مفتاحك من console.anthropic.com — يعمل مباشرة عبر Messages API الرسمية ويدعم الصور.",
+        presetModels = listOf(
+            "claude-sonnet-4-20250514" to "Claude Sonnet 4 (متوازن وقوي)",
+            "claude-3-5-haiku-latest" to "Claude 3.5 Haiku (سريع واقتصادي)",
+            "claude-3-7-sonnet-latest" to "Claude 3.7 Sonnet (تحليلي)"
+        )
+    ),
+    PERPLEXITY(
+        displayNameAr = "Perplexity Sonar (بحث حي)",
+        subtitleAr = "إجابات موثّقة مباشرة ببحث ويب حي من Perplexity",
+        defaultBaseUrl = "https://api.perplexity.ai",
+        defaultModel = "sonar",
+        supportsVision = false,
+        requiresApiKey = true,
+        freeHintAr = "مفتاحك من perplexity.ai/settings/api — رائع للأسئلة الحية والأخبار والمراجع الحديثة.",
+        presetModels = listOf(
+            "sonar" to "Sonar (بحث سريع)",
+            "sonar-pro" to "Sonar Pro (بحث عميق بمصادر أكثر)",
+            "sonar-reasoning-pro" to "Sonar Reasoning Pro (تحليلي)"
+        )
+    ),
     OPENROUTER(
         displayNameAr = "OpenRouter API",
         subtitleAr = "موديلات مجانية متعددة عبر مفتاح واحد",
@@ -138,17 +196,59 @@ enum class AiProviderType(
             "deepseek-reasoner" to "DeepSeek Reasoner (R1 - تحليلي)"
         )
     ),
+    MISTRAL(
+        displayNameAr = "Mistral AI",
+        subtitleAr = "موديلات أوروبية سريعة ومتميزة متعددة اللغات",
+        defaultBaseUrl = "https://api.mistral.ai/v1",
+        defaultModel = "mistral-small-latest",
+        supportsVision = true,
+        requiresApiKey = true,
+        freeHintAr = "مفتاح من console.mistral.ai — يدعم اللغات المتعددة وقراءة الصور.",
+        presetModels = listOf(
+            "mistral-small-latest" to "Mistral Small (سريع واقتصادي)",
+            "mistral-medium-latest" to "Mistral Medium (متوازن)",
+            "mistral-large-latest" to "Mistral Large (الأقوى)"
+        )
+    ),
+    XAI(
+        displayNameAr = "xAI Grok",
+        subtitleAr = "موديلات Grok السريعة والذكية مباشرة من xAI",
+        defaultBaseUrl = "https://api.x.ai/v1",
+        defaultModel = "grok-3-mini",
+        supportsVision = false,
+        requiresApiKey = true,
+        freeHintAr = "مفتاح من console.x.ai — قوي في الشرح المختصر والتحليل.",
+        presetModels = listOf(
+            "grok-3-mini" to "Grok 3 Mini (سريع)",
+            "grok-3" to "Grok 3 (متقدم)"
+        )
+    ),
+    OLLAMA(
+        displayNameAr = "Ollama / LM Studio (محلي)",
+        subtitleAr = "خصوصية تامة وبدون مفتاح API على جهازك أو شبكتك",
+        defaultBaseUrl = "http://127.0.0.1:11434/v1",
+        defaultModel = "qwen2.5:7b",
+        supportsVision = false,
+        requiresApiKey = false,
+        freeHintAr = "شغّل Ollama على الكمبيوتر وضع عنوان IP الخاص به (أو 10.0.2.2:11434/v1 للمحاكي).",
+        presetModels = listOf(
+            "qwen2.5:7b" to "Qwen 2.5 7B (عربي ممتاز)",
+            "llama3.2:latest" to "Llama 3.2 (خفيف وسريع)",
+            "gemma3:4b" to "Gemma 3 4B (متوازن)",
+            "deepseek-r1:7b" to "DeepSeek R1 7B (تحليلي)"
+        )
+    ),
     CUSTOM(
         displayNameAr = "مزود مخصص (OpenAI-Compatible)",
-        subtitleAr = "Groq, Mistral, Together, Ollama أو أي بوابة مجانية",
-        defaultBaseUrl = "https://api.groq.com/openai/v1",
-        defaultModel = "llama-3.3-70b-versatile",
+        subtitleAr = "Together, Cerebras, Fireworks أو أي بوابة متوافقة",
+        defaultBaseUrl = "https://api.together.xyz/v1",
+        defaultModel = "meta-llama/Llama-3.3-70B-Instruct-Turbo",
         supportsVision = false,
         requiresApiKey = true,
         freeHintAr = "أدخل Base URL والمفتاح واسم الموديل لأي خدمة متوافقة مع OpenAI",
         presetModels = listOf(
-            "llama-3.3-70b-versatile" to "Groq Llama 3.3 70B (مجاني سريع)",
-            "meta-llama/llama-4-scout-17b-16e-instruct" to "Groq Llama 4 Scout",
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo" to "Together Llama 3.3 70B",
+            "llama-3.3-70b" to "Cerebras Llama 3.3 70B",
             "mistral-small-latest" to "Mistral Small"
         )
     )
@@ -267,6 +367,38 @@ enum class SearchSpeedMode {
     THOROUGH
 }
 
+enum class SearchApiProvider(
+    val displayNameAr: String,
+    val displayNameEn: String,
+    val hintAr: String,
+    val hintEn: String
+) {
+    AUTO_FREE(
+        displayNameAr = "بحث مجاني متعدد المحركات (بدون مفتاح)",
+        displayNameEn = "Free Multi-Engine Search (No Key)",
+        hintAr = "يبحث بالتوازي في DuckDuckGo وBing وYahoo وBrave وOpenAlex بدون تكلفة.",
+        hintEn = "Queries DuckDuckGo, Bing, Yahoo, Brave & OpenAlex in parallel with no API key."
+    ),
+    SERPER(
+        displayNameAr = "Serper (Google Search API)",
+        displayNameEn = "Serper (Google Search API)",
+        hintAr = "أفضل دقة لنتائج Google وInstagram وTikTok (خطة مجانية 2,500 بحث من serper.dev).",
+        hintEn = "Best Google, Instagram & TikTok accuracy (2,500 free queries at serper.dev)."
+    ),
+    BRAVE(
+        displayNameAr = "Brave Search API",
+        displayNameEn = "Brave Search API",
+        hintAr = "سريع ومستقل مع باقة مجانية شهرية من api.search.brave.com.",
+        hintEn = "Fast independent web index with monthly free tier at api.search.brave.com."
+    ),
+    TAVILY(
+        displayNameAr = "Tavily AI Search",
+        displayNameEn = "Tavily AI Search",
+        hintAr = "مصمم للـ AI Chat ويعيد مقاطع نصية نظيفة وجاهزة (خطة مجانية من tavily.com).",
+        hintEn = "Built for AI chat with crisp extracted content (free tier at tavily.com)."
+    )
+}
+
 data class ApiSettings(
     val activeProvider: AiProviderType = AiProviderType.BUILT_IN_GEMINI,
     val configs: Map<AiProviderType, ProviderConfig> = AiProviderType.entries.associateWith {
@@ -283,7 +415,10 @@ data class ApiSettings(
     val formatConfig: SummaryFormatConfig = SummaryFormatConfig(),
     val ttsSettings: TtsSettings = TtsSettings(),
     val searchSpeedMode: SearchSpeedMode = SearchSpeedMode.FAST,
-    val biometricLockEnabled: Boolean = false
+    val biometricLockEnabled: Boolean = false,
+    val autoFallbackEnabled: Boolean = false,
+    val searchApiProvider: SearchApiProvider = SearchApiProvider.AUTO_FREE,
+    val searchApiKey: String = ""
 ) {
     val currentConfig: ProviderConfig
         get() = configs[activeProvider] ?: ProviderConfig(

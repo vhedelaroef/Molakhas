@@ -8,6 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -19,7 +20,36 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.stringsFor
 
-private val ColorTokenHighest = Color(0xFF283446)
+private val ColorTokenHighest = Color(0xFF25304A)
+
+object LuxuryTokens {
+    val goldCtaBrush: Brush
+        @Composable get() = Brush.linearGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.86f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+            )
+        )
+
+    val subtleBorderBrush: Brush
+        @Composable get() = Brush.linearGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
+            )
+        )
+
+    val ambientBackdropBrush: Brush
+        @Composable get() = Brush.verticalGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
+                MaterialTheme.colorScheme.background,
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.04f)
+            )
+        )
+}
 
 private val MulakhisDarkScheme = darkColorScheme(
     primary = AmberPrimary,
@@ -151,10 +181,10 @@ private val MulakhisLightScheme = lightColorScheme(
 )
 
 val MulakhisShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable

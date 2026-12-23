@@ -416,7 +416,7 @@ open class FirebaseAiService(
                     text(text)
                 }
             }
-        val safeMaxTokens = maxOutputTokens.coerceIn(512, 4096)
+        val safeMaxTokens = maxOutputTokens.coerceIn(1024, 16384)
 
         try {
             return withAppCheckRetry {

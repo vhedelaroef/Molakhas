@@ -368,7 +368,11 @@ class AiChapterDetector(private val aiClient: MultiProviderAiClient) {
             val start = maxOf(spec.start, prevEnd + 1)
             if (start > totalUnits) return@forEachIndexed
             val nextStart = sorted.getOrNull(idx + 1)?.start ?: (totalUnits + 1)
-            val end = minOf(maxOf(spec.end, nextStart - 1), totalUnits).coerceAtLeast(start)
+            val end = if (nextStart > start) {
+                minOf(nextStart - 1, totalUnits)
+            } else {
+                minOf(spec.end, totalUnits).coerceAtLeast(start)
+            }
             normalized.add(ChapterSpec(title = spec.title, start = start, end = end))
         }
 

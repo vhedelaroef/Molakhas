@@ -114,20 +114,22 @@ class CloudSummaryRepository(
                 .document(uid)
                 .collection("summaries")
                 .document(docId)
-            val snap = docRef.get().await()
-            val payload = if (!snap.exists()) {
-                CloudSummary.toCreateMap(entity)
-            } else {
-                CloudSummary.toUpdateMap(entity)
-            }
-            check(CloudSummary.estimateDocumentUtf8Bytes(payload) <= CloudSummary.MAX_SAFE_DOCUMENT_BYTES) {
+            val createPayload = CloudSummary.toCreateMap(entity)
+            val updatePayload = CloudSummary.toUpdateMap(entity)
+            check(CloudSummary.estimateDocumentUtf8Bytes(createPayload) <= CloudSummary.MAX_SAFE_DOCUMENT_BYTES) {
                 "Summary document exceeds safe UTF-8 byte limit for cloud sync."
             }
-            if (!snap.exists()) {
-                docRef.set(payload).await()
-            } else {
-                docRef.update(payload).await()
+            check(CloudSummary.estimateDocumentUtf8Bytes(updatePayload) <= CloudSummary.MAX_SAFE_DOCUMENT_BYTES) {
+                "Summary document exceeds safe UTF-8 byte limit for cloud sync."
             }
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                if (!snap.exists()) {
+                    tx.set(docRef, createPayload)
+                } else {
+                    tx.update(docRef, updatePayload)
+                }
+            }.await()
             Result.success(docId)
         } catch (e: CancellationException) {
             throw e

@@ -228,15 +228,18 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
     }
 
     companion object {
+        private fun JSONObject.optNonNullString(key: String, fallback: String = ""): String =
+            if (isNull(key)) fallback else optString(key, fallback)
+
         fun parseGlossary(raw: String): List<GlossaryEntry> {
             val cleaned = extractJsonArray(raw)
             val arr = runCatching { JSONArray(cleaned) }.getOrNull() ?: return emptyList()
             return buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val term = obj.optString("term", "").trim()
-                    val def = obj.optString("definition", "").trim()
-                    val cat = obj.optString("category", "Concept").trim().ifBlank { "Concept" }
+                    val term = obj.optNonNullString("term", "").trim()
+                    val def = obj.optNonNullString("definition", "").trim()
+                    val cat = obj.optNonNullString("category", "Concept").trim().ifBlank { "Concept" }
                     if (term.isNotEmpty() && def.isNotEmpty()) {
                         add(GlossaryEntry(term = term, definition = def, category = cat))
                     }
@@ -250,8 +253,8 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
             return buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val front = obj.optString("front", "").trim()
-                    val back = obj.optString("back", "").trim()
+                    val front = obj.optNonNullString("front", "").trim()
+                    val back = obj.optNonNullString("back", "").trim()
                     if (front.isNotEmpty() && back.isNotEmpty()) {
                         add(FlashcardItem(front = front, back = back))
                     }
@@ -265,17 +268,17 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
             return buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val q = obj.optString("question", "").trim()
+                    val q = obj.optNonNullString("question", "").trim()
                     val optsArr = obj.optJSONArray("options") ?: continue
                     val options = buildList {
                         for (j in 0 until optsArr.length()) {
-                            val opt = optsArr.optString(j, "").trim()
+                            val opt = if (optsArr.isNull(j)) "" else optsArr.optString(j, "").trim()
                             if (opt.isNotEmpty()) add(opt)
                         }
                     }
                     if (q.isEmpty() || options.size < 2) continue
                     val idx = obj.optInt("correctIndex", 0).coerceIn(0, options.lastIndex)
-                    val exp = obj.optString("explanation", "").trim()
+                    val exp = obj.optNonNullString("explanation", "").trim()
                     add(QuizQuestion(question = q, options = options, correctIndex = idx, explanation = exp))
                 }
             }
@@ -289,7 +292,7 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
         }
 
         private fun parseNode(obj: JSONObject, depth: Int): MindMapNode? {
-            val title = obj.optString("title", "").trim()
+            val title = obj.optNonNullString("title", "").trim()
             if (title.isEmpty()) return null
             if (depth >= 3) return MindMapNode(title = title)
             val arr = obj.optJSONArray("children") ?: return MindMapNode(title = title)

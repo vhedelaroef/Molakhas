@@ -91,8 +91,11 @@ class StudyStatsStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private fun currentEpochDay(): Long =
-        TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis())
+    private fun currentEpochDay(): Long {
+        val now = System.currentTimeMillis()
+        val offsetMs = java.util.TimeZone.getDefault().getOffset(now)
+        return TimeUnit.MILLISECONDS.toDays(now + offsetMs)
+    }
 
     companion object {
         const val PREFS_NAME = "mulakhis_study_stats"

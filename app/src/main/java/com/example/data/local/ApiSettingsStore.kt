@@ -9,6 +9,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.GeminiVoice
 import com.example.data.model.ProviderConfig
 import com.example.data.model.ReadingTheme
+import com.example.data.model.SearchApiProvider
 import com.example.data.model.SearchSpeedMode
 import com.example.data.model.SummaryFontFamily
 import com.example.data.model.SummaryFormatConfig
@@ -102,6 +103,19 @@ class ApiSettingsStore(
             )
         }.getOrDefault(SearchSpeedMode.FAST)
 
+        val searchApiProvider = runCatching {
+            SearchApiProvider.valueOf(
+                prefs.getString(KEY_SEARCH_API_PROVIDER, SearchApiProvider.AUTO_FREE.name)
+                    ?: SearchApiProvider.AUTO_FREE.name
+            )
+        }.getOrDefault(SearchApiProvider.AUTO_FREE)
+        val encSearchKey = prefs.getString(KEY_ENC_SEARCH_API_KEY, null).orEmpty()
+        val searchApiKey = if (encSearchKey.isNotBlank() && keyCipher.isEncryptedPayload(encSearchKey)) {
+            runCatching { keyCipher.decrypt(encSearchKey) }.getOrDefault("")
+        } else {
+            ""
+        }
+
         return ApiSettings(
             activeProvider = activeProvider,
             configs = configs,
@@ -112,7 +126,10 @@ class ApiSettingsStore(
             formatConfig = formatConfig,
             ttsSettings = ttsSettings,
             searchSpeedMode = searchSpeedMode,
-            biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK_ENABLED, false)
+            biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK_ENABLED, false),
+            autoFallbackEnabled = prefs.getBoolean(KEY_AUTO_FALLBACK_ENABLED, false),
+            searchApiProvider = searchApiProvider,
+            searchApiKey = searchApiKey
         )
     }
 
@@ -153,6 +170,17 @@ class ApiSettingsStore(
         editor.putFloat(KEY_TTS_SPEED, settings.ttsSettings.speed.coerceIn(0.25f, 5.0f))
         editor.putString(KEY_SEARCH_SPEED_MODE, settings.searchSpeedMode.name)
         editor.putBoolean(KEY_BIOMETRIC_LOCK_ENABLED, settings.biometricLockEnabled)
+        editor.putBoolean(KEY_AUTO_FALLBACK_ENABLED, settings.autoFallbackEnabled)
+        editor.putString(KEY_SEARCH_API_PROVIDER, settings.searchApiProvider.name)
+        val trimmedSearchKey = settings.searchApiKey.trim()
+        if (trimmedSearchKey.isEmpty()) {
+            editor.remove(KEY_ENC_SEARCH_API_KEY)
+        } else {
+            val encSearch = runCatching { keyCipher.encrypt(trimmedSearchKey) }.getOrNull()
+            if (!encSearch.isNullOrBlank()) {
+                editor.putString(KEY_ENC_SEARCH_API_KEY, encSearch)
+            }
+        }
         editor.apply()
     }
 
@@ -162,6 +190,7 @@ class ApiSettingsStore(
                 remove(keyEncryptedApiKey(provider))
                 remove(keyApiKey(provider))
             }
+            remove(KEY_ENC_SEARCH_API_KEY)
             apply()
         }
     }
@@ -232,5 +261,8 @@ class ApiSettingsStore(
         private const val KEY_TTS_SPEED = "tts_speed"
         private const val KEY_SEARCH_SPEED_MODE = "search_speed_mode"
         private const val KEY_BIOMETRIC_LOCK_ENABLED = "biometric_lock_enabled"
+        private const val KEY_AUTO_FALLBACK_ENABLED = "auto_fallback_enabled"
+        private const val KEY_SEARCH_API_PROVIDER = "search_api_provider"
+        private const val KEY_ENC_SEARCH_API_KEY = "enc_search_api_key"
     }
 }

@@ -148,10 +148,11 @@ fun ResultScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Sticky Top Header
+        // Sticky Top Header with luxury translucent tint & hairline gold-accent divider
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 0.dp
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+            tonalElevation = 0.dp,
+            shadowElevation = 4.dp
         ) {
             Row(
                 modifier = Modifier

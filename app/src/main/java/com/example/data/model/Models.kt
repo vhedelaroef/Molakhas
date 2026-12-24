@@ -476,6 +476,13 @@ data class TtsSettings(
     val speed: Float = 1.0f
 )
 
+data class PodcastTurn(
+    val speakerName: String,
+    val text: String,
+    val voice: GeminiVoice,
+    val isHostB: Boolean
+)
+
 data class TtsUiState(
     val isActive: Boolean = false,
     val isPlaying: Boolean = false,
@@ -489,6 +496,9 @@ data class TtsUiState(
     val engine: TtsEngine = TtsEngine.GEMINI_AI,
     val voice: GeminiVoice = GeminiVoice.KORE,
     val speed: Float = 1.0f,
+    val isPodcastMode: Boolean = false,
+    val activeSpeakerName: String = "",
+    val activeSpeakerIsHostB: Boolean = false,
     val errorMessage: String? = null
 )
 

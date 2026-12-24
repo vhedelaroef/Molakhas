@@ -2,8 +2,10 @@ package com.example.data.ai
 
 import com.example.data.model.ApiSettings
 import com.example.data.model.FlashcardItem
+import com.example.data.model.GeminiVoice
 import com.example.data.model.GlossaryEntry
 import com.example.data.model.MindMapNode
+import com.example.data.model.PodcastTurn
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ReadingLevel
 import org.json.JSONArray
@@ -235,22 +237,22 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
         settings: ApiSettings
     ): String {
         val lang = settings.appLanguage.aiLanguageName
-        val hosts = if (settings.appLanguage.usesArabicUi) {
-            "Host A (طارق — curious strategist) and Host B (سلمى — subject-matter expert)"
-        } else {
-            "Host A (Alex — curious strategist) and Host B (Maya — subject-matter expert)"
-        }
+        val isAr = settings.appLanguage.usesArabicUi
+        val hostALabel = if (isAr) "طارق" else "Alex"
+        val hostBLabel = if (isAr) "سلمى" else "Maya"
         val system = PromptSafety.hardenSystemPrompt(
             """
             You are the producer of a top-tier NotebookLM-style Deep Dive Audio Overview podcast.
-            Write a lively, natural, engaging two-host dialogue in $lang strictly grounded in <${PromptSafety.DATA_TAG}>.
-            Hosts: $hosts.
+            Write a lively, warm, completely natural spoken dialogue between two hosts in $lang strictly grounded in <${PromptSafety.DATA_TAG}>.
+            Hosts: $hostALabel (curious strategist) and $hostBLabel (knowledgeable co-host).
             Style: ${settings.notebookPersona.promptDirective}
-            Format in clean Markdown:
-            - Short episode title & 1-line teaser hook
-            - Alternating turns labeled **Host A:** and **Host B:** (12–16 energetic, natural conversational exchanges)
-            - Use vivid analogies, surprising contrasts, brief clarifying interruptions, and zero robotic stiffness
-            - End with a memorable 2-line takeaway wrap-up.
+            CRITICAL SPEECH RULES:
+            - Output ONLY alternating spoken lines strictly formatted as:
+              $hostALabel: <natural spoken line>
+              $hostBLabel: <natural spoken line>
+            - Write 10–14 concise, energetic, conversational turns ready to be spoken aloud directly by Text-to-Speech.
+            - Do NOT include headings, titles, bullet points, stage directions, emojis, asterisks, sound effects like [music], or brackets.
+            - Keep each turn punchy (1–3 natural spoken sentences) with smooth back-and-forth reactions, vivid analogies, and a warm 2-line closing takeaway.
             """.trimIndent()
         )
         val prompt = """
@@ -261,7 +263,7 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
             settings = settings,
             systemPrompt = system,
             userPrompt = prompt,
-            maxOutputTokens = 3600
+            maxOutputTokens = 3200
         )
     }
 
@@ -378,6 +380,116 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
     }
 
     companion object {
+        private val HOST_A_PREFIX = Regex(
+            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*(?:host\\s*[a1]|speaker\\s*[a1]|alex|tariq|tarek|طارق|المضيف\\s*أ|المضيف\\s*الأول|المذيع\\s*الأول)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：\\-–]\\s*(?:\\*\\*|__)?\\s*",
+            RegexOption.IGNORE_CASE
+        )
+        private val HOST_B_PREFIX = Regex(
+            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*(?:host\\s*[b2]|speaker\\s*[b2]|maya|salma|سلمى|المضيف\\s*ب|المضيفة|المذيعة\\s*الثانية|المضيف\\s*الثاني)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：\\-–]\\s*(?:\\*\\*|__)?\\s*",
+            RegexOption.IGNORE_CASE
+        )
+
+        private fun cleanSpokenTurnText(raw: String): String {
+            return raw
+                .replace(Regex("\\[[^\\]]{1,40}\\]"), " ")
+                .replace(Regex("^#{1,6}\\s+"), "")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("*", "")
+                .replace("`", "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        private fun splitLongTurn(text: String, maxChars: Int = 520): List<String> {
+            if (text.length <= maxChars) return listOf(text)
+            val result = mutableListOf<String>()
+            var remaining = text
+            while (remaining.length > maxChars) {
+                val slice = remaining.substring(0, maxChars)
+                val splitAt = maxOf(
+                    slice.lastIndexOf(". "),
+                    slice.lastIndexOf("؟ "),
+                    slice.lastIndexOf("! "),
+                    slice.lastIndexOf("، "),
+                    slice.lastIndexOf(", "),
+                    slice.lastIndexOf(' ')
+                ).let { if (it < maxChars / 3) maxChars else it + 1 }
+                val chunk = remaining.substring(0, splitAt).trim()
+                if (chunk.isNotEmpty()) result.add(chunk)
+                remaining = remaining.substring(splitAt).trim()
+            }
+            if (remaining.isNotEmpty()) result.add(remaining)
+            return result
+        }
+
+        fun parsePodcastTurns(
+            scriptMarkdown: String,
+            hostAName: String,
+            hostBName: String,
+            hostAVoice: GeminiVoice = GeminiVoice.PUCK,
+            hostBVoice: GeminiVoice = GeminiVoice.KORE
+        ): List<PodcastTurn> {
+            val rawLines = scriptMarkdown
+                .replace("\r\n", "\n")
+                .lines()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("---") }
+
+            val labeledTurns = mutableListOf<PodcastTurn>()
+            var sawAnyLabel = false
+            var lastIsHostB = false
+
+            for (line in rawLines) {
+                val matchA = HOST_A_PREFIX.find(line)
+                val matchB = HOST_B_PREFIX.find(line)
+                val isB: Boolean
+                val stripped: String
+                when {
+                    matchA != null && matchA.range.first == 0 -> {
+                        sawAnyLabel = true
+                        isB = false
+                        stripped = line.substring(matchA.range.last + 1)
+                    }
+                    matchB != null && matchB.range.first == 0 -> {
+                        sawAnyLabel = true
+                        isB = true
+                        stripped = line.substring(matchB.range.last + 1)
+                    }
+                    else -> {
+                        if (!sawAnyLabel && rawLines.size > 1 && line.length < 90 && line == rawLines.first()) {
+                            continue
+                        }
+                        isB = if (sawAnyLabel) lastIsHostB else !lastIsHostB
+                        stripped = line
+                    }
+                }
+                val clean = cleanSpokenTurnText(stripped)
+                if (clean.length < 2) continue
+                lastIsHostB = isB
+                val speaker = if (isB) hostBName else hostAName
+                val voice = if (isB) hostBVoice else hostAVoice
+                splitLongTurn(clean).forEach { part ->
+                    labeledTurns.add(PodcastTurn(speakerName = speaker, text = part, voice = voice, isHostB = isB))
+                }
+            }
+
+            if (labeledTurns.isNotEmpty()) return labeledTurns
+
+            // Fallback: split raw cleaned text and alternate hosts cleanly
+            val fallbackText = cleanSpokenTurnText(scriptMarkdown)
+            if (fallbackText.isBlank()) return emptyList()
+            return splitLongTurn(fallbackText, 400).mapIndexed { idx, part ->
+                val isB = idx % 2 == 1
+                PodcastTurn(
+                    speakerName = if (isB) hostBName else hostAName,
+                    text = part,
+                    voice = if (isB) hostBVoice else hostAVoice,
+                    isHostB = isB
+                )
+            }
+        }
+
         private fun JSONObject.optNonNullString(key: String, fallback: String = ""): String =
             if (isNull(key)) fallback else optString(key, fallback)
 

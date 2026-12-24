@@ -1273,6 +1273,38 @@ private fun MulakhisApp(
                     showAudioSheet = true
                 }
             },
+            ttsState = ttsState,
+            onPlayPodcast = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                viewModel.generateAndPlayAudioPodcast(
+                    title = studyResult.documentTitle,
+                    markdown = studyResult.markdownContent,
+                    forceRegenerate = false
+                )
+            },
+            onRegeneratePodcast = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                viewModel.generateAndPlayAudioPodcast(
+                    title = studyResult.documentTitle,
+                    markdown = studyResult.markdownContent,
+                    forceRegenerate = true
+                )
+            },
+            onTogglePodcastPlayPause = { viewModel.toggleReadAloudPlayPause() },
+            onPodcastPrev = { viewModel.prevReadAloudChunk() },
+            onPodcastNext = { viewModel.nextReadAloudChunk() },
+            onOpenFullAudioPlayer = {
+                showStudyToolsSheet = false
+                showAudioSheet = true
+            },
             onCompareWith = { other ->
                 viewModel.compareActiveWith(studyResult.documentTitle, studyResult.markdownContent, other)
             },

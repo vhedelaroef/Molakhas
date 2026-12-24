@@ -510,6 +510,21 @@ class SearchQualityTest {
         assertEquals(754, com.example.ui.screens.parseVideoDurationSeconds("12:34"))
         assertEquals(3920, com.example.ui.screens.parseVideoDurationSeconds("1:05:20"))
         assertEquals(null, com.example.ui.screens.parseVideoDurationSeconds(""))
+        val arPodcast = com.example.data.ai.StudyToolsService.parsePodcastTurns(
+            scriptMarkdown = "**طارق:** أهلاً بكم في حلقة اليوم!\n**سلمى:** اليوم سنتحدث عن الذكاء الاصطناعي ببساطة [music].",
+            hostAName = "طارق",
+            hostBName = "سلمى"
+        )
+        assertEquals(2, arPodcast.size)
+        assertEquals("طارق", arPodcast[0].speakerName)
+        assertFalse(arPodcast[0].isHostB)
+        assertEquals(com.example.data.model.GeminiVoice.PUCK, arPodcast[0].voice)
+        assertFalse(arPodcast[0].text.contains("**"))
+        assertFalse(arPodcast[0].text.contains("طارق"))
+        assertEquals("سلمى", arPodcast[1].speakerName)
+        assertTrue(arPodcast[1].isHostB)
+        assertEquals(com.example.data.model.GeminiVoice.KORE, arPodcast[1].voice)
+        assertFalse(arPodcast[1].text.contains("[music]"))
         assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("رد طويل " + "x".repeat(500), isArabic = true).size)
     }
 

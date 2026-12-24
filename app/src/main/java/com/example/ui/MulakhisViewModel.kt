@@ -3172,6 +3172,71 @@ class MulakhisViewModel(
         )
     }
 
+    fun playPodcastAudio(title: String, scriptMarkdown: String) {
+        if (scriptMarkdown.isBlank()) return
+        val settings = _uiState.value.settings
+        val isAr = settings.appLanguage.usesArabicUi
+        val hostA = if (isAr) "طارق" else "Alex"
+        val hostB = if (isAr) "سلمى" else "Maya"
+        val turns = com.example.data.ai.StudyToolsService.parsePodcastTurns(
+            scriptMarkdown = scriptMarkdown,
+            hostAName = hostA,
+            hostBName = hostB,
+            hostAVoice = com.example.data.model.GeminiVoice.PUCK,
+            hostBVoice = com.example.data.model.GeminiVoice.KORE
+        )
+        ttsManager.startPodcast(
+            title = if (isAr) "بودكاست: $title" else "Podcast: $title",
+            turns = turns,
+            rawTranscript = scriptMarkdown,
+            settings = settings
+        )
+    }
+
+    fun generateAndPlayAudioPodcast(
+        title: String,
+        markdown: String,
+        forceRegenerate: Boolean = false,
+        onPlaybackStarted: () -> Unit = {}
+    ) {
+        val existing = _uiState.value.studyAudioOverviewMarkdown
+        if (!forceRegenerate && existing.isNotBlank()) {
+            playPodcastAudio(title, existing)
+            onPlaybackStarted()
+            return
+        }
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val script = withContext(Dispatchers.IO) {
+                    studyToolsService.generateAudioOverviewPodcast(title, markdown, settings)
+                }
+                if (script.isNotBlank()) {
+                    studyStatsStore.recordStudyActivity()
+                    _statsBump.value++
+                }
+                _uiState.update {
+                    it.copy(
+                        studyAudioOverviewMarkdown = script,
+                        isStudyToolLoading = false,
+                        studyToolError = if (script.isBlank()) "Could not generate podcast. Please retry." else null
+                    )
+                }
+                if (script.isNotBlank()) {
+                    playPodcastAudio(title, script)
+                    onPlaybackStarted()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
     fun generateBriefingDoc(title: String, markdown: String) {
         runStudioMarkdownGenerator(
             block = { s -> studyToolsService.generateBriefingDoc(title, markdown, s) },

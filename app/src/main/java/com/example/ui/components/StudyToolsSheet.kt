@@ -37,20 +37,35 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
+import com.example.data.model.TtsUiState
 import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.theme.LuxuryTokens
+import com.example.ui.theme.NeonGlowBadge
+import com.example.ui.theme.NeonLiveDot
 import com.example.ui.theme.neonCyanAccent
 import com.example.ui.theme.neonGoldAccent
 import com.example.ui.theme.neonMintAccent
@@ -148,6 +163,13 @@ fun StudyToolsSheet(
     onGenerateFaq: () -> Unit = {},
     onGenerateTimeline: () -> Unit = {},
     onListenMarkdown: (String) -> Unit = {},
+    ttsState: TtsUiState = TtsUiState(),
+    onPlayPodcast: () -> Unit = {},
+    onRegeneratePodcast: () -> Unit = {},
+    onTogglePodcastPlayPause: () -> Unit = {},
+    onPodcastPrev: () -> Unit = {},
+    onPodcastNext: () -> Unit = {},
+    onOpenFullAudioPlayer: () -> Unit = {},
     onCompareWith: (SummaryEntity) -> Unit,
     onSaveFlashcardsToDeck: (List<FlashcardItem>) -> Unit = {},
     onRateFlashcard: (FlashcardItem, Int) -> Unit = { _, _ -> },
@@ -213,7 +235,7 @@ fun StudyToolsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
-                    Triple(StudyToolTab.AUDIO_OVERVIEW, if (isArabic) "بودكاست صوتي" else "Podcast Script", Icons.Rounded.Podcasts),
+                    Triple(StudyToolTab.AUDIO_OVERVIEW, if (isArabic) "بودكاست صوتي" else "Audio Podcast", Icons.Rounded.Podcasts),
                     Triple(StudyToolTab.BRIEFING_DOC, if (isArabic) "موجز تنفيذي" else "Briefing Doc", Icons.Rounded.Description),
                     Triple(StudyToolTab.STUDY_GUIDE, if (isArabic) "دليل دراسة" else "Study Guide", Icons.Rounded.School),
                     Triple(StudyToolTab.FAQ, if (isArabic) "أسئلة شائعة" else "FAQ", Icons.Rounded.HelpOutline),
@@ -308,21 +330,20 @@ fun StudyToolsSheet(
                     }
 
                     activeTab == StudyToolTab.AUDIO_OVERVIEW -> {
-                        StudioMarkdownPane(
-                            title = if (isArabic) "ملخص بودكاست بحوار ثنائي (NotebookLM)" else "Two-Host Audio Overview Podcast",
-                            description = if (isArabic) {
-                                "يولّد حواراً شيقاً بين مذيعين يشرحان ويناقشان المصدر بأسلوب مبسط مع إمكانية الاستماع له صوتياً."
-                            } else {
-                                "Generates an engaging two-host Deep Dive podcast conversation unpacking your source — ready to read or listen aloud."
-                            },
-                            buttonLabel = if (isArabic) "توليد حلقة البودكاست" else "Generate Podcast Overview",
-                            markdown = audioOverviewMarkdown,
+                        PodcastAudioPane(
+                            summaryTitle = summaryTitle,
+                            transcriptMarkdown = audioOverviewMarkdown,
                             fontSizeSp = fontSizeSp,
-                            accentColor = cyanAccent,
-                            showListenButton = true,
-                            onListen = { onListenMarkdown(audioOverviewMarkdown) },
-                            onGenerate = onGenerateAudioOverview,
-                            testTag = "studio_generate_audio_overview"
+                            ttsState = ttsState,
+                            cyanAccent = cyanAccent,
+                            violetAccent = violetAccent,
+                            mintAccent = mintAccent,
+                            onPlayOrGenerate = onPlayPodcast,
+                            onRegenerate = onRegeneratePodcast,
+                            onTogglePlayPause = onTogglePodcastPlayPause,
+                            onPrev = onPodcastPrev,
+                            onNext = onPodcastNext,
+                            onOpenFullPlayer = onOpenFullAudioPlayer
                         )
                     }
 
@@ -1234,6 +1255,288 @@ private fun EmptyStudyPane(
             shape = RoundedCornerShape(14.dp)
         ) {
             Text(buttonLabel)
+        }
+    }
+}
+
+@Composable
+private fun PodcastAudioPane(
+    summaryTitle: String,
+    transcriptMarkdown: String,
+    fontSizeSp: Float,
+    ttsState: TtsUiState,
+    cyanAccent: Color,
+    violetAccent: Color,
+    mintAccent: Color,
+    onPlayOrGenerate: () -> Unit,
+    onRegenerate: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onOpenFullPlayer: () -> Unit
+) {
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    var showTranscript by remember(transcriptMarkdown) { mutableStateOf(false) }
+    val hostAName = if (isArabic) "طارق" else "Alex"
+    val hostBName = if (isArabic) "سلمى" else "Maya"
+    val isThisPodcastActive = ttsState.isActive && ttsState.isPodcastMode
+    val isHostASpeaking = isThisPodcastActive && !ttsState.activeSpeakerIsHostB
+    val isHostBSpeaking = isThisPodcastActive && ttsState.activeSpeakerIsHostB
+    val hasEpisode = transcriptMarkdown.isNotBlank()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Luxury Two-Host Audio Podcast Studio Card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.2.dp, LuxuryTokens.neonBorderBrush)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(LuxuryTokens.auroraHeroBrush)
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    NeonLiveDot(color = if (isThisPodcastActive && ttsState.isPlaying) mintAccent else cyanAccent)
+                    Text(
+                        text = if (isArabic) "بودكاست صوتي حقيقي بحوار ثنائي" else "Real Two-Host Audio Podcast",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                // Dual Host Avatars
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PodcastHostChip(
+                        name = hostAName,
+                        role = if (isArabic) "محاور · صوت رجالي" else "Host A · Male voice",
+                        accent = cyanAccent,
+                        isActive = isHostASpeaking
+                    )
+                    PodcastHostChip(
+                        name = hostBName,
+                        role = if (isArabic) "خبيرة · صوت نسائي" else "Host B · Female voice",
+                        accent = violetAccent,
+                        isActive = isHostBSpeaking
+                    )
+                }
+
+                // Live Waveform & Progress
+                AnimatedWaveformBars(
+                    isPlaying = isThisPodcastActive && ttsState.isPlaying,
+                    isLoading = isThisPodcastActive && ttsState.isLoading,
+                    barCount = 9,
+                    maxHeight = 36.dp,
+                    barWidth = 4.dp,
+                    barSpacing = 5.dp,
+                    activeColor = if (isHostBSpeaking) violetAccent else cyanAccent,
+                    inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
+                )
+
+                if (isThisPodcastActive) {
+                    NeonGlowBadge(
+                        label = if (isArabic) {
+                            "يتحدث الآن: ${ttsState.activeSpeakerName} (${ttsState.currentChunkIndex + 1}/${ttsState.totalChunks.coerceAtLeast(1)})"
+                        } else {
+                            "Speaking: ${ttsState.activeSpeakerName} (${ttsState.currentChunkIndex + 1}/${ttsState.totalChunks.coerceAtLeast(1)})"
+                        },
+                        accent = if (isHostBSpeaking) violetAccent else cyanAccent,
+                        liveDot = ttsState.isPlaying
+                    )
+                } else {
+                    Text(
+                        text = if (isArabic) {
+                            "اضغط تشغيل للاستماع الفوري إلى حوار طبيعي بصوتين مختلفين عن «$summaryTitle»."
+                        } else {
+                            "Tap play to listen instantly to a natural two-voice conversation unpacking \"$summaryTitle\"."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                // Primary Play / Pause / Generate & Play Button
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(LuxuryTokens.neonCtaBrush)
+                ) {
+                    Button(
+                        onClick = {
+                            if (isThisPodcastActive) onTogglePlayPause() else onPlayOrGenerate()
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("studio_play_audio_podcast"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isThisPodcastActive && ttsState.isPlaying -> Icons.Rounded.Pause
+                                else -> Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                isThisPodcastActive && ttsState.isLoading -> if (isArabic) "جاري تحضير الصوت الطبيعي..." else "Preparing natural audio..."
+                                isThisPodcastActive && ttsState.isPlaying -> if (isArabic) "إيقاف مؤقت" else "Pause Podcast"
+                                isThisPodcastActive -> if (isArabic) "استكمال الاستماع" else "Resume Podcast"
+                                hasEpisode -> if (isArabic) "تشغيل حلقة البودكاست" else "Play Podcast Episode"
+                                else -> if (isArabic) "توليد وتشغيل البودكاست الصوتي" else "Generate & Play Audio Podcast"
+                            },
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Secondary transport bar when active or generated
+                if (isThisPodcastActive || hasEpisode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onPrev,
+                            enabled = isThisPodcastActive && ttsState.currentChunkIndex > 0
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = if (isArabic) "السابق" else "Previous")
+                        }
+                        TextButton(onClick = onOpenFullPlayer, enabled = isThisPodcastActive) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isArabic) "المشغّل الكامل" else "Full Player", maxLines = 1)
+                        }
+                        TextButton(onClick = onRegenerate) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isArabic) "حلقة جديدة" else "New Episode", maxLines = 1)
+                        }
+                        IconButton(
+                            onClick = onNext,
+                            enabled = isThisPodcastActive && ttsState.currentChunkIndex + 1 < ttsState.totalChunks
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = if (isArabic) "التالي" else "Next")
+                        }
+                    }
+                }
+
+                if (!ttsState.errorMessage.isNullOrBlank() && isThisPodcastActive) {
+                    Text(
+                        text = ttsState.errorMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        // Transcript stays collapsed by default so the experience is audio-first!
+        if (hasEpisode) {
+            TextButton(
+                onClick = { showTranscript = !showTranscript },
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text(
+                    text = if (showTranscript) {
+                        if (isArabic) "إخفاء نص الحوار" else "Hide transcript"
+                    } else {
+                        if (isArabic) "عرض نص الحوار (اختياري)" else "Show transcript (optional)"
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (showTranscript) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Box(modifier = Modifier.padding(12.dp)) {
+                        MarkdownView(
+                            markdown = transcriptMarkdown,
+                            fontSizeSp = fontSizeSp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodcastHostChip(
+    name: String,
+    role: String,
+    accent: Color,
+    isActive: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isActive) accent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, if (isActive) accent else MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = if (isActive) 0.30f else 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Podcasts,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (isActive) accent else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = role,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

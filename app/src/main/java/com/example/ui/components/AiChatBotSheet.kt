@@ -109,11 +109,11 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.ResearchStrings
 import com.example.ui.theme.LuxuryTokens
-import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonGlowBadge
-import com.example.ui.theme.NeonGold
-import com.example.ui.theme.NeonMint
-import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonGoldAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonVioletAccent
 import java.text.DateFormat
 import java.util.Date
 
@@ -526,7 +526,11 @@ fun AiChatBotSheet(
                     }
 
                     // Smart Speed Router: Fast / Auto / Deep
-                    val isArabic = LocalAppLanguage.current.isRtl
+                    val isArabic = LocalAppLanguage.current.usesArabicUi
+                    val mintAccent = neonMintAccent()
+                    val cyanAccent = neonCyanAccent()
+                    val violetAccent = neonVioletAccent()
+                    val goldAccent = neonGoldAccent()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -535,9 +539,9 @@ fun AiChatBotSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         listOf(
-                            Triple(ChatSpeedMode.FAST, if (isArabic) "⚡ سريع جداً" else "⚡ Fast", NeonMint),
-                            Triple(ChatSpeedMode.AUTO, if (isArabic) "🧠 تلقائي ذكي" else "🧠 Smart Auto", NeonCyan),
-                            Triple(ChatSpeedMode.DEEP, if (isArabic) "🔬 بحث عميق" else "🔬 Deep", NeonViolet)
+                            Triple(ChatSpeedMode.FAST, if (isArabic) "⚡ سريع جداً" else "⚡ Fast", mintAccent),
+                            Triple(ChatSpeedMode.AUTO, if (isArabic) "🧠 تلقائي ذكي" else "🧠 Smart Auto", cyanAccent),
+                            Triple(ChatSpeedMode.DEEP, if (isArabic) "🔬 بحث عميق" else "🔬 Deep", violetAccent)
                         ).forEach { (mode, label, accent) ->
                             val isSelected = chatSpeedMode == mode
                             FilterChip(
@@ -580,8 +584,8 @@ fun AiChatBotSheet(
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = NeonGold.copy(alpha = 0.18f),
-                                    selectedLabelColor = NeonGold
+                                    selectedContainerColor = goldAccent.copy(alpha = 0.18f),
+                                    selectedLabelColor = goldAccent
                                 )
                             )
                         }
@@ -1115,7 +1119,7 @@ private fun AiChatBubble(
     onDeepResearch: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val isArabic = LocalAppLanguage.current.isRtl
+    val isArabic = LocalAppLanguage.current.usesArabicUi
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
@@ -1264,9 +1268,9 @@ private fun AiChatBubble(
                     // Mode & response speed badge
                     if (!message.isUser && !message.isError && (message.modeTag.isNotBlank() || message.responseTimeMs > 0L)) {
                         val badgeAccent = when (message.modeTag) {
-                            "FAST", "CACHE" -> NeonMint
-                            "WEB" -> NeonCyan
-                            "DEEP" -> NeonViolet
+                            "FAST", "CACHE" -> neonMintAccent()
+                            "WEB" -> neonCyanAccent()
+                            "DEEP" -> neonVioletAccent()
                             else -> MaterialTheme.colorScheme.primary
                         }
                         val timeLabel = if (message.responseTimeMs > 0L) {

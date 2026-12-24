@@ -54,7 +54,7 @@ import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LuxuryTokens
 import com.example.ui.theme.NeonGlowBadge
-import com.example.ui.theme.NeonGold
+import com.example.ui.theme.neonGoldAccent
 
 private enum class LanguageFilterCategory { ALL, MODERN, ANCIENT }
 
@@ -66,7 +66,8 @@ fun LanguagePickerSheet(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val isArabic = LocalAppLanguage.current.isRtl
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    val goldAccent = neonGoldAccent()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(LanguageFilterCategory.ALL) }
@@ -212,9 +213,9 @@ fun LanguagePickerSheet(
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NeonGold.copy(alpha = 0.18f),
-                        selectedLabelColor = NeonGold,
-                        selectedLeadingIconColor = NeonGold
+                        selectedContainerColor = goldAccent.copy(alpha = 0.18f),
+                        selectedLabelColor = goldAccent,
+                        selectedLeadingIconColor = goldAccent
                     ),
                     modifier = Modifier.weight(1f)
                 )
@@ -269,7 +270,7 @@ fun LanguagePickerSheet(
                 ) {
                     items(filtered, key = { it.name }) { lang ->
                         val isSelected = lang == selectedLanguage
-                        val accent = if (lang.isAncient) NeonGold else MaterialTheme.colorScheme.primary
+                        val accent = if (lang.isAncient) goldAccent else MaterialTheme.colorScheme.primary
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -287,7 +288,7 @@ fun LanguagePickerSheet(
                             },
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) accent else if (lang.isAncient) NeonGold.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outlineVariant
+                                color = if (isSelected) accent else if (lang.isAncient) goldAccent.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outlineVariant
                             )
                         ) {
                             Row(
@@ -341,7 +342,7 @@ fun LanguagePickerSheet(
                                         if (lang.isAncient) {
                                             NeonGlowBadge(
                                                 label = lang.eraLabel.ifBlank { if (isArabic) "قديمة" else "Ancient" },
-                                                accent = NeonGold
+                                                accent = goldAccent
                                             )
                                         }
                                         if (lang.isRtl) {

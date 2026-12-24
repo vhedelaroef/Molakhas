@@ -1295,8 +1295,10 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
     AppLanguage.AR_LEV,
     AppLanguage.AR_GULF,
     AppLanguage.AR_CLA -> stringsAr
+    AppLanguage.HBO -> stringsHe
+    AppLanguage.OTA -> stringsTr
     AppLanguage.ZH_HANT,
     AppLanguage.YUE,
     AppLanguage.LZH -> stringsZh
-    else -> if (language.isRtl) stringsAr else stringsEn
+    else -> stringsEn
 }

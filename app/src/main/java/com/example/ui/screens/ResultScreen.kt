@@ -45,12 +45,12 @@ import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material.icons.rounded.Timeline
 import com.example.ui.components.StudyToolTab
 import com.example.ui.i18n.LocalAppLanguage
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonGold
-import com.example.ui.theme.NeonMint
-import com.example.ui.theme.NeonRose
 import com.example.ui.theme.NeonStudioCard
-import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonGoldAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonRoseAccent
+import com.example.ui.theme.neonVioletAccent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -600,7 +600,12 @@ fun ResultScreen(
 
                 // NotebookLM-style AI Studio Launchpad
                 item(key = "notebook_studio_launchpad") {
-                    val isArabic = LocalAppLanguage.current.isRtl
+                    val isArabic = LocalAppLanguage.current.usesArabicUi
+                    val cyanAccent = neonCyanAccent()
+                    val violetAccent = neonVioletAccent()
+                    val mintAccent = neonMintAccent()
+                    val goldAccent = neonGoldAccent()
+                    val roseAccent = neonRoseAccent()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -633,7 +638,7 @@ fun ResultScreen(
                                 title = if (isArabic) "بودكاست صوتي" else "Audio Overview",
                                 subtitle = if (isArabic) "حوار مذيعين" else "2-host podcast",
                                 icon = Icons.Rounded.Podcasts,
-                                accent = NeonCyan,
+                                accent = cyanAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.AUDIO_OVERVIEW) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -641,7 +646,7 @@ fun ResultScreen(
                                 title = if (isArabic) "موجز تنفيذي" else "Briefing Doc",
                                 subtitle = if (isArabic) "أهم المحاور" else "Key themes",
                                 icon = Icons.Rounded.Description,
-                                accent = NeonViolet,
+                                accent = violetAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.BRIEFING_DOC) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -649,7 +654,7 @@ fun ResultScreen(
                                 title = if (isArabic) "دليل دراسة" else "Study Guide",
                                 subtitle = if (isArabic) "مراجعة وإتقان" else "Q&A + checklist",
                                 icon = Icons.Rounded.School,
-                                accent = NeonMint,
+                                accent = mintAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.STUDY_GUIDE) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -657,7 +662,7 @@ fun ResultScreen(
                                 title = if (isArabic) "أسئلة شائعة" else "FAQ",
                                 subtitle = if (isArabic) "سؤال وجواب" else "Quick answers",
                                 icon = Icons.Rounded.HelpOutline,
-                                accent = NeonGold,
+                                accent = goldAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.FAQ) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -665,7 +670,7 @@ fun ResultScreen(
                                 title = if (isArabic) "الخط الزمني" else "Timeline",
                                 subtitle = if (isArabic) "المراحل والأحداث" else "Milestones",
                                 icon = Icons.Rounded.Timeline,
-                                accent = NeonRose,
+                                accent = roseAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.TIMELINE) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -673,7 +678,7 @@ fun ResultScreen(
                                 title = strings.studyFlashcardsTab,
                                 subtitle = if (isArabic) "حفظ وتكرار" else "Spaced recall",
                                 icon = Icons.Rounded.Style,
-                                accent = NeonCyan,
+                                accent = cyanAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.FLASHCARDS) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -681,7 +686,7 @@ fun ResultScreen(
                                 title = strings.studyQuizTab,
                                 subtitle = if (isArabic) "اختبر نفسك" else "MCQ quiz",
                                 icon = Icons.Rounded.Quiz,
-                                accent = NeonViolet,
+                                accent = violetAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.QUIZ) },
                                 modifier = Modifier.width(142.dp)
                             )
@@ -689,7 +694,7 @@ fun ResultScreen(
                                 title = strings.studyMindMapTab,
                                 subtitle = if (isArabic) "خريطة بصرية" else "Visual map",
                                 icon = Icons.Rounded.AccountTree,
-                                accent = NeonMint,
+                                accent = mintAccent,
                                 onClick = { onOpenStudyTool(StudyToolTab.MIND_MAP) },
                                 modifier = Modifier.width(142.dp)
                             )

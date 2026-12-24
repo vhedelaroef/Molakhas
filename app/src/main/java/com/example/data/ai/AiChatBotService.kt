@@ -37,6 +37,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         attachmentContext: String = "",
         chatSpeedMode: ChatSpeedMode = settings.chatSpeedMode,
         persona: NotebookPersona = settings.notebookPersona,
+        bypassCache: Boolean = false,
         onStatus: (String) -> Unit = {},
         onSourcesReady: (List<AiChatSourceRef>) -> Unit = {},
         onStreamDelta: (String) -> Unit = {},
@@ -64,13 +65,13 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             .takeLast(if (useUltraFast) 6 else 12)
             .map { it.isUser to it.text.take(if (useUltraFast) 650 else 1_200) }
 
-        val cacheEligible = !effectiveWebSearch && attachmentContext.isBlank() && priorHistory.isEmpty() && cleanMsg.length in 2..160
-        val cacheKey = if (cacheEligible) {
+        val cacheEligible = !bypassCache && !effectiveWebSearch && attachmentContext.isBlank() && priorHistory.isEmpty() && cleanMsg.length in 2..160
+        val cacheKey = if (!effectiveWebSearch && attachmentContext.isBlank() && priorHistory.isEmpty() && cleanMsg.length in 2..160) {
             "${settings.activeProvider.name}|${settings.effectiveModel}|${settings.appLanguage.code}|${persona.name}|${chatSpeedMode.name}|${cleanMsg.lowercase()}"
         } else {
             null
         }
-        if (cacheKey != null) {
+        if (cacheEligible && cacheKey != null) {
             val cached = synchronized(quickCache) { quickCache[cacheKey] }
             if (!cached.isNullOrBlank()) {
                 val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
@@ -294,15 +295,18 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
     }
 
     companion object {
-        private val REALTIME_OR_DEEP_MARKERS = listOf(
-            "today", "latest", "recent", "news", "current", "price", "cost", "stock",
-            "weather", "score", "match", "election", "release date", "2025", "2026",
-            "search", "source", "sources", "cite", "citation", "verify", "fact check",
-            "research", "paper", "study", "compare in depth", "full report", "essay",
-            "http://", "https://", "www.",
+        private val REALTIME_ASCII_WORD_REGEX = Regex(
+            "\\b(today|latest|recent|news|current|now|price|prices|cost|stock|weather|score|match|election|release|version|ceo|president|winner|2025|2026|2027|2028|search|source|sources|cite|citation|verify|research|paper|study|essay)\\b"
+        )
+        private val REALTIME_ARABIC_WORD_REGEX = Regex(
+            "(?<![\\p{L}])(?:ال|و)?(?:رئيس|وزير|إصدار|اصدار)(?![\\p{L}])"
+        )
+        private val REALTIME_PHRASE_MARKERS = listOf(
+            "fact check", "compare in depth", "full report", "http://", "https://", "www.",
             "اليوم", "أحدث", "احدث", "آخر", "اخر", "أخبار", "اخبار", "سعر", "أسعار",
-            "طقس", "مباراة", "نتيجة", "ابحث", "بحث", "مصادر", "مصدر", "توثيق", "تحقق",
-            "دراسة", "ورقة", "تقرير", "مقال", "مقارنة شاملة", "الحالي", "حالياً", "الآن"
+            "طقس", "مباراة", "نتيجة", "نتائج", "ابحث", "مصادر", "مصدر", "توثيق", "تحقق",
+            "دراسة", "ورقة", "تقرير", "مقال", "مقارنة شاملة", "الحالي", "حالياً", "الآن",
+            "موعد", "الرابط", "رابط", "موقع", "لينك"
         )
 
         /**
@@ -314,7 +318,9 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             val trimmed = message.trim()
             if (trimmed.isEmpty()) return true
             val lower = trimmed.lowercase()
-            if (REALTIME_OR_DEEP_MARKERS.any { lower.contains(it) }) return false
+            if (REALTIME_ASCII_WORD_REGEX.containsMatchIn(lower)) return false
+            if (REALTIME_ARABIC_WORD_REGEX.containsMatchIn(lower)) return false
+            if (REALTIME_PHRASE_MARKERS.any { lower.contains(it) }) return false
             val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
             if (words.size <= 12 && trimmed.length <= 120) return true
             if (Regex("^[0-9+\\-*/=()^.%\\s]+$").matches(trimmed)) return true

@@ -497,6 +497,16 @@ class SearchQualityTest {
         assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("Summarize this file", attachmentContext = "Some doc"))
         assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("compare in depth these frameworks"))
         assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("Short reply", isArabic = false).size)
+        assertTrue(com.example.data.model.AppLanguage.AR_EGY.usesArabicUi)
+        assertTrue(com.example.data.model.AppLanguage.AR_CLA.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.FA.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.HE.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.UR.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.EN.usesArabicUi)
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("what do you know about gravity?"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("ما السبب الرئيسي للظاهرة؟"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("who is the OpenAI CEO?"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("من هو رئيس مصر؟"))
         assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("رد طويل " + "x".repeat(500), isArabic = true).size)
     }
 
@@ -515,6 +525,8 @@ class SearchQualityTest {
                 text = "Surface codes protect logical qubits [1].",
                 timestampMillis = 1_700_000_001_500L,
                 usedWebSearch = true,
+                responseTimeMs = 640L,
+                modeTag = "WEB",
                 sources = listOf(
                     com.example.data.model.AiChatSourceRef(
                         index = 1,
@@ -535,6 +547,8 @@ class SearchQualityTest {
         assertEquals(original[0].text, decoded[0].text)
         assertTrue(decoded[0].isUser)
         assertTrue(decoded[1].usedWebSearch)
+        assertEquals(640L, decoded[1].responseTimeMs)
+        assertEquals("WEB", decoded[1].modeTag)
         assertEquals(1, decoded[1].sources.size)
         assertEquals(
             com.example.data.model.SourceTrustTier.VERIFIED_ACADEMIC,

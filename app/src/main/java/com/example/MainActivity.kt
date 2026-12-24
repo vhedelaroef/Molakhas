@@ -266,6 +266,7 @@ private fun MulakhisApp(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showStudyToolsSheet by remember { mutableStateOf(false) }
     var studyInitialTab by remember { mutableStateOf(StudyToolTab.FLASHCARDS) }
+    var lastStudyResultKey by remember { mutableStateOf("") }
     var showNotesSheet by remember { mutableStateOf(false) }
     var showSpeedReaderSheet by remember { mutableStateOf(false) }
     var showRewriteSheet by remember { mutableStateOf(false) }
@@ -778,13 +779,21 @@ private fun MulakhisApp(
                         },
                         onOpenChat = { viewModel.openChat() },
                         onOpenStudyTools = {
+                            val currentKey = state.activeResult?.let { "${it.localId ?: 0L}|${it.createdAtMillis}|${it.documentTitle}" }.orEmpty()
+                            if (currentKey != lastStudyResultKey) {
+                                viewModel.clearStudyToolsCache()
+                                lastStudyResultKey = currentKey
+                            }
                             studyInitialTab = StudyToolTab.FLASHCARDS
-                            viewModel.clearStudyToolsCache()
                             showStudyToolsSheet = true
                         },
                         onOpenStudyTool = { targetTab ->
+                            val currentKey = state.activeResult?.let { "${it.localId ?: 0L}|${it.createdAtMillis}|${it.documentTitle}" }.orEmpty()
+                            if (currentKey != lastStudyResultKey) {
+                                viewModel.clearStudyToolsCache()
+                                lastStudyResultKey = currentKey
+                            }
                             studyInitialTab = targetTab
-                            viewModel.clearStudyToolsCache()
                             showStudyToolsSheet = true
                         },
                         onOpenNotes = { showNotesSheet = true },

@@ -39,10 +39,34 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+
+/**
+ * Picks vivid neon accents on dark/AMOLED themes and high-contrast jewel tones on light/sepia themes.
+ */
+@Composable
+fun adaptiveNeonAccent(darkNeon: Color, lightAccent: Color): Color {
+    return if (MaterialTheme.colorScheme.background.luminance() < 0.5f) darkNeon else lightAccent
+}
+
+@Composable
+fun neonCyanAccent(): Color = adaptiveNeonAccent(NeonCyan, Color(0xFF0284C7))
+
+@Composable
+fun neonVioletAccent(): Color = adaptiveNeonAccent(NeonViolet, Color(0xFF6D28D9))
+
+@Composable
+fun neonMintAccent(): Color = adaptiveNeonAccent(NeonMint, Color(0xFF047857))
+
+@Composable
+fun neonGoldAccent(): Color = adaptiveNeonAccent(NeonGold, Color(0xFFB45309))
+
+@Composable
+fun neonRoseAccent(): Color = adaptiveNeonAccent(NeonRose, Color(0xFFBE123C))
 
 /**
  * Lightweight GPU-only spring press feedback (scales cleanly in graphicsLayer without re-layout).

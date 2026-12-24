@@ -235,7 +235,7 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
         settings: ApiSettings
     ): String {
         val lang = settings.appLanguage.aiLanguageName
-        val hosts = if (settings.appLanguage.isRtl) {
+        val hosts = if (settings.appLanguage.usesArabicUi) {
             "Host A (طارق — curious strategist) and Host B (سلمى — subject-matter expert)"
         } else {
             "Host A (Alex — curious strategist) and Host B (Maya — subject-matter expert)"

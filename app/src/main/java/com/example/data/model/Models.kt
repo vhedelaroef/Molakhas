@@ -190,7 +190,10 @@ enum class AppLanguage(
     XCL("xcl", "Գրաբար (Classical Armenian)", "Classical Armenian / Grabar (authentic Armenian script)", false, isAncient = true, eraLabel = "5th–11th c. CE"),
     OTA("ota", "لسان عثمانى (Ottoman Turkish)", "Ottoman Turkish (authentic Ottoman Arabic script)", true, isAncient = true, eraLabel = "14th–20th c. CE"),
     GOH("goh", "Althochdeutsch", "Old High German (authentic early medieval German orthography)", false, isAncient = true, eraLabel = "750–1050 CE"),
-    GMH("gmh", "Mittelhochdeutsch", "Middle High German (authentic medieval German courtly orthography)", false, isAncient = true, eraLabel = "1050–1350 CE")
+    GMH("gmh", "Mittelhochdeutsch", "Middle High German (authentic medieval German courtly orthography)", false, isAncient = true, eraLabel = "1050–1350 CE");
+
+    val usesArabicUi: Boolean
+        get() = this == AR || this == AR_EGY || this == AR_MAG || this == AR_LEV || this == AR_GULF || this == AR_CLA
 }
 
 enum class AppTab(val labelAr: String) {

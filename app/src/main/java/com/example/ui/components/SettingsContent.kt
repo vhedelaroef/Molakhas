@@ -262,7 +262,11 @@ fun SettingsContent(
         }
 
         // NotebookLM Persona & Fast AI Chatbot Mode Card
-        val isArabicUi = settings.appLanguage.isRtl
+        val isArabicUi = settings.appLanguage.usesArabicUi
+        val mintAccent = com.example.ui.theme.neonMintAccent()
+        val cyanAccent = com.example.ui.theme.neonCyanAccent()
+        val violetAccent = com.example.ui.theme.neonVioletAccent()
+        val goldAccent = com.example.ui.theme.neonGoldAccent()
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -283,9 +287,9 @@ fun SettingsContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        Triple(com.example.data.model.ChatSpeedMode.FAST, if (isArabicUi) "⚡ سريع" else "⚡ Fast", com.example.ui.theme.NeonMint),
-                        Triple(com.example.data.model.ChatSpeedMode.AUTO, if (isArabicUi) "🧠 ذكي" else "🧠 Auto", com.example.ui.theme.NeonCyan),
-                        Triple(com.example.data.model.ChatSpeedMode.DEEP, if (isArabicUi) "🔬 عميق" else "🔬 Deep", com.example.ui.theme.NeonViolet)
+                        Triple(com.example.data.model.ChatSpeedMode.FAST, if (isArabicUi) "⚡ سريع" else "⚡ Fast", mintAccent),
+                        Triple(com.example.data.model.ChatSpeedMode.AUTO, if (isArabicUi) "🧠 ذكي" else "🧠 Auto", cyanAccent),
+                        Triple(com.example.data.model.ChatSpeedMode.DEEP, if (isArabicUi) "🔬 عميق" else "🔬 Deep", violetAccent)
                     ).forEach { (mode, label, accent) ->
                         FilterChip(
                             selected = settings.chatSpeedMode == mode,
@@ -316,8 +320,8 @@ fun SettingsContent(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = com.example.ui.theme.NeonGold.copy(alpha = 0.18f),
-                                selectedLabelColor = com.example.ui.theme.NeonGold
+                                selectedContainerColor = goldAccent.copy(alpha = 0.18f),
+                                selectedLabelColor = goldAccent
                             )
                         )
                     }
@@ -603,7 +607,7 @@ fun SettingsContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = if (settings.appLanguage.isRtl) {
+                        text = if (settings.appLanguage.usesArabicUi) {
                             "في نسخ Release APK يعمل Gemini المدمج تلقائياً عبر reCAPTCHA Enterprise دون إدخال أي رمز. راجع ملف FIREBASE_RELEASE_SETUP.md لإعداد التوقيع لمرة واحدة."
                         } else {
                             "In signed Release APKs, Built-in Gemini authenticates automatically via reCAPTCHA Enterprise with no manual token. See FIREBASE_RELEASE_SETUP.md for one-time setup."
@@ -1025,12 +1029,12 @@ fun SettingsContent(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = if (settings.appLanguage.isRtl) "تحويل تلقائي بين المزوّدين المهيّأين" else "Auto-Fallback Across Configured Providers",
+                        text = if (settings.appLanguage.usesArabicUi) "تحويل تلقائي بين المزوّدين المهيّأين" else "Auto-Fallback Across Configured Providers",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (settings.appLanguage.isRtl) {
+                        text = if (settings.appLanguage.usesArabicUi) {
                             "عند اختيار مزوّد بمفتاح API وتوقف الخدمة أو بلوغ الحد، ينتقل تلقائياً لمزوّد آخر محفوظ لديك (لا يشمل Gemini المدمج)."
                         } else {
                             "When an external key provider hits rate limits or outages, automatically retry your next configured provider (keeps Built-in Gemini isolated)."
@@ -1059,12 +1063,12 @@ fun SettingsContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (settings.appLanguage.isRtl) "محرك البحث المتقدم (الويب • TikTok • Instagram • الدردشة)" else "Enhanced Search API (Web • TikTok • Instagram • AI Chat)",
+                    text = if (settings.appLanguage.usesArabicUi) "محرك البحث المتقدم (الويب • TikTok • Instagram • الدردشة)" else "Enhanced Search API (Web • TikTok • Instagram • AI Chat)",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = if (settings.appLanguage.isRtl) {
+                    text = if (settings.appLanguage.usesArabicUi) {
                         settings.searchApiProvider.hintAr
                     } else {
                         settings.searchApiProvider.hintEn
@@ -1086,7 +1090,7 @@ fun SettingsContent(
                             label = {
                                 Text(
                                     text = if (sp == com.example.data.model.SearchApiProvider.AUTO_FREE) {
-                                        if (settings.appLanguage.isRtl) "مجاني تلقائي" else "Auto Free"
+                                        if (settings.appLanguage.usesArabicUi) "مجاني تلقائي" else "Auto Free"
                                     } else sp.name.lowercase().replaceFirstChar { it.uppercase() },
                                     maxLines = 1
                                 )
@@ -1107,7 +1111,7 @@ fun SettingsContent(
                             onValueChange = onUpdateSearchApiKey,
                             label = {
                                 Text(
-                                    if (settings.appLanguage.isRtl) "مفتاح ${settings.searchApiProvider.displayNameAr}" else "${settings.searchApiProvider.displayNameEn} Key"
+                                    if (settings.appLanguage.usesArabicUi) "مفتاح ${settings.searchApiProvider.displayNameAr}" else "${settings.searchApiProvider.displayNameEn} Key"
                                 )
                             },
                             placeholder = { Text("API key...") },

@@ -3299,7 +3299,7 @@ class MulakhisViewModel(
         val prompt = msgs[lastUserIdx].text
         val trimmedHistory = msgs.take(lastUserIdx)
         _uiState.update { it.copy(aiChatMessages = trimmedHistory) }
-        sendAiChatMessage(overridePrompt = prompt)
+        sendAiChatMessage(overridePrompt = prompt, bypassCache = true)
     }
 
     fun exportAiChatMarkdown(): String {
@@ -3379,7 +3379,7 @@ class MulakhisViewModel(
         startDeepResearch()
     }
 
-    fun sendAiChatMessage(overridePrompt: String? = null) {
+    fun sendAiChatMessage(overridePrompt: String? = null, bypassCache: Boolean = false) {
         val state = _uiState.value
         val userText = (overridePrompt ?: state.aiChatInput).trim()
         if (userText.isEmpty() || state.isAiChatBusy) return
@@ -3439,6 +3439,7 @@ class MulakhisViewModel(
                     attachmentContext = attachmentContext,
                     chatSpeedMode = settings.chatSpeedMode,
                     persona = settings.notebookPersona,
+                    bypassCache = bypassCache,
                     onStatus = { status ->
                         _uiState.update { st -> st.copy(aiChatStatusText = status) }
                     },

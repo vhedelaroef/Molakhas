@@ -281,7 +281,7 @@ fun HomeScreen(
 
             // 7b. NotebookLM Persona & Tone Studio
             item(key = "home_notebook_persona") {
-                val isArabic = com.example.ui.i18n.LocalAppLanguage.current.isRtl
+                val isArabic = com.example.ui.i18n.LocalAppLanguage.current.usesArabicUi
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
@@ -304,7 +304,7 @@ fun HomeScreen(
                             )
                             com.example.ui.theme.NeonGlowBadge(
                                 label = "${AppLanguage.entries.size} " + if (isArabic) "لغة" else "langs",
-                                accent = com.example.ui.theme.NeonGold
+                                accent = com.example.ui.theme.neonGoldAccent()
                             )
                         }
                         Row(

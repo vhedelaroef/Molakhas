@@ -46,14 +46,16 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import com.example.ui.i18n.LocalAppLanguage
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonGold
-import com.example.ui.theme.NeonMint
-import com.example.ui.theme.NeonRose
-import com.example.ui.theme.NeonViolet
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonGoldAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonRoseAccent
+import com.example.ui.theme.neonVioletAccent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -155,7 +157,12 @@ fun StudyToolsSheet(
 ) {
     BackHandler(onBack = onDismiss)
     val s = LocalAppStrings.current
-    val isArabic = LocalAppLanguage.current.isRtl
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    val cyanAccent = neonCyanAccent()
+    val violetAccent = neonVioletAccent()
+    val mintAccent = neonMintAccent()
+    val goldAccent = neonGoldAccent()
+    val roseAccent = neonRoseAccent()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
 
@@ -311,7 +318,7 @@ fun StudyToolsSheet(
                             buttonLabel = if (isArabic) "توليد حلقة البودكاست" else "Generate Podcast Overview",
                             markdown = audioOverviewMarkdown,
                             fontSizeSp = fontSizeSp,
-                            accentColor = NeonCyan,
+                            accentColor = cyanAccent,
                             showListenButton = true,
                             onListen = { onListenMarkdown(audioOverviewMarkdown) },
                             onGenerate = onGenerateAudioOverview,
@@ -330,7 +337,7 @@ fun StudyToolsSheet(
                             buttonLabel = if (isArabic) "توليد الموجز التنفيذي" else "Generate Briefing Doc",
                             markdown = briefingDocMarkdown,
                             fontSizeSp = fontSizeSp,
-                            accentColor = NeonViolet,
+                            accentColor = violetAccent,
                             showListenButton = true,
                             onListen = { onListenMarkdown(briefingDocMarkdown) },
                             onGenerate = onGenerateBriefingDoc,
@@ -349,7 +356,7 @@ fun StudyToolsSheet(
                             buttonLabel = if (isArabic) "توليد دليل الدراسة" else "Generate Study Guide",
                             markdown = studyGuideMarkdown,
                             fontSizeSp = fontSizeSp,
-                            accentColor = NeonMint,
+                            accentColor = mintAccent,
                             showListenButton = true,
                             onListen = { onListenMarkdown(studyGuideMarkdown) },
                             onGenerate = onGenerateStudyGuide,
@@ -368,7 +375,7 @@ fun StudyToolsSheet(
                             buttonLabel = if (isArabic) "توليد الأسئلة الشائعة" else "Generate FAQ",
                             markdown = faqMarkdown,
                             fontSizeSp = fontSizeSp,
-                            accentColor = NeonGold,
+                            accentColor = goldAccent,
                             showListenButton = true,
                             onListen = { onListenMarkdown(faqMarkdown) },
                             onGenerate = onGenerateFaq,
@@ -387,7 +394,7 @@ fun StudyToolsSheet(
                             buttonLabel = if (isArabic) "توليد الخط الزمني" else "Generate Timeline",
                             markdown = timelineMarkdown,
                             fontSizeSp = fontSizeSp,
-                            accentColor = NeonRose,
+                            accentColor = roseAccent,
                             showListenButton = false,
                             onListen = {},
                             onGenerate = onGenerateTimeline,
@@ -1117,8 +1124,8 @@ private fun StudioMarkdownPane(
     onGenerate: () -> Unit,
     testTag: String
 ) {
-    val isArabic = LocalAppLanguage.current.isRtl
-    val clipboard = LocalClipboardManager.current
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    val context = LocalContext.current
     var copied by remember(markdown) { mutableStateOf(false) }
 
     if (markdown.isBlank()) {
@@ -1170,7 +1177,8 @@ private fun StudioMarkdownPane(
                 }
                 IconButton(
                     onClick = {
-                        clipboard.setText(AnnotatedString(markdown))
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText(title, markdown))
                         copied = true
                     },
                     modifier = Modifier.size(36.dp)

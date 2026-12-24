@@ -825,6 +825,14 @@ class SummaryTtsManager(
             AppLanguage.TE -> Locale.forLanguageTag("te-IN")
             AppLanguage.ML -> Locale.forLanguageTag("ml-IN")
             AppLanguage.AM -> Locale.forLanguageTag("am-ET")
+            AppLanguage.AR_EGY -> Locale.forLanguageTag("ar-EG")
+            AppLanguage.AR_MAG -> Locale.forLanguageTag("ar-MA")
+            AppLanguage.AR_LEV -> Locale.forLanguageTag("ar-LB")
+            AppLanguage.AR_GULF -> Locale.forLanguageTag("ar-SA")
+            AppLanguage.AR_CLA -> Locale.forLanguageTag("ar-SA")
+            AppLanguage.ZH_HANT -> Locale.TRADITIONAL_CHINESE
+            AppLanguage.YUE -> Locale.forLanguageTag("yue-HK")
+            else -> if (language.isAncient) Locale.US else Locale.forLanguageTag(language.code)
         }
         val res = tts.setLanguage(locale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {

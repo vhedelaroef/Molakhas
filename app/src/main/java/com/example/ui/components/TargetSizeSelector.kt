@@ -49,7 +49,11 @@ import com.example.data.model.OutputMode
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
 import com.example.data.model.formatTargetSizeLabel
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonVioletAccent
 
 @Composable
 fun OutputModeSelector(
@@ -59,6 +63,14 @@ fun OutputModeSelector(
     tagPrefix: String = "output_mode"
 ) {
     val strings = LocalAppStrings.current
+    val mintAccent = neonMintAccent()
+    val cyanAccent = neonCyanAccent()
+    val violetAccent = neonVioletAccent()
+    val activeAccent = when (selectedMode) {
+        OutputMode.SUMMARIZE -> mintAccent
+        OutputMode.BALANCED -> cyanAccent
+        OutputMode.EXPAND -> violetAccent
+    }
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -71,6 +83,12 @@ fun OutputModeSelector(
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             val entries = OutputMode.entries
             entries.forEachIndexed { idx, mode ->
+                val isSelected = mode == selectedMode
+                val modeAccent = when (mode) {
+                    OutputMode.SUMMARIZE -> mintAccent
+                    OutputMode.BALANCED -> cyanAccent
+                    OutputMode.EXPAND -> violetAccent
+                }
                 val label = when (mode) {
                     OutputMode.SUMMARIZE -> strings.modeSummarize
                     OutputMode.BALANCED -> strings.modeBalanced
@@ -82,29 +100,44 @@ fun OutputModeSelector(
                     OutputMode.EXPAND -> Icons.Rounded.UnfoldMore
                 }
                 SegmentedButton(
-                    selected = mode == selectedMode,
+                    selected = isSelected,
                     onClick = { onModeChange(mode) },
                     shape = SegmentedButtonDefaults.itemShape(idx, entries.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = modeAccent.copy(alpha = 0.20f),
+                        activeContentColor = modeAccent,
+                        activeBorderColor = modeAccent.copy(alpha = 0.72f),
+                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
                     icon = {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     },
                     modifier = Modifier.testTag("${tagPrefix}_${mode.name.lowercase()}")
                 ) {
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
         Text(
             text = strings.outputModeDesc(selectedMode),
             style = MaterialTheme.typography.labelSmall,
-            color = if (selectedMode == OutputMode.EXPAND) {
-                MaterialTheme.colorScheme.secondary
-            } else {
+            color = if (selectedMode == OutputMode.SUMMARIZE) {
                 MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                activeAccent
             }
         )
     }
@@ -122,17 +155,18 @@ fun CompactOutputConfiguratorCard(
     modifier: Modifier = Modifier,
     tagPrefix: String = "compact_output"
 ) {
+    val borderColor = when (selectedMode) {
+        OutputMode.EXPAND -> neonVioletAccent().copy(alpha = 0.65f)
+        OutputMode.BALANCED -> neonCyanAccent().copy(alpha = 0.55f)
+        OutputMode.SUMMARIZE -> MaterialTheme.colorScheme.outlineVariant
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
-            width = 1.dp,
-            color = if (selectedMode == OutputMode.EXPAND) {
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
+            width = if (selectedMode == OutputMode.SUMMARIZE) 1.dp else 1.2.dp,
+            color = borderColor
         )
     ) {
         Column(
@@ -151,6 +185,7 @@ fun CompactOutputConfiguratorCard(
                 valueText = valueText,
                 onUnitChange = onUnitChange,
                 onValueChange = onValueChange,
+                outputMode = selectedMode,
                 tagPrefix = "${tagPrefix}_size"
             )
         }
@@ -165,10 +200,22 @@ fun TargetSizeSelector(
     onUnitChange: (TargetSizeUnit) -> Unit,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    outputMode: OutputMode = OutputMode.SUMMARIZE,
     tagPrefix: String = "target_size"
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = LocalAppLanguage.current.usesArabicUi
     val activeBadge = strings.formatTargetBadge(selectedUnit, valueText)
+    val dynamicTitle = when (outputMode) {
+        OutputMode.EXPAND -> if (isArabic) "تخصيص حجم التوسيع الدقيق" else "Exact Target Expansion Size"
+        OutputMode.BALANCED -> if (isArabic) "تخصيص حجم النسخة الشاملة" else "Exact Target Output Size"
+        OutputMode.SUMMARIZE -> strings.targetSizeTitle
+    }
+    val modeAccent = when (outputMode) {
+        OutputMode.EXPAND -> neonVioletAccent()
+        OutputMode.BALANCED -> neonCyanAccent()
+        OutputMode.SUMMARIZE -> MaterialTheme.colorScheme.primary
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -186,11 +233,11 @@ fun TargetSizeSelector(
                 Icon(
                     imageVector = Icons.Rounded.Tune,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = modeAccent,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = strings.targetSizeTitle,
+                    text = dynamicTitle,
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -339,7 +386,15 @@ fun TargetSizeSelector(
                 )
 
                 Text(
-                    text = strings.targetUnitNote(selectedUnit, selectedStyle),
+                    text = when {
+                        outputMode == OutputMode.EXPAND && selectedUnit == TargetSizeUnit.WORDS ->
+                            if (isArabic) "سيعمل الذكاء الاصطناعي على توسيع المحتوى وتفصيله للوصول لهذا العدد من الكلمات تقريباً."
+                            else "AI will deepen and expand the content to reach approximately this target word count."
+                        outputMode == OutputMode.EXPAND && selectedUnit == TargetSizeUnit.CHARACTERS ->
+                            if (isArabic) "سيعمل الذكاء الاصطناعي على توسيع الشرح للوصول لهذا العدد من الحروف تقريباً (شاملة المسافات)."
+                            else "AI will expand the explanation to reach approximately this target character count (including spaces)."
+                        else -> strings.targetUnitNote(selectedUnit, selectedStyle)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

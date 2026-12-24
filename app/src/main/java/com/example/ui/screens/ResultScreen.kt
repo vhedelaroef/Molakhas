@@ -770,8 +770,13 @@ fun ResultScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                val isSheetArabic = LocalAppLanguage.current.usesArabicUi
                 Text(
-                    strings.resummarizeSheetTitle,
+                    when (pickedMode) {
+                        OutputMode.EXPAND -> if (isSheetArabic) "إعادة التوسيع بنفس النطاق" else "Re-expand Same Scope"
+                        OutputMode.BALANCED -> if (isSheetArabic) "إعادة الإخراج الشامل بنفس النطاق" else "Re-run Balanced Output"
+                        OutputMode.SUMMARIZE -> strings.resummarizeSheetTitle
+                    },
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
@@ -825,7 +830,23 @@ fun ResultScreen(
                                 }
                                 pickedLength = len
                             },
-                            label = { Text(strings.lengthTitle(len)) },
+                            label = {
+                                Text(
+                                    when (pickedMode) {
+                                        OutputMode.EXPAND -> when (len) {
+                                            SummaryLength.SHORT -> if (isSheetArabic) "خفيف" else "Light"
+                                            SummaryLength.MEDIUM -> if (isSheetArabic) "موسّع" else "Extended"
+                                            SummaryLength.DETAILED -> if (isSheetArabic) "معمّق" else "Deep"
+                                        }
+                                        OutputMode.BALANCED -> when (len) {
+                                            SummaryLength.SHORT -> if (isSheetArabic) "مركّز" else "Focused"
+                                            SummaryLength.MEDIUM -> if (isSheetArabic) "متوازن" else "Balanced"
+                                            SummaryLength.DETAILED -> if (isSheetArabic) "كامل" else "Full"
+                                        }
+                                        OutputMode.SUMMARIZE -> strings.lengthTitle(len)
+                                    }
+                                )
+                            },
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -844,6 +865,7 @@ fun ResultScreen(
                         pickedUnit = newUnit
                     },
                     onValueChange = { pickedValue = it.filter(Char::isDigit).take(6) },
+                    outputMode = pickedMode,
                     tagPrefix = "sheet_target_size"
                 )
 
@@ -876,7 +898,14 @@ fun ResultScreen(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(strings.resummarizeNowBtn, fontWeight = FontWeight.Bold)
+                    Text(
+                        when (pickedMode) {
+                            OutputMode.EXPAND -> if (isSheetArabic) "إعادة التوسيع الآن" else "Re-expand Now"
+                            OutputMode.BALANCED -> if (isSheetArabic) "إعادة الإخراج الشامل" else "Re-run Balanced"
+                            OutputMode.SUMMARIZE -> strings.resummarizeNowBtn
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

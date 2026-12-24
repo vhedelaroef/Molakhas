@@ -507,6 +507,9 @@ class SearchQualityTest {
         assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("ما السبب الرئيسي للظاهرة؟"))
         assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("who is the OpenAI CEO?"))
         assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("من هو رئيس مصر؟"))
+        assertEquals(754, com.example.ui.screens.parseVideoDurationSeconds("12:34"))
+        assertEquals(3920, com.example.ui.screens.parseVideoDurationSeconds("1:05:20"))
+        assertEquals(null, com.example.ui.screens.parseVideoDurationSeconds(""))
         assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("رد طويل " + "x".repeat(500), isArabic = true).size)
     }
 

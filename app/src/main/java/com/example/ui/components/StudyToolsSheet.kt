@@ -33,12 +33,27 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonGold
+import com.example.ui.theme.NeonMint
+import com.example.ui.theme.NeonRose
+import com.example.ui.theme.NeonViolet
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,7 +102,18 @@ import com.example.ui.i18n.LocalAppStrings
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class StudyToolTab { FLASHCARDS, QUIZ, MIND_MAP, GLOSSARY, COMPARE }
+enum class StudyToolTab {
+    AUDIO_OVERVIEW,
+    BRIEFING_DOC,
+    STUDY_GUIDE,
+    FAQ,
+    TIMELINE,
+    FLASHCARDS,
+    QUIZ,
+    MIND_MAP,
+    GLOSSARY,
+    COMPARE
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,6 +126,11 @@ fun StudyToolsSheet(
     glossaryEntries: List<GlossaryEntry> = emptyList(),
     dueFlashcardsCount: Int = 0,
     comparisonMarkdown: String,
+    audioOverviewMarkdown: String = "",
+    briefingDocMarkdown: String = "",
+    studyGuideMarkdown: String = "",
+    faqMarkdown: String = "",
+    timelineMarkdown: String = "",
     otherSummaries: List<SummaryEntity>,
     isLoading: Boolean,
     errorMessage: String?,
@@ -109,6 +140,12 @@ fun StudyToolsSheet(
     onGenerateQuiz: () -> Unit,
     onGenerateMindMap: () -> Unit,
     onGenerateGlossary: () -> Unit = {},
+    onGenerateAudioOverview: () -> Unit = {},
+    onGenerateBriefingDoc: () -> Unit = {},
+    onGenerateStudyGuide: () -> Unit = {},
+    onGenerateFaq: () -> Unit = {},
+    onGenerateTimeline: () -> Unit = {},
+    onListenMarkdown: (String) -> Unit = {},
     onCompareWith: (SummaryEntity) -> Unit,
     onSaveFlashcardsToDeck: (List<FlashcardItem>) -> Unit = {},
     onRateFlashcard: (FlashcardItem, Int) -> Unit = { _, _ -> },
@@ -118,6 +155,7 @@ fun StudyToolsSheet(
 ) {
     BackHandler(onBack = onDismiss)
     val s = LocalAppStrings.current
+    val isArabic = LocalAppLanguage.current.isRtl
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
 
@@ -140,9 +178,9 @@ fun StudyToolsSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = s.studyToolsTitle,
+                        text = if (isArabic) "استوديو NotebookLM الذكي" else "NotebookLM AI Studio",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = summaryTitle,
@@ -160,7 +198,7 @@ fun StudyToolsSheet(
                 }
             }
 
-            // Tab chips (scrollable so all 5 tools stay roomy & 48dp accessible)
+            // Tab chips (scrollable so all 10 NotebookLM Studio tools stay roomy & 48dp accessible)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -168,6 +206,11 @@ fun StudyToolsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
+                    Triple(StudyToolTab.AUDIO_OVERVIEW, if (isArabic) "بودكاست صوتي" else "Podcast Script", Icons.Rounded.Podcasts),
+                    Triple(StudyToolTab.BRIEFING_DOC, if (isArabic) "موجز تنفيذي" else "Briefing Doc", Icons.Rounded.Description),
+                    Triple(StudyToolTab.STUDY_GUIDE, if (isArabic) "دليل دراسة" else "Study Guide", Icons.Rounded.School),
+                    Triple(StudyToolTab.FAQ, if (isArabic) "أسئلة شائعة" else "FAQ", Icons.Rounded.HelpOutline),
+                    Triple(StudyToolTab.TIMELINE, if (isArabic) "الخط الزمني" else "Timeline", Icons.Rounded.Timeline),
                     Triple(StudyToolTab.FLASHCARDS, s.studyFlashcardsTab, Icons.Rounded.Style),
                     Triple(StudyToolTab.QUIZ, s.studyQuizTab, Icons.Rounded.Quiz),
                     Triple(StudyToolTab.MIND_MAP, s.studyMindMapTab, Icons.Rounded.AccountTree),
@@ -236,6 +279,11 @@ fun StudyToolsSheet(
                             Button(
                                 onClick = {
                                     when (activeTab) {
+                                        StudyToolTab.AUDIO_OVERVIEW -> onGenerateAudioOverview()
+                                        StudyToolTab.BRIEFING_DOC -> onGenerateBriefingDoc()
+                                        StudyToolTab.STUDY_GUIDE -> onGenerateStudyGuide()
+                                        StudyToolTab.FAQ -> onGenerateFaq()
+                                        StudyToolTab.TIMELINE -> onGenerateTimeline()
                                         StudyToolTab.FLASHCARDS -> onGenerateFlashcards()
                                         StudyToolTab.QUIZ -> onGenerateQuiz()
                                         StudyToolTab.MIND_MAP -> onGenerateMindMap()
@@ -250,6 +298,101 @@ fun StudyToolsSheet(
                                 Text(s.studyRetryLabel)
                             }
                         }
+                    }
+
+                    activeTab == StudyToolTab.AUDIO_OVERVIEW -> {
+                        StudioMarkdownPane(
+                            title = if (isArabic) "ملخص بودكاست بحوار ثنائي (NotebookLM)" else "Two-Host Audio Overview Podcast",
+                            description = if (isArabic) {
+                                "يولّد حواراً شيقاً بين مذيعين يشرحان ويناقشان المصدر بأسلوب مبسط مع إمكانية الاستماع له صوتياً."
+                            } else {
+                                "Generates an engaging two-host Deep Dive podcast conversation unpacking your source — ready to read or listen aloud."
+                            },
+                            buttonLabel = if (isArabic) "توليد حلقة البودكاست" else "Generate Podcast Overview",
+                            markdown = audioOverviewMarkdown,
+                            fontSizeSp = fontSizeSp,
+                            accentColor = NeonCyan,
+                            showListenButton = true,
+                            onListen = { onListenMarkdown(audioOverviewMarkdown) },
+                            onGenerate = onGenerateAudioOverview,
+                            testTag = "studio_generate_audio_overview"
+                        )
+                    }
+
+                    activeTab == StudyToolTab.BRIEFING_DOC -> {
+                        StudioMarkdownPane(
+                            title = if (isArabic) "موجز تنفيذي شامل" else "Executive Briefing Doc",
+                            description = if (isArabic) {
+                                "ملخص تنفيذي منظم بالمحاور الرئيسية والأدلة والاقتباسات والآثار العملية والأسئلة المفتوحة."
+                            } else {
+                                "Structured briefing covering executive overview, core themes, evidence, implications, and open questions."
+                            },
+                            buttonLabel = if (isArabic) "توليد الموجز التنفيذي" else "Generate Briefing Doc",
+                            markdown = briefingDocMarkdown,
+                            fontSizeSp = fontSizeSp,
+                            accentColor = NeonViolet,
+                            showListenButton = true,
+                            onListen = { onListenMarkdown(briefingDocMarkdown) },
+                            onGenerate = onGenerateBriefingDoc,
+                            testTag = "studio_generate_briefing_doc"
+                        )
+                    }
+
+                    activeTab == StudyToolTab.STUDY_GUIDE -> {
+                        StudioMarkdownPane(
+                            title = if (isArabic) "دليل الدراسة والمراجعة" else "Comprehensive Study Guide",
+                            description = if (isArabic) {
+                                "أسئلة مراجعة قصيرة مع نموذج إجابة، أسئلة مقالية، جدول مصطلحات أساسية، وقائمة إتقان."
+                            } else {
+                                "Short-answer review questions with answer key, essay prompts, key terms table, and mastery checklist."
+                            },
+                            buttonLabel = if (isArabic) "توليد دليل الدراسة" else "Generate Study Guide",
+                            markdown = studyGuideMarkdown,
+                            fontSizeSp = fontSizeSp,
+                            accentColor = NeonMint,
+                            showListenButton = true,
+                            onListen = { onListenMarkdown(studyGuideMarkdown) },
+                            onGenerate = onGenerateStudyGuide,
+                            testTag = "studio_generate_study_guide"
+                        )
+                    }
+
+                    activeTab == StudyToolTab.FAQ -> {
+                        StudioMarkdownPane(
+                            title = if (isArabic) "الأسئلة الشائعة (FAQ)" else "Frequently Asked Questions (FAQ)",
+                            description = if (isArabic) {
+                                "8–10 أسئلة وأجوبة مركّزة تغطي أهم المفاهيم والأخطاء الشائعة والتطبيقات العملية."
+                            } else {
+                                "8–10 sharp Q&A pairs covering core concepts, misconceptions, and practical takeaways."
+                            },
+                            buttonLabel = if (isArabic) "توليد الأسئلة الشائعة" else "Generate FAQ",
+                            markdown = faqMarkdown,
+                            fontSizeSp = fontSizeSp,
+                            accentColor = NeonGold,
+                            showListenButton = true,
+                            onListen = { onListenMarkdown(faqMarkdown) },
+                            onGenerate = onGenerateFaq,
+                            testTag = "studio_generate_faq"
+                        )
+                    }
+
+                    activeTab == StudyToolTab.TIMELINE -> {
+                        StudioMarkdownPane(
+                            title = if (isArabic) "الخط الزمني والشخصيات الرئيسية" else "Timeline & Key Actors",
+                            description = if (isArabic) {
+                                "ترتيب زمني أو منطقي للمراحل والأحداث مع جدول بالشخصيات والكيانات المؤثرة."
+                            } else {
+                                "Chronological or logical sequence of milestones paired with a key people & entities table."
+                            },
+                            buttonLabel = if (isArabic) "توليد الخط الزمني" else "Generate Timeline",
+                            markdown = timelineMarkdown,
+                            fontSizeSp = fontSizeSp,
+                            accentColor = NeonRose,
+                            showListenButton = false,
+                            onListen = {},
+                            onGenerate = onGenerateTimeline,
+                            testTag = "studio_generate_timeline"
+                        )
                     }
 
                     activeTab == StudyToolTab.FLASHCARDS -> {
@@ -958,6 +1101,99 @@ private fun ComparePane(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StudioMarkdownPane(
+    title: String,
+    description: String,
+    buttonLabel: String,
+    markdown: String,
+    fontSizeSp: Float,
+    accentColor: androidx.compose.ui.graphics.Color,
+    showListenButton: Boolean,
+    onListen: () -> Unit,
+    onGenerate: () -> Unit,
+    testTag: String
+) {
+    val isArabic = LocalAppLanguage.current.isRtl
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(markdown) { mutableStateOf(false) }
+
+    if (markdown.isBlank()) {
+        EmptyStudyPane(
+            description = "$title\n\n$description",
+            buttonLabel = buttonLabel,
+            onAction = onGenerate,
+            testTag = testTag
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = accentColor.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = accentColor,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showListenButton) {
+                    IconButton(onClick = onListen, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.VolumeUp,
+                            contentDescription = if (isArabic) "استماع" else "Listen",
+                            tint = accentColor,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(markdown))
+                        copied = true
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+                        contentDescription = if (isArabic) "نسخ" else "Copy",
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onGenerate, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = if (isArabic) "إعادة توليد" else "Regenerate",
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+        MarkdownView(markdown = markdown, fontSizeSp = fontSizeSp)
+        Spacer(modifier = Modifier.height(18.dp))
     }
 }
 

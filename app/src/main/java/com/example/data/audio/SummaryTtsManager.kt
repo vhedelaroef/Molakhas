@@ -460,6 +460,7 @@ class SummaryTtsManager(
             AppLanguage.TE -> "te-IN"
             AppLanguage.ML -> "ml-IN"
             AppLanguage.AM -> "am-ET"
+            else -> if (lang.isAncient) null else lang.code
         }
 
         val activeProvider = currentSettings.activeProvider

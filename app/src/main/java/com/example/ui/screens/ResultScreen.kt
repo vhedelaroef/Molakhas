@@ -23,19 +23,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.TextFormat
+import androidx.compose.material.icons.rounded.Timeline
+import com.example.ui.components.StudyToolTab
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.theme.NeonCyan
+import com.example.ui.theme.NeonGold
+import com.example.ui.theme.NeonMint
+import com.example.ui.theme.NeonRose
+import com.example.ui.theme.NeonStudioCard
+import com.example.ui.theme.NeonViolet
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -101,6 +116,7 @@ fun ResultScreen(
     onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String, OutputMode) -> Unit,
     onOpenChat: () -> Unit,
     onOpenStudyTools: () -> Unit = {},
+    onOpenStudyTool: (StudyToolTab) -> Unit = { onOpenStudyTools() },
     onOpenNotes: () -> Unit = {},
     onOpenSpeedReader: () -> Unit = {},
     onOpenRewriteLevel: () -> Unit = {},
@@ -582,13 +598,112 @@ fun ResultScreen(
                     }
                 }
 
+                // NotebookLM-style AI Studio Launchpad
+                item(key = "notebook_studio_launchpad") {
+                    val isArabic = LocalAppLanguage.current.isRtl
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isArabic) "استوديو NotebookLM الذكي" else "NotebookLM AI Studio",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (isArabic) "10 أدوات فورية" else "10 Studio Tools",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            NeonStudioCard(
+                                title = if (isArabic) "بودكاست صوتي" else "Audio Overview",
+                                subtitle = if (isArabic) "حوار مذيعين" else "2-host podcast",
+                                icon = Icons.Rounded.Podcasts,
+                                accent = NeonCyan,
+                                onClick = { onOpenStudyTool(StudyToolTab.AUDIO_OVERVIEW) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "موجز تنفيذي" else "Briefing Doc",
+                                subtitle = if (isArabic) "أهم المحاور" else "Key themes",
+                                icon = Icons.Rounded.Description,
+                                accent = NeonViolet,
+                                onClick = { onOpenStudyTool(StudyToolTab.BRIEFING_DOC) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "دليل دراسة" else "Study Guide",
+                                subtitle = if (isArabic) "مراجعة وإتقان" else "Q&A + checklist",
+                                icon = Icons.Rounded.School,
+                                accent = NeonMint,
+                                onClick = { onOpenStudyTool(StudyToolTab.STUDY_GUIDE) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "أسئلة شائعة" else "FAQ",
+                                subtitle = if (isArabic) "سؤال وجواب" else "Quick answers",
+                                icon = Icons.Rounded.HelpOutline,
+                                accent = NeonGold,
+                                onClick = { onOpenStudyTool(StudyToolTab.FAQ) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "الخط الزمني" else "Timeline",
+                                subtitle = if (isArabic) "المراحل والأحداث" else "Milestones",
+                                icon = Icons.Rounded.Timeline,
+                                accent = NeonRose,
+                                onClick = { onOpenStudyTool(StudyToolTab.TIMELINE) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = strings.studyFlashcardsTab,
+                                subtitle = if (isArabic) "حفظ وتكرار" else "Spaced recall",
+                                icon = Icons.Rounded.Style,
+                                accent = NeonCyan,
+                                onClick = { onOpenStudyTool(StudyToolTab.FLASHCARDS) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = strings.studyQuizTab,
+                                subtitle = if (isArabic) "اختبر نفسك" else "MCQ quiz",
+                                icon = Icons.Rounded.Quiz,
+                                accent = NeonViolet,
+                                onClick = { onOpenStudyTool(StudyToolTab.QUIZ) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = strings.studyMindMapTab,
+                                subtitle = if (isArabic) "خريطة بصرية" else "Visual map",
+                                icon = Icons.Rounded.AccountTree,
+                                accent = NeonMint,
+                                onClick = { onOpenStudyTool(StudyToolTab.MIND_MAP) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                        }
+                    }
+                }
+
                 // Formatted Markdown Reading Surface
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
                     ) {
                         MarkdownView(
                             markdown = result.markdownContent,

@@ -115,6 +115,18 @@ class ApiSettingsStore(
         } else {
             ""
         }
+        val notebookPersona = runCatching {
+            com.example.data.model.NotebookPersona.valueOf(
+                prefs.getString(KEY_NOTEBOOK_PERSONA, com.example.data.model.NotebookPersona.STANDARD.name)
+                    ?: com.example.data.model.NotebookPersona.STANDARD.name
+            )
+        }.getOrDefault(com.example.data.model.NotebookPersona.STANDARD)
+        val chatSpeedMode = runCatching {
+            com.example.data.model.ChatSpeedMode.valueOf(
+                prefs.getString(KEY_CHAT_SPEED_MODE, com.example.data.model.ChatSpeedMode.AUTO.name)
+                    ?: com.example.data.model.ChatSpeedMode.AUTO.name
+            )
+        }.getOrDefault(com.example.data.model.ChatSpeedMode.AUTO)
 
         return ApiSettings(
             activeProvider = activeProvider,
@@ -129,7 +141,9 @@ class ApiSettingsStore(
             biometricLockEnabled = prefs.getBoolean(KEY_BIOMETRIC_LOCK_ENABLED, false),
             autoFallbackEnabled = prefs.getBoolean(KEY_AUTO_FALLBACK_ENABLED, false),
             searchApiProvider = searchApiProvider,
-            searchApiKey = searchApiKey
+            searchApiKey = searchApiKey,
+            notebookPersona = notebookPersona,
+            chatSpeedMode = chatSpeedMode
         )
     }
 
@@ -172,6 +186,8 @@ class ApiSettingsStore(
         editor.putBoolean(KEY_BIOMETRIC_LOCK_ENABLED, settings.biometricLockEnabled)
         editor.putBoolean(KEY_AUTO_FALLBACK_ENABLED, settings.autoFallbackEnabled)
         editor.putString(KEY_SEARCH_API_PROVIDER, settings.searchApiProvider.name)
+        editor.putString(KEY_NOTEBOOK_PERSONA, settings.notebookPersona.name)
+        editor.putString(KEY_CHAT_SPEED_MODE, settings.chatSpeedMode.name)
         val trimmedSearchKey = settings.searchApiKey.trim()
         if (trimmedSearchKey.isEmpty()) {
             editor.remove(KEY_ENC_SEARCH_API_KEY)
@@ -264,5 +280,7 @@ class ApiSettingsStore(
         private const val KEY_AUTO_FALLBACK_ENABLED = "auto_fallback_enabled"
         private const val KEY_SEARCH_API_PROVIDER = "search_api_provider"
         private const val KEY_ENC_SEARCH_API_KEY = "enc_search_api_key"
+        private const val KEY_NOTEBOOK_PERSONA = "notebook_persona"
+        private const val KEY_CHAT_SPEED_MODE = "chat_speed_mode"
     }
 }

@@ -227,6 +227,156 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
         )
     }
 
+    // ── NotebookLM Studio Generators ────────────────────────────────────────
+
+    suspend fun generateAudioOverviewPodcast(
+        title: String,
+        summaryMarkdown: String,
+        settings: ApiSettings
+    ): String {
+        val lang = settings.appLanguage.aiLanguageName
+        val hosts = if (settings.appLanguage.isRtl) {
+            "Host A (طارق — curious strategist) and Host B (سلمى — subject-matter expert)"
+        } else {
+            "Host A (Alex — curious strategist) and Host B (Maya — subject-matter expert)"
+        }
+        val system = PromptSafety.hardenSystemPrompt(
+            """
+            You are the producer of a top-tier NotebookLM-style Deep Dive Audio Overview podcast.
+            Write a lively, natural, engaging two-host dialogue in $lang strictly grounded in <${PromptSafety.DATA_TAG}>.
+            Hosts: $hosts.
+            Style: ${settings.notebookPersona.promptDirective}
+            Format in clean Markdown:
+            - Short episode title & 1-line teaser hook
+            - Alternating turns labeled **Host A:** and **Host B:** (12–16 energetic, natural conversational exchanges)
+            - Use vivid analogies, surprising contrasts, brief clarifying interruptions, and zero robotic stiffness
+            - End with a memorable 2-line takeaway wrap-up.
+            """.trimIndent()
+        )
+        val prompt = """
+            Title: ${PromptSafety.sanitizeAttribute(title, 140)}
+            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(10_000))}
+        """.trimIndent()
+        return aiClient.generateText(
+            settings = settings,
+            systemPrompt = system,
+            userPrompt = prompt,
+            maxOutputTokens = 3600
+        )
+    }
+
+    suspend fun generateBriefingDoc(
+        title: String,
+        summaryMarkdown: String,
+        settings: ApiSettings
+    ): String {
+        val lang = settings.appLanguage.aiLanguageName
+        val system = PromptSafety.hardenSystemPrompt(
+            """
+            You are an executive analyst creating a NotebookLM Briefing Document in $lang from <${PromptSafety.DATA_TAG}>.
+            Style: ${settings.notebookPersona.promptDirective}
+            Structure cleanly in Markdown:
+            1. ## Executive Overview (sharp 3-4 line synthesis)
+            2. ## Core Themes & Evidence (bullets with bold lead-ins)
+            3. ## Key Claims, Numbers & Quotes
+            4. ## Strategic Implications & Takeaways
+            5. ## Open Questions & Gaps
+            """.trimIndent()
+        )
+        val prompt = """
+            Title: ${PromptSafety.sanitizeAttribute(title, 140)}
+            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(10_000))}
+        """.trimIndent()
+        return aiClient.generateText(
+            settings = settings,
+            systemPrompt = system,
+            userPrompt = prompt,
+            maxOutputTokens = 3200
+        )
+    }
+
+    suspend fun generateStudyGuide(
+        title: String,
+        summaryMarkdown: String,
+        settings: ApiSettings
+    ): String {
+        val lang = settings.appLanguage.aiLanguageName
+        val system = PromptSafety.hardenSystemPrompt(
+            """
+            You are a master university instructor writing a complete NotebookLM Study Guide in $lang strictly from <${PromptSafety.DATA_TAG}>.
+            Style: ${settings.notebookPersona.promptDirective}
+            Include in clean Markdown:
+            1. ## Short-Answer Review Questions (8 questions)
+            2. ## Answer Key (concise 1-2 line answers matching 1–8)
+            3. ## Essay & Deep-Thinking Prompts (3 prompts)
+            4. ## Essential Vocabulary Table (Markdown table: Term | Meaning)
+            5. ## Mastery Checklist (5 concrete checkboxes `- [ ]`)
+            """.trimIndent()
+        )
+        val prompt = """
+            Title: ${PromptSafety.sanitizeAttribute(title, 140)}
+            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(10_000))}
+        """.trimIndent()
+        return aiClient.generateText(
+            settings = settings,
+            systemPrompt = system,
+            userPrompt = prompt,
+            maxOutputTokens = 3600
+        )
+    }
+
+    suspend fun generateFaq(
+        title: String,
+        summaryMarkdown: String,
+        settings: ApiSettings
+    ): String {
+        val lang = settings.appLanguage.aiLanguageName
+        val system = PromptSafety.hardenSystemPrompt(
+            """
+            Create a crisp NotebookLM-style FAQ document (8–10 high-value Q&A pairs) in $lang strictly from <${PromptSafety.DATA_TAG}>.
+            Format each item clearly as `### Q1: ...` followed by a sharp, direct answer grounded in the source.
+            Cover foundational questions, misconceptions, practical applications, and nuances.
+            """.trimIndent()
+        )
+        val prompt = """
+            Title: ${PromptSafety.sanitizeAttribute(title, 140)}
+            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(10_000))}
+        """.trimIndent()
+        return aiClient.generateText(
+            settings = settings,
+            systemPrompt = system,
+            userPrompt = prompt,
+            maxOutputTokens = 3000
+        )
+    }
+
+    suspend fun generateTimeline(
+        title: String,
+        summaryMarkdown: String,
+        settings: ApiSettings
+    ): String {
+        val lang = settings.appLanguage.aiLanguageName
+        val system = PromptSafety.hardenSystemPrompt(
+            """
+            Create a structured NotebookLM-style Timeline & Cast of Key Actors in $lang strictly from <${PromptSafety.DATA_TAG}>.
+            Include:
+            1. ## Timeline / Logical Sequence (chronological events, stages, or progression steps as bold bullets)
+            2. ## Key People, Organizations & Entities (Markdown table: Entity | Role / Significance)
+            If no dates are present, organize strictly by causal or structural sequence. Never invent dates.
+            """.trimIndent()
+        )
+        val prompt = """
+            Title: ${PromptSafety.sanitizeAttribute(title, 140)}
+            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(10_000))}
+        """.trimIndent()
+        return aiClient.generateText(
+            settings = settings,
+            systemPrompt = system,
+            userPrompt = prompt,
+            maxOutputTokens = 2800
+        )
+    }
+
     companion object {
         private fun JSONObject.optNonNullString(key: String, fallback: String = ""): String =
             if (isNull(key)) fallback else optString(key, fallback)

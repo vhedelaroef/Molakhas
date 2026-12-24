@@ -4,8 +4,11 @@ enum class AppLanguage(
     val code: String,
     val nativeName: String,
     val aiLanguageName: String,
-    val isRtl: Boolean
+    val isRtl: Boolean,
+    val isAncient: Boolean = false,
+    val eraLabel: String = ""
 ) {
+    // ── Core & Major Modern Languages ───────────────────────────────────────
     AR("ar", "العربية", "Arabic", true),
     EN("en", "English", "English", false),
     FR("fr", "Français", "French", false),
@@ -13,12 +16,12 @@ enum class AppLanguage(
     IT("it", "Italiano", "Italian", false),
     ES("es", "Español", "Spanish", false),
     NL("nl", "Nederlands", "Dutch", false),
-    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false),
+    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false, isAncient = true, eraLabel = "2nd–17th c. CE"),
     TR("tr", "Türkçe", "Turkish", false),
     PT("pt", "Português", "Portuguese", false),
     RU("ru", "Русский", "Russian", false),
     ID("id", "Bahasa Indonesia", "Indonesian", false),
-    ZH("zh", "中文", "Simplified Chinese", false),
+    ZH("zh", "中文 (简体)", "Simplified Chinese", false),
     JA("ja", "日本語", "Japanese", false),
     HI("hi", "हिन्दी", "Hindi", false),
     UR("ur", "اردو", "Urdu", true),
@@ -63,7 +66,131 @@ enum class AppLanguage(
     TA("ta", "தமிழ்", "Tamil", false),
     TE("te", "తెలుగు", "Telugu", false),
     ML("ml", "മലയാളം", "Malayalam", false),
-    AM("am", "አማርኛ", "Amharic", false)
+    AM("am", "አማርኛ", "Amharic", false),
+
+    // ── Extended Modern Languages (130+ total modern) ───────────────────────
+    AR_EGY("arz", "مصري (العامية المصرية)", "Egyptian Arabic (Masri dialect)", true),
+    AR_MAG("ary", "الدارجة المغربية", "Moroccan Arabic (Darija)", true),
+    AR_LEV("apc", "الشامية", "Levantine Arabic", true),
+    AR_GULF("afb", "الخليجية", "Gulf Arabic (Khaleeji)", true),
+    ZH_HANT("zh-Hant", "繁體中文", "Traditional Chinese", false),
+    YUE("yue", "廣東話", "Cantonese", false),
+    AF("af", "Afrikaans", "Afrikaans", false),
+    AK("ak", "Twi / Akan", "Akan (Twi)", false),
+    AS("as", "অসমীয়া", "Assamese", false),
+    AY("ay", "Aymar aru", "Aymara", false),
+    BM("bm", "Bamanankan", "Bambara", false),
+    BE("be", "Беларуская", "Belarusian", false),
+    BHO("bho", "भोजपुरी", "Bhojpuri", false),
+    BS("bs", "Bosanski", "Bosnian", false),
+    BR("br", "Brezhoneg", "Breton", false),
+    MY("my", "မြန်မာဘာသာ", "Burmese (Myanmar)", false),
+    CEB("ceb", "Cebuano", "Cebuano", false),
+    NY("ny", "Chichewa", "Chichewa (Nyanja)", false),
+    CO("co", "Corsu", "Corsican", false),
+    DV("dv", "ދިވެހި", "Dhivehi (Maldivian)", true),
+    DOI("doi", "डोगरी", "Dogri", false),
+    EO("eo", "Esperanto", "Esperanto", false),
+    EE("ee", "Eʋegbe", "Ewe", false),
+    FO("fo", "Føroyskt", "Faroese", false),
+    FJ("fj", "Vosa Vakaviti", "Fijian", false),
+    FY("fy", "Frysk", "West Frisian", false),
+    FF("ff", "Fulfulde", "Fulah (Pulaar)", false),
+    GN("gn", "Avañe'ẽ", "Guarani", false),
+    GU("gu", "ગુજરાતી", "Gujarati", false),
+    HT("ht", "Kreyòl Ayisyen", "Haitian Creole", false),
+    HA("ha", "Hausa", "Hausa", false),
+    HAW("haw", "ʻŌlelo Hawaiʻi", "Hawaiian", false),
+    HMN("hmn", "Hmoob", "Hmong", false),
+    IG("ig", "Igbo", "Igbo", false),
+    ILO("ilo", "Ilokano", "Ilocano", false),
+    GA("ga", "Gaeilge", "Irish", false),
+    JV("jv", "Basa Jawa", "Javanese", false),
+    KN("kn", "ಕನ್ನಡ", "Kannada", false),
+    KS("ks", "کٲشُر", "Kashmiri", true),
+    KM("km", "ខ្មែរ", "Khmer", false),
+    RW("rw", "Ikinyarwanda", "Kinyarwanda", false),
+    KOK("kok", "कोंकणी", "Konkani", false),
+    KU("ku", "Kurmancî", "Kurdish (Kurmanji)", false),
+    CKB("ckb", "کوردیی ناوەندی", "Kurdish (Sorani)", true),
+    KY("ky", "Кыргызча", "Kyrgyz", false),
+    LO("lo", "ລາວ", "Lao", false),
+    LN("ln", "Lingála", "Lingala", false),
+    LG("lg", "Luganda", "Luganda", false),
+    LB("lb", "Lëtzebuergesch", "Luxembourgish", false),
+    MAI("mai", "मैथिली", "Maithili", false),
+    MG("mg", "Malagasy", "Malagasy", false),
+    MT("mt", "Malti", "Maltese", false),
+    MI("mi", "Te Reo Māori", "Māori", false),
+    MR("mr", "मराठी", "Marathi", false),
+    MN("mn", "Монгол", "Mongolian", false),
+    NE("ne", "नेपाली", "Nepali", false),
+    NSO("nso", "Sepedi", "Northern Sotho (Sepedi)", false),
+    OC("oc", "Occitan", "Occitan", false),
+    OR_LANG("or", "ଓଡ଼ିଆ", "Odia (Oriya)", false),
+    OM("om", "Afaan Oromoo", "Oromo", false),
+    PS("ps", "پښتو", "Pashto", true),
+    PA("pa", "ਪੰਜਾਬੀ", "Punjabi", false),
+    QU("qu", "Runasimi", "Quechua", false),
+    SM("sm", "Gagana Sāmoa", "Samoan", false),
+    GD("gd", "Gàidhlig", "Scottish Gaelic", false),
+    SN("sn", "chiShona", "Shona", false),
+    SD("sd", "سنڌي", "Sindhi", true),
+    SI("si", "සිංහල", "Sinhala", false),
+    SO("so", "Soomaali", "Somali", false),
+    SU("su", "Basa Sunda", "Sundanese", false),
+    TG("tg", "Тоҷикӣ", "Tajik", false),
+    TT("tt", "Татарча", "Tatar", false),
+    TI("ti", "ትግርኛ", "Tigrinya", false),
+    TS("ts", "Xitsonga", "Tsonga", false),
+    TK("tk", "Türkmençe", "Turkmen", false),
+    UG("ug", "ئۇيغۇرچە", "Uyghur", true),
+    CY("cy", "Cymraeg", "Welsh", false),
+    WO("wo", "Wolof", "Wolof", false),
+    XH("xh", "isiXhosa", "Xhosa", false),
+    YI("yi", "ייִדיש", "Yiddish", true),
+    YO("yo", "Yorùbá", "Yoruba", false),
+    ZU("zu", "isiZulu", "Zulu", false),
+    ST("st", "Sesotho", "Southern Sotho", false),
+    TN("tn", "Setswana", "Tswana", false),
+    BO("bo", "བོད་སྐད་", "Tibetan", false),
+    DZ("dz", "རྫོང་ཁ", "Dzongkha", false),
+    MNI("mni", "ꯃꯩꯇꯩꯂꯣꯟ", "Meiteilon (Manipuri)", false),
+
+    // ── Ancient, Classical & Historical Languages (34 total incl. Coptic) ───
+    LA_CLASSICAL("la", "Lingua Latina Classica", "Classical Latin (authentic Golden Age Latin prose & vocabulary, 1st c. BCE–2nd c. CE)", false, isAncient = true, eraLabel = "1st c. BCE–2nd c. CE"),
+    LA_MEDIEVAL("la-med", "Latinitas Mediaevalis", "Medieval / Ecclesiastical Latin (authentic Church and Scholastic Latin)", false, isAncient = true, eraLabel = "4th–15th c. CE"),
+    ENM("enm", "Middle English (Englisch)", "Middle English (authentic Chaucerian vocabulary, spelling, and syntax from 1150–1500 CE)", false, isAncient = true, eraLabel = "1150–1500 CE"),
+    ANG("ang", "Ænglisc (Old English)", "Old English / Anglo-Saxon (authentic West Saxon style with thorn þ, eth ð, ash æ)", false, isAncient = true, eraLabel = "450–1150 CE"),
+    EN_EMOD("en-emod", "Early Modern English", "Early Modern English (authentic Shakespearean / Elizabethan prose, 1500–1700 CE)", false, isAncient = true, eraLabel = "1500–1700 CE"),
+    GRC("grc", "Ἀρχαία Ἑλληνική", "Ancient Attic / Classical Greek (authentic polytonic Greek script)", false, isAncient = true, eraLabel = "5th–4th c. BCE"),
+    GRC_KOINE("grc-koi", "Κοινὴ Ἑλληνική", "Koine / Hellenistic Greek (authentic polytonic Greek script)", false, isAncient = true, eraLabel = "300 BCE–300 CE"),
+    AR_CLA("ar-cla", "العربية الفصحى التراثية", "Classical Literary Arabic (authentic Turath / Pre-Islamic & Abbasid Fus'ha style)", true, isAncient = true, eraLabel = "6th–13th c. CE"),
+    HBO("hbo", "עברית מקראית", "Biblical Hebrew (authentic Classical Hebrew script and syntax)", true, isAncient = true, eraLabel = "10th–2nd c. BCE"),
+    ARC("arc", "ארמית (Aramaic)", "Imperial / Classical Aramaic (authentic Aramaic script with optional transliteration)", true, isAncient = true, eraLabel = "6th c. BCE–7th c. CE"),
+    SYC("syc", "ܠܫܢܐ ܣܘܪܝܝܐ", "Classical Syriac (authentic Syriac script with brief gloss where helpful)", true, isAncient = true, eraLabel = "2nd–13th c. CE"),
+    SA("sa", "संस्कृतम् (Sanskrit)", "Classical Sanskrit (authentic Devanagari script)", false, isAncient = true, eraLabel = "5th c. BCE–12th c. CE"),
+    PI("pi", "पालि (Pali)", "Pali (classical Theravada canonical language in Devanagari or Latin script)", false, isAncient = true, eraLabel = "3rd c. BCE–5th c. CE"),
+    NON("non", "Norrœnt (Old Norse)", "Old Norse (authentic Viking Age Icelandic/Norse orthography)", false, isAncient = true, eraLabel = "800–1350 CE"),
+    GOT("got", "𐌲𐌿𐍄𐌹𐍃𐌺 (Gothic)", "Gothic (authentic Gothic script or standard transliteration with brief notes)", false, isAncient = true, eraLabel = "4th c. CE"),
+    CU("cu", "Словѣньскъ (Old Church Slavonic)", "Old Church Slavonic (authentic early Cyrillic orthography)", false, isAncient = true, eraLabel = "9th–11th c. CE"),
+    LZH("lzh", "文言文 (Classical Chinese)", "Classical / Literary Chinese (authentic concise Wenyan style)", false, isAncient = true, eraLabel = "5th c. BCE–1919"),
+    EGY("egy", "r n kmt (Middle Egyptian)", "Ancient Middle Egyptian (academic Egyptological transliteration with key Unicode hieroglyphs and gloss)", false, isAncient = true, eraLabel = "2000–1300 BCE"),
+    EGX_DEM("egx-dem", "Demotic Egyptian", "Ancient Demotic Egyptian (academic transliteration with concise modern gloss)", false, isAncient = true, eraLabel = "7th c. BCE–5th c. CE"),
+    AKK("akk", "Akkadû (Akkadian)", "Akkadian / Babylonian-Assyrian (academic Assyriological transliteration with key cuneiform signs and gloss)", false, isAncient = true, eraLabel = "2500 BCE–1st c. CE"),
+    SUX("sux", "eme-gir (Sumerian)", "Sumerian (academic transliteration with key cuneiform signs and concise gloss)", false, isAncient = true, eraLabel = "3100–2000 BCE"),
+    PEO("peo", "Old Persian", "Old Persian (Achaemenid transliteration with key cuneiform signs and gloss)", false, isAncient = true, eraLabel = "525–330 BCE"),
+    PAL("pal", "Pārsīg (Middle Persian)", "Middle Persian / Pahlavi (academic transliteration with gloss)", false, isAncient = true, eraLabel = "224–651 CE"),
+    AE("ae", "Avestan", "Avestan (academic transliteration with gloss)", false, isAncient = true, eraLabel = "1st mill. BCE"),
+    HIT("hit", "Nešili (Hittite)", "Hittite (academic transliteration with gloss)", false, isAncient = true, eraLabel = "1600–1180 BCE"),
+    PHN("phn", "𐤃𐤁𐤓𐤉𐤌 𐤊𐤍𐤏𐤍𐤉𐤌 (Phoenician)", "Phoenician / Punic (Phoenician transliteration with script samples and gloss)", true, isAncient = true, eraLabel = "11th–2nd c. BCE"),
+    GEZ("gez", "ግዕዝ (Ge'ez)", "Ge'ez / Classical Ethiopic (authentic Ge'ez script)", false, isAncient = true, eraLabel = "4th–19th c. CE"),
+    FRO("fro", "Ancien françois", "Old French (authentic medieval Gallo-Romance vocabulary and spelling)", false, isAncient = true, eraLabel = "8th–14th c. CE"),
+    SGA("sga", "Goídelc (Old Irish)", "Old Irish (authentic medieval Goídelc orthography)", false, isAncient = true, eraLabel = "6th–10th c. CE"),
+    XCL("xcl", "Գրաբար (Classical Armenian)", "Classical Armenian / Grabar (authentic Armenian script)", false, isAncient = true, eraLabel = "5th–11th c. CE"),
+    OTA("ota", "لسان عثمانى (Ottoman Turkish)", "Ottoman Turkish (authentic Ottoman Arabic script)", true, isAncient = true, eraLabel = "14th–20th c. CE"),
+    GOH("goh", "Althochdeutsch", "Old High German (authentic early medieval German orthography)", false, isAncient = true, eraLabel = "750–1050 CE"),
+    GMH("gmh", "Mittelhochdeutsch", "Middle High German (authentic medieval German courtly orthography)", false, isAncient = true, eraLabel = "1050–1350 CE")
 }
 
 enum class AppTab(val labelAr: String) {
@@ -418,7 +545,9 @@ data class ApiSettings(
     val biometricLockEnabled: Boolean = false,
     val autoFallbackEnabled: Boolean = false,
     val searchApiProvider: SearchApiProvider = SearchApiProvider.AUTO_FREE,
-    val searchApiKey: String = ""
+    val searchApiKey: String = "",
+    val notebookPersona: NotebookPersona = NotebookPersona.STANDARD,
+    val chatSpeedMode: ChatSpeedMode = ChatSpeedMode.AUTO
 ) {
     val currentConfig: ProviderConfig
         get() = configs[activeProvider] ?: ProviderConfig(
@@ -790,8 +919,58 @@ data class AiChatMessage(
     val timestampMillis: Long = System.currentTimeMillis(),
     val isError: Boolean = false,
     val usedWebSearch: Boolean = false,
-    val sources: List<AiChatSourceRef> = emptyList()
+    val sources: List<AiChatSourceRef> = emptyList(),
+    val responseTimeMs: Long = 0L,
+    val modeTag: String = ""
 )
+
+enum class ChatSpeedMode(val labelAr: String, val labelEn: String) {
+    FAST("سريع", "Fast"),
+    AUTO("ذكي", "Auto"),
+    DEEP("عميق", "Deep")
+}
+
+enum class NotebookPersona(
+    val labelAr: String,
+    val labelEn: String,
+    val promptDirective: String
+) {
+    STANDARD(
+        labelAr = "متوازن",
+        labelEn = "Balanced",
+        promptDirective = "Provide clear, accurate, well-structured answers."
+    ),
+    SOCRATIC_TUTOR(
+        labelAr = "مدرّب سقراطي",
+        labelEn = "Socratic Tutor",
+        promptDirective = "Teach step-by-step like a Socratic tutor: explain clearly, highlight key reasoning, and finish with 1 thought-provoking question to deepen mastery."
+    ),
+    ELI5(
+        labelAr = "تبسيط فائق",
+        labelEn = "Explain Simply",
+        promptDirective = "Explain effortlessly for a beginner using everyday analogies, short sentences, and zero jargon."
+    ),
+    ACADEMIC_CRITIC(
+        labelAr = "ناقد أكاديمي",
+        labelEn = "Academic Critic",
+        promptDirective = "Use rigorous scholarly framing, distinguish strong evidence from weak claims, note caveats, and present counterarguments."
+    ),
+    EXECUTIVE_BRIEF(
+        labelAr = "موجز تنفيذي",
+        labelEn = "Executive Brief",
+        promptDirective = "Lead with the bottom-line answer first, then concise bulleted key takeaways, risks, and actionable recommendations."
+    ),
+    EXAM_PREP(
+        labelAr = "تحضير للامتحان",
+        labelEn = "Exam Prep",
+        promptDirective = "Focus on high-yield examinable concepts, memory hooks, definitions, and common pitfalls or exam traps."
+    ),
+    DEBATE_HOST(
+        labelAr = "نقاش متعدد الآراء",
+        labelEn = "Debate View",
+        promptDirective = "Present balanced perspectives (for vs against, pros vs cons, trade-offs) before giving a synthesized conclusion."
+    )
+}
 
 data class ChatAttachment(
     val name: String,

@@ -199,6 +199,7 @@ open class MultiProviderAiClient(
         history: List<Pair<Boolean, String>>,
         userMessage: String,
         maxOutputTokens: Int = 4096,
+        ultraFast: Boolean = false,
         onStreamDelta: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         ensureNetworkAvailable()
@@ -208,6 +209,7 @@ open class MultiProviderAiClient(
                 history = history,
                 userMessage = userMessage,
                 maxOutputTokens = maxOutputTokens,
+                ultraFast = ultraFast,
                 onStreamDelta = onStreamDelta
             )
         }
@@ -224,6 +226,7 @@ open class MultiProviderAiClient(
                     history,
                     userMessage,
                     maxOutputTokens,
+                    ultraFast,
                     onStreamDelta
                 )
                 AiProviderType.GEMINI -> callGeminiChat(activeSettings, systemPrompt, history, userMessage, maxOutputTokens)

@@ -166,12 +166,17 @@ data class MainUiState(
     val activeAiChatSessionId: Long? = null,
     val pendingChatAttachment: ChatAttachment? = null,
     val isExtractingChatAttachment: Boolean = false,
-    // Study Tools (Flashcards, Quiz, Mind Map, Compare)
+    // Study Tools & NotebookLM Studio
     val studyFlashcards: List<FlashcardItem> = emptyList(),
     val studyQuiz: List<QuizQuestion> = emptyList(),
     val studyMindMap: MindMapNode? = null,
     val studyGlossary: List<GlossaryEntry> = emptyList(),
     val studyComparisonMarkdown: String = "",
+    val studyAudioOverviewMarkdown: String = "",
+    val studyBriefingDocMarkdown: String = "",
+    val studyGuideMarkdown: String = "",
+    val studyFaqMarkdown: String = "",
+    val studyTimelineMarkdown: String = "",
     val isStudyToolLoading: Boolean = false,
     val studyToolError: String? = null,
     val rewriteMarkdown: String = "",
@@ -3024,6 +3029,14 @@ class MulakhisViewModel(
         updateAndPersistSettings { it.copy(searchSpeedMode = mode) }
     }
 
+    fun updateNotebookPersona(persona: com.example.data.model.NotebookPersona) {
+        updateAndPersistSettings { it.copy(notebookPersona = persona) }
+    }
+
+    fun updateChatSpeedMode(mode: com.example.data.model.ChatSpeedMode) {
+        updateAndPersistSettings { it.copy(chatSpeedMode = mode) }
+    }
+
     fun updateAutoFallbackEnabled(enabled: Boolean) {
         updateAndPersistSettings { it.copy(autoFallbackEnabled = enabled) }
     }
@@ -3112,10 +3125,79 @@ class MulakhisViewModel(
                 studyMindMap = null,
                 studyGlossary = emptyList(),
                 studyComparisonMarkdown = "",
+                studyAudioOverviewMarkdown = "",
+                studyBriefingDocMarkdown = "",
+                studyGuideMarkdown = "",
+                studyFaqMarkdown = "",
+                studyTimelineMarkdown = "",
                 studyToolError = null,
                 isStudyToolLoading = false
             )
         }
+    }
+
+    private fun runStudioMarkdownGenerator(
+        block: suspend (com.example.data.model.ApiSettings) -> String,
+        onSuccess: (MulakhisUiState, String) -> MulakhisUiState
+    ) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val md = withContext(Dispatchers.IO) { block(settings) }
+                if (md.isNotBlank()) {
+                    studyStatsStore.recordStudyActivity()
+                    _statsBump.value++
+                }
+                _uiState.update { st ->
+                    onSuccess(st, md).copy(
+                        isStudyToolLoading = false,
+                        studyToolError = if (md.isBlank()) "Could not generate content. Please retry." else null
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun generateAudioOverview(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateAudioOverviewPodcast(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyAudioOverviewMarkdown = md) }
+        )
+    }
+
+    fun generateBriefingDoc(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateBriefingDoc(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyBriefingDocMarkdown = md) }
+        )
+    }
+
+    fun generateStudyGuide(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateStudyGuide(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyGuideMarkdown = md) }
+        )
+    }
+
+    fun generateFaq(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateFaq(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyFaqMarkdown = md) }
+        )
+    }
+
+    fun generateTimeline(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateTimeline(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyTimelineMarkdown = md) }
+        )
     }
 
     fun generateFlashcards(title: String, markdown: String) {
@@ -3345,6 +3427,8 @@ class MulakhisViewModel(
         aiChatBotJob = viewModelScope.launch {
             var lastEmitMs = 0L
             var earlySources: List<com.example.data.model.AiChatSourceRef> = emptyList()
+            var responseModeTag = ""
+            var responseElapsedMs = 0L
             try {
                 val (reply, sources) = aiChatBotService.sendMessage(
                     userMessage = userText,
@@ -3353,6 +3437,8 @@ class MulakhisViewModel(
                     verifiedOnly = verifiedOnly,
                     settings = settings,
                     attachmentContext = attachmentContext,
+                    chatSpeedMode = settings.chatSpeedMode,
+                    persona = settings.notebookPersona,
                     onStatus = { status ->
                         _uiState.update { st -> st.copy(aiChatStatusText = status) }
                     },
@@ -3366,7 +3452,9 @@ class MulakhisViewModel(
                                 text = if (existingIdx >= 0) st.aiChatMessages[existingIdx].text else "",
                                 timestampMillis = System.currentTimeMillis(),
                                 usedWebSearch = readySources.isNotEmpty(),
-                                sources = readySources
+                                sources = readySources,
+                                modeTag = responseModeTag,
+                                responseTimeMs = responseElapsedMs
                             )
                             val updatedList = if (existingIdx >= 0) {
                                 st.aiChatMessages.toMutableList().apply { set(existingIdx, msg) }
@@ -3378,7 +3466,7 @@ class MulakhisViewModel(
                     },
                     onStreamDelta = { partial ->
                         val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastEmitMs < 55L && lastEmitMs != 0L) return@sendMessage
+                        if (nowMs - lastEmitMs < 40L && lastEmitMs != 0L) return@sendMessage
                         lastEmitMs = nowMs
                         _uiState.update { st ->
                             val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
@@ -3387,8 +3475,10 @@ class MulakhisViewModel(
                                 isUser = false,
                                 text = partial,
                                 timestampMillis = nowMs,
-                                usedWebSearch = webEnabled,
-                                sources = earlySources
+                                usedWebSearch = webEnabled && earlySources.isNotEmpty(),
+                                sources = earlySources,
+                                modeTag = responseModeTag,
+                                responseTimeMs = responseElapsedMs
                             )
                             val updatedList = if (existingIdx >= 0) {
                                 st.aiChatMessages.toMutableList().apply { set(existingIdx, updatedMsg) }
@@ -3397,6 +3487,10 @@ class MulakhisViewModel(
                             }
                             st.copy(aiChatMessages = updatedList)
                         }
+                    },
+                    onMetaReady = { tag, elapsed ->
+                        responseModeTag = tag
+                        responseElapsedMs = elapsed
                     }
                 )
 
@@ -3407,8 +3501,10 @@ class MulakhisViewModel(
                         isUser = false,
                         text = reply,
                         timestampMillis = System.currentTimeMillis(),
-                        usedWebSearch = webEnabled && sources.isNotEmpty(),
-                        sources = sources
+                        usedWebSearch = sources.isNotEmpty(),
+                        sources = sources,
+                        responseTimeMs = responseElapsedMs,
+                        modeTag = responseModeTag
                     )
                     val updatedList = if (existingIdx >= 0) {
                         st.aiChatMessages.toMutableList().apply { set(existingIdx, finalMsg) }

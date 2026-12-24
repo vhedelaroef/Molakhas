@@ -153,6 +153,7 @@ fun HomeScreen(
     onDismissError: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
+    onUpdateNotebookPersona: (com.example.data.model.NotebookPersona) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -278,6 +279,63 @@ fun HomeScreen(
                 )
             }
 
+            // 7b. NotebookLM Persona & Tone Studio
+            item(key = "home_notebook_persona") {
+                val isArabic = com.example.ui.i18n.LocalAppLanguage.current.isRtl
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isArabic) "شخصية وأسلوب الاستوديو (NotebookLM)" else "NotebookLM Studio Persona",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            com.example.ui.theme.NeonGlowBadge(
+                                label = "${AppLanguage.entries.size} " + if (isArabic) "لغة" else "langs",
+                                accent = com.example.ui.theme.NeonGold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            com.example.data.model.NotebookPersona.entries.forEach { persona ->
+                                val isSelected = settings.notebookPersona == persona
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { onUpdateNotebookPersona(persona) },
+                                    label = {
+                                        Text(
+                                            text = if (isArabic) persona.labelAr else persona.labelEn,
+                                            maxLines = 1,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 8. Primary Summarize CTA
             item {
                 val canSummarize = activeDocuments.isNotEmpty() && effectiveSelectedChunks.isNotEmpty() && !isBusy
@@ -288,7 +346,7 @@ fun HomeScreen(
                         .clip(RoundedCornerShape(20.dp))
                         .background(
                             brush = if (canSummarize) {
-                                com.example.ui.theme.LuxuryTokens.goldCtaBrush
+                                com.example.ui.theme.LuxuryTokens.neonCtaBrush
                             } else {
                                 Brush.linearGradient(
                                     listOf(
@@ -376,8 +434,8 @@ private fun HeroBannerCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.2.dp, com.example.ui.theme.LuxuryTokens.neonBorderBrush)
     ) {
         Box(
             modifier = Modifier

@@ -133,6 +133,8 @@ object AiChatSerializer {
                 .put("ts", msg.timestampMillis)
                 .put("err", msg.isError)
                 .put("web", msg.usedWebSearch)
+                .put("ms", msg.responseTimeMs)
+                .put("mode", msg.modeTag)
             if (msg.sources.isNotEmpty()) {
                 val srcArr = JSONArray()
                 msg.sources.forEach { s ->
@@ -191,7 +193,9 @@ object AiChatSerializer {
                             timestampMillis = obj.optLong("ts", 0L),
                             isError = obj.optBoolean("err", false),
                             usedWebSearch = obj.optBoolean("web", false),
-                            sources = sources
+                            sources = sources,
+                            responseTimeMs = obj.optLong("ms", 0L),
+                            modeTag = obj.optString("mode", "")
                         )
                     )
                 }

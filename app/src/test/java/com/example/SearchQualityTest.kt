@@ -441,16 +441,36 @@ class SearchQualityTest {
     }
 
     @Test
-    fun all_58_languages_have_unique_codes_rtl_flags_and_valid_strings() {
+    fun all_languages_have_unique_codes_rtl_flags_and_valid_strings() {
         val langs = com.example.data.model.AppLanguage.entries
-        assertEquals(58, langs.size)
-        assertEquals(58, langs.map { it.code }.toSet().size)
+        val modernCount = langs.count { !it.isAncient }
+        val ancientCount = langs.count { it.isAncient }
+        assertTrue("Expected > 100 modern languages, got $modernCount", modernCount > 100)
+        assertTrue("Expected >= 30 ancient languages, got $ancientCount", ancientCount >= 30)
+        assertEquals(langs.size, langs.map { it.code }.toSet().size)
 
         val expectedRtl = setOf(
             com.example.data.model.AppLanguage.AR,
             com.example.data.model.AppLanguage.UR,
             com.example.data.model.AppLanguage.FA,
-            com.example.data.model.AppLanguage.HE
+            com.example.data.model.AppLanguage.HE,
+            com.example.data.model.AppLanguage.AR_EGY,
+            com.example.data.model.AppLanguage.AR_MAG,
+            com.example.data.model.AppLanguage.AR_LEV,
+            com.example.data.model.AppLanguage.AR_GULF,
+            com.example.data.model.AppLanguage.DV,
+            com.example.data.model.AppLanguage.KS,
+            com.example.data.model.AppLanguage.CKB,
+            com.example.data.model.AppLanguage.PS,
+            com.example.data.model.AppLanguage.SD,
+            com.example.data.model.AppLanguage.UG,
+            com.example.data.model.AppLanguage.YI,
+            com.example.data.model.AppLanguage.AR_CLA,
+            com.example.data.model.AppLanguage.HBO,
+            com.example.data.model.AppLanguage.ARC,
+            com.example.data.model.AppLanguage.SYC,
+            com.example.data.model.AppLanguage.PHN,
+            com.example.data.model.AppLanguage.OTA
         )
         assertEquals(expectedRtl, langs.filter { it.isRtl }.toSet())
 
@@ -464,6 +484,20 @@ class SearchQualityTest {
             assertTrue("Blank aiChat title for $lang", s.aiChat.assistantTitle.isNotBlank())
             assertTrue("Blank savedChatsTitle for $lang", s.aiChat.savedChatsTitle.isNotBlank())
         }
+    }
+
+    @Test
+    fun ai_chatbot_quick_question_classifier_routes_fast_vs_web() {
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("hi"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("ما عاصمة فرنسا؟"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("25 * 14 + 3"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("Define photosynthesis briefly"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("latest AI news 2026"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("أحدث أسعار الذهب اليوم"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("Summarize this file", attachmentContext = "Some doc"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("compare in depth these frameworks"))
+        assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("Short reply", isArabic = false).size)
+        assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("رد طويل " + "x".repeat(500), isArabic = true).size)
     }
 
     @Test

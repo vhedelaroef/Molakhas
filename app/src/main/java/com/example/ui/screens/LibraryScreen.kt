@@ -671,7 +671,7 @@ fun LibraryScreen(
 }
 
 private fun formatLocalizedDate(millis: Long, language: AppLanguage): String {
-    val locale = if (language == AppLanguage.COP) Locale.US else Locale.forLanguageTag(language.code)
+    val locale = if (language.isAncient) Locale.US else Locale.forLanguageTag(language.code)
     return runCatching {
         SimpleDateFormat("d MMM yyyy • HH:mm", locale).format(Date(millis))
     }.getOrDefault("")

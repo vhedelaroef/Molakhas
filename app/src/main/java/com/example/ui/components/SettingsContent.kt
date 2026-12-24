@@ -102,6 +102,8 @@ fun SettingsContent(
     onUpdateAutoFallback: (Boolean) -> Unit = {},
     onUpdateSearchApiProvider: (com.example.data.model.SearchApiProvider) -> Unit = {},
     onUpdateSearchApiKey: (String) -> Unit = {},
+    onUpdateNotebookPersona: (com.example.data.model.NotebookPersona) -> Unit = {},
+    onUpdateChatSpeedMode: (com.example.data.model.ChatSpeedMode) -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onToggleBiometricLock: (Boolean) -> Unit = {},
@@ -189,10 +191,16 @@ fun SettingsContent(
                 )
                 val quickLanguages = remember(settings.appLanguage) {
                     val defaults = listOf(
-                        AppLanguage.AR, AppLanguage.EN, AppLanguage.FR,
-                        AppLanguage.DE, AppLanguage.ES, AppLanguage.TR
+                        AppLanguage.AR,
+                        AppLanguage.EN,
+                        AppLanguage.LA_CLASSICAL,
+                        AppLanguage.ENM,
+                        AppLanguage.GRC,
+                        AppLanguage.COP,
+                        AppLanguage.FR,
+                        AppLanguage.ES
                     )
-                    (listOf(settings.appLanguage) + defaults).distinct().take(6)
+                    (listOf(settings.appLanguage) + defaults).distinct().take(8)
                 }
                 Row(
                     modifier = Modifier
@@ -251,6 +259,70 @@ fun SettingsContent(
                 onSelectLanguage = onUpdateLanguage,
                 onDismiss = { showLanguagePicker = false }
             )
+        }
+
+        // NotebookLM Persona & Fast AI Chatbot Mode Card
+        val isArabicUi = settings.appLanguage.isRtl
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (isArabicUi) "استوديو NotebookLM وسرعة المحادثة" else "NotebookLM Studio & Chat Speed",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        Triple(com.example.data.model.ChatSpeedMode.FAST, if (isArabicUi) "⚡ سريع" else "⚡ Fast", com.example.ui.theme.NeonMint),
+                        Triple(com.example.data.model.ChatSpeedMode.AUTO, if (isArabicUi) "🧠 ذكي" else "🧠 Auto", com.example.ui.theme.NeonCyan),
+                        Triple(com.example.data.model.ChatSpeedMode.DEEP, if (isArabicUi) "🔬 عميق" else "🔬 Deep", com.example.ui.theme.NeonViolet)
+                    ).forEach { (mode, label, accent) ->
+                        FilterChip(
+                            selected = settings.chatSpeedMode == mode,
+                            onClick = { onUpdateChatSpeedMode(mode) },
+                            label = { Text(label, maxLines = 1, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.20f),
+                                selectedLabelColor = accent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.model.NotebookPersona.entries.forEach { persona ->
+                        FilterChip(
+                            selected = settings.notebookPersona == persona,
+                            onClick = { onUpdateNotebookPersona(persona) },
+                            label = {
+                                Text(
+                                    text = if (isArabicUi) persona.labelAr else persona.labelEn,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = com.example.ui.theme.NeonGold.copy(alpha = 0.18f),
+                                selectedLabelColor = com.example.ui.theme.NeonGold
+                            )
+                        )
+                    }
+                }
+            }
         }
 
         // Search Speed & Data Mode Card

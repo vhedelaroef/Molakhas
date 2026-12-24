@@ -613,8 +613,8 @@ private fun MulakhisApp(
                             tonalElevation = 0.dp,
                             shadowElevation = 4.dp,
                             border = androidx.compose.foundation.BorderStroke(
-                                width = 1.dp,
-                                brush = com.example.ui.theme.LuxuryTokens.subtleBorderBrush
+                                width = 1.2.dp,
+                                brush = com.example.ui.theme.LuxuryTokens.neonBorderBrush
                             )
                         ) {
                             NavigationBar(
@@ -782,6 +782,11 @@ private fun MulakhisApp(
                             viewModel.clearStudyToolsCache()
                             showStudyToolsSheet = true
                         },
+                        onOpenStudyTool = { targetTab ->
+                            studyInitialTab = targetTab
+                            viewModel.clearStudyToolsCache()
+                            showStudyToolsSheet = true
+                        },
                         onOpenNotes = { showNotesSheet = true },
                         onOpenSpeedReader = { showSpeedReaderSheet = true },
                         onOpenRewriteLevel = {
@@ -885,6 +890,7 @@ private fun MulakhisApp(
                             onDismissError = { viewModel.dismissError() },
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
                             onUpdateLanguage = { viewModel.updateLanguage(it) },
+                            onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -1047,6 +1053,8 @@ private fun MulakhisApp(
                                     onUpdateAutoFallback = { viewModel.updateAutoFallbackEnabled(it) },
                                     onUpdateSearchApiProvider = { viewModel.updateSearchApiProvider(it) },
                                     onUpdateSearchApiKey = { viewModel.updateSearchApiKey(it) },
+                                    onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
+                                    onUpdateChatSpeedMode = { viewModel.updateChatSpeedMode(it) },
                                     onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                     onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
@@ -1107,6 +1115,8 @@ private fun MulakhisApp(
                 onUpdateAutoFallback = { viewModel.updateAutoFallbackEnabled(it) },
                 onUpdateSearchApiProvider = { viewModel.updateSearchApiProvider(it) },
                 onUpdateSearchApiKey = { viewModel.updateSearchApiKey(it) },
+                onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
+                onUpdateChatSpeedMode = { viewModel.updateChatSpeedMode(it) },
                 onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
@@ -1178,6 +1188,10 @@ private fun MulakhisApp(
             onClearAttachment = { viewModel.clearChatAttachment() },
             onOpenPrompts = { showPromptsSheet = true },
             onOpenCitations = { srcs -> citationsTarget = srcs },
+            chatSpeedMode = state.settings.chatSpeedMode,
+            onChangeChatSpeedMode = { viewModel.updateChatSpeedMode(it) },
+            notebookPersona = state.settings.notebookPersona,
+            onChangeNotebookPersona = { viewModel.updateNotebookPersona(it) },
             onDeepResearchTopic = { topic -> viewModel.deepResearchFromChat(topic) },
             onDismiss = { viewModel.closeAiChat() }
         )
@@ -1201,6 +1215,11 @@ private fun MulakhisApp(
             glossaryEntries = state.studyGlossary,
             dueFlashcardsCount = dueFlashcardsCount,
             comparisonMarkdown = state.studyComparisonMarkdown,
+            audioOverviewMarkdown = state.studyAudioOverviewMarkdown,
+            briefingDocMarkdown = state.studyBriefingDocMarkdown,
+            studyGuideMarkdown = state.studyGuideMarkdown,
+            faqMarkdown = state.studyFaqMarkdown,
+            timelineMarkdown = state.studyTimelineMarkdown,
             otherSummaries = otherSummaries,
             isLoading = state.isStudyToolLoading,
             errorMessage = state.studyToolError,
@@ -1217,6 +1236,33 @@ private fun MulakhisApp(
             },
             onGenerateGlossary = {
                 viewModel.generateGlossary(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateAudioOverview = {
+                viewModel.generateAudioOverview(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateBriefingDoc = {
+                viewModel.generateBriefingDoc(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateStudyGuide = {
+                viewModel.generateStudyGuide(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateFaq = {
+                viewModel.generateFaq(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateTimeline = {
+                viewModel.generateTimeline(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onListenMarkdown = { md ->
+                if (md.isNotBlank()) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        runCatching {
+                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    viewModel.startReadAloud(studyResult.documentTitle, md)
+                    showStudyToolsSheet = false
+                    showAudioSheet = true
+                }
             },
             onCompareWith = { other ->
                 viewModel.compareActiveWith(studyResult.documentTitle, studyResult.markdownContent, other)

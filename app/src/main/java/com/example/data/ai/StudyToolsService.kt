@@ -5,6 +5,7 @@ import com.example.data.model.FlashcardItem
 import com.example.data.model.GeminiVoice
 import com.example.data.model.GlossaryEntry
 import com.example.data.model.MindMapNode
+import com.example.data.model.PodcastConfig
 import com.example.data.model.PodcastTurn
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ReadingLevel
@@ -234,36 +235,42 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
     suspend fun generateAudioOverviewPodcast(
         title: String,
         summaryMarkdown: String,
-        settings: ApiSettings
+        settings: ApiSettings,
+        config: PodcastConfig = PodcastConfig()
     ): String {
         val lang = settings.appLanguage.aiLanguageName
         val isAr = settings.appLanguage.usesArabicUi
-        val hostALabel = if (isAr) "طارق" else "Alex"
-        val hostBLabel = if (isAr) "سلمى" else "Maya"
+        val (hostALabel, hostBLabel) = config.hostNames(isAr)
+        val hostAGenderDesc = if (config.genderMode.hostAIsFemale) "female host" else "male host"
+        val hostBGenderDesc = if (config.genderMode.hostBIsFemale) "female host" else "male host"
+        val durationLabel = if (isAr) "${config.duration.labelAr} (~${config.duration.minutesAr})" else "${config.duration.labelEn} (~${config.duration.minutesEn})"
         val system = PromptSafety.hardenSystemPrompt(
             """
             You are the producer of a top-tier NotebookLM-style Deep Dive Audio Overview podcast.
             Write a lively, warm, completely natural spoken dialogue between two hosts in $lang strictly grounded in <${PromptSafety.DATA_TAG}>.
-            Hosts: $hostALabel (curious strategist) and $hostBLabel (knowledgeable co-host).
+            Hosts:
+            - $hostALabel ($hostAGenderDesc — curious, energetic strategist who asks sharp questions)
+            - $hostBLabel ($hostBGenderDesc — insightful, warm co-host who unpacks ideas clearly with vivid analogies)
+            Match grammatical gender accurately to each host ($hostALabel is $hostAGenderDesc, $hostBLabel is $hostBGenderDesc).
+            Target length: $durationLabel — write strictly ${config.duration.turnRange} alternating spoken turns.
             Style: ${settings.notebookPersona.promptDirective}
             CRITICAL SPEECH RULES:
             - Output ONLY alternating spoken lines strictly formatted as:
               $hostALabel: <natural spoken line>
               $hostBLabel: <natural spoken line>
-            - Write 10–14 concise, energetic, conversational turns ready to be spoken aloud directly by Text-to-Speech.
             - Do NOT include headings, titles, bullet points, stage directions, emojis, asterisks, sound effects like [music], or brackets.
-            - Keep each turn punchy (1–3 natural spoken sentences) with smooth back-and-forth reactions, vivid analogies, and a warm 2-line closing takeaway.
+            - Keep each turn punchy (1–3 natural spoken sentences, or 2–4 in Deep Dive mode) with smooth back-and-forth reactions and a warm closing takeaway.
             """.trimIndent()
         )
         val prompt = """
             Title: ${PromptSafety.sanitizeAttribute(title, 140)}
-            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(10_000))}
+            ${PromptSafety.wrapUntrustedSource("summary_content", summaryMarkdown.take(12_000))}
         """.trimIndent()
         return aiClient.generateText(
             settings = settings,
             systemPrompt = system,
             userPrompt = prompt,
-            maxOutputTokens = 3200
+            maxOutputTokens = config.duration.maxTokens
         )
     }
 
@@ -380,12 +387,15 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
     }
 
     companion object {
+        private val GENERIC_SPEAKER_PREFIX = Regex(
+            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*([^:：\\n]{1,28}?)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：]\\s*(?:\\*\\*|__)?\\s*"
+        )
         private val HOST_A_PREFIX = Regex(
-            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*(?:host\\s*[a1]|speaker\\s*[a1]|alex|tariq|tarek|طارق|المضيف\\s*أ|المضيف\\s*الأول|المذيع\\s*الأول)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：\\-–]\\s*(?:\\*\\*|__)?\\s*",
+            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*(?:host\\s*[a1]|speaker\\s*[a1]|alex|jordan|sam|tariq|tarek|karim|omar|طارق|كريم|عمر|المضيف\\s*أ|المضيف\\s*الأول|المذيع\\s*الأول)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：\\-–]\\s*(?:\\*\\*|__)?\\s*",
             RegexOption.IGNORE_CASE
         )
         private val HOST_B_PREFIX = Regex(
-            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*(?:host\\s*[b2]|speaker\\s*[b2]|maya|salma|سلمى|المضيف\\s*ب|المضيفة|المذيعة\\s*الثانية|المضيف\\s*الثاني)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：\\-–]\\s*(?:\\*\\*|__)?\\s*",
+            "^\\s*(?:[-*•]+\\s*)?(?:\\*\\*|__)?\\s*(?:host\\s*[b2]|speaker\\s*[b2]|maya|zoe|chloe|salma|layla|noor|سلمى|ليلى|نور|المضيف\\s*ب|المضيفة|المذيعة\\s*الثانية|المضيف\\s*الثاني)(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*|__)?\\s*[:：\\-–]\\s*(?:\\*\\*|__)?\\s*",
             RegexOption.IGNORE_CASE
         )
 
@@ -428,7 +438,9 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
             hostAName: String,
             hostBName: String,
             hostAVoice: GeminiVoice = GeminiVoice.PUCK,
-            hostBVoice: GeminiVoice = GeminiVoice.KORE
+            hostBVoice: GeminiVoice = GeminiVoice.KORE,
+            hostAPitch: Float = 0.90f,
+            hostBPitch: Float = 1.14f
         ): List<PodcastTurn> {
             val rawLines = scriptMarkdown
                 .replace("\r\n", "\n")
@@ -437,15 +449,31 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
                 .filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("---") }
 
             val labeledTurns = mutableListOf<PodcastTurn>()
+            val discoveredLabels = LinkedHashMap<String, Boolean>() // label -> isHostB (for Two Males / Two Females!)
             var sawAnyLabel = false
             var lastIsHostB = false
 
             for (line in rawLines) {
+                val genericMatch = GENERIC_SPEAKER_PREFIX.find(line)
                 val matchA = HOST_A_PREFIX.find(line)
                 val matchB = HOST_B_PREFIX.find(line)
                 val isB: Boolean
                 val stripped: String
                 when {
+                    genericMatch != null && genericMatch.range.first == 0 &&
+                        genericMatch.groupValues[1].trim().split(Regex("\\s+")).size <= 3 -> {
+                        val rawLabel = genericMatch.groupValues[1].trim().lowercase()
+                        sawAnyLabel = true
+                        isB = discoveredLabels.getOrPut(rawLabel) {
+                            when {
+                                discoveredLabels.isEmpty() && matchB != null -> true
+                                discoveredLabels.isEmpty() -> false
+                                discoveredLabels.size == 1 -> !discoveredLabels.values.first()
+                                else -> !lastIsHostB
+                            }
+                        }
+                        stripped = line.substring(genericMatch.range.last + 1)
+                    }
                     matchA != null && matchA.range.first == 0 -> {
                         sawAnyLabel = true
                         isB = false
@@ -469,8 +497,17 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
                 lastIsHostB = isB
                 val speaker = if (isB) hostBName else hostAName
                 val voice = if (isB) hostBVoice else hostAVoice
+                val pitch = if (isB) hostBPitch else hostAPitch
                 splitLongTurn(clean).forEach { part ->
-                    labeledTurns.add(PodcastTurn(speakerName = speaker, text = part, voice = voice, isHostB = isB))
+                    labeledTurns.add(
+                        PodcastTurn(
+                            speakerName = speaker,
+                            text = part,
+                            voice = voice,
+                            isHostB = isB,
+                            devicePitch = pitch
+                        )
+                    )
                 }
             }
 
@@ -485,7 +522,8 @@ class StudyToolsService(private val aiClient: MultiProviderAiClient) {
                     speakerName = if (isB) hostBName else hostAName,
                     text = part,
                     voice = if (isB) hostBVoice else hostAVoice,
-                    isHostB = isB
+                    isHostB = isB,
+                    devicePitch = if (isB) hostBPitch else hostAPitch
                 )
             }
         }

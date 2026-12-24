@@ -476,11 +476,94 @@ data class TtsSettings(
     val speed: Float = 1.0f
 )
 
+enum class PodcastDuration(
+    val labelAr: String,
+    val labelEn: String,
+    val minutesAr: String,
+    val minutesEn: String,
+    val turnRange: String,
+    val maxTokens: Int
+) {
+    SHORT("قصير", "Short", "1–2 د", "1–2 min", "6–8", 1800),
+    MEDIUM("متوسط", "Medium", "3–4 د", "3–4 min", "10–14", 3200),
+    LONG("عميق", "Deep Dive", "6–8 د", "6–8 min", "18–24", 5200)
+}
+
+enum class PodcastGenderMode(
+    val labelAr: String,
+    val labelEn: String,
+    val hostAIsFemale: Boolean,
+    val hostBIsFemale: Boolean
+) {
+    MALE_FEMALE("ذكر + أنثى", "Male + Female", false, true),
+    FEMALE_MALE("أنثى + ذكر", "Female + Male", true, false),
+    TWO_MALES("ذكر + ذكر", "Two Males", false, false),
+    TWO_FEMALES("أنثى + أنثى", "Two Females", true, true)
+}
+
+data class PodcastConfig(
+    val duration: PodcastDuration = PodcastDuration.MEDIUM,
+    val genderMode: PodcastGenderMode = PodcastGenderMode.MALE_FEMALE,
+    val hostAVoice: GeminiVoice = GeminiVoice.PUCK,
+    val hostBVoice: GeminiVoice = GeminiVoice.KORE
+) {
+    fun hostNames(isArabic: Boolean): Pair<String, String> {
+        val maleAr = listOf("طارق", "كريم", "عمر")
+        val femaleAr = listOf("سلمى", "ليلى", "نور")
+        val maleEn = listOf("Alex", "Jordan", "Sam")
+        val femaleEn = listOf("Maya", "Zoe", "Chloe")
+
+        fun pickName(voice: GeminiVoice, isFemale: Boolean, exclude: String?): String {
+            val pool = when {
+                isArabic && isFemale -> femaleAr
+                isArabic -> maleAr
+                isFemale -> femaleEn
+                else -> maleEn
+            }
+            val preferred = when (voice) {
+                GeminiVoice.PUCK, GeminiVoice.KORE -> pool[0]
+                GeminiVoice.CHARON, GeminiVoice.ZEPHYR -> pool[1]
+                GeminiVoice.ORUS, GeminiVoice.AOEDE -> pool[2]
+            }
+            return if (preferred != exclude) preferred else pool.first { it != exclude }
+        }
+
+        val nameA = pickName(hostAVoice, genderMode.hostAIsFemale, null)
+        val nameB = pickName(hostBVoice, genderMode.hostBIsFemale, nameA)
+        return nameA to nameB
+    }
+
+    fun hostPitches(): Pair<Float, Float> = when (genderMode) {
+        PodcastGenderMode.MALE_FEMALE -> 0.90f to 1.14f
+        PodcastGenderMode.FEMALE_MALE -> 1.14f to 0.90f
+        PodcastGenderMode.TWO_MALES -> 0.85f to 0.99f
+        PodcastGenderMode.TWO_FEMALES -> 1.06f to 1.20f
+    }
+
+    fun withGenderMode(mode: PodcastGenderMode): PodcastConfig {
+        val maleVoices = listOf(GeminiVoice.PUCK, GeminiVoice.CHARON, GeminiVoice.ORUS)
+        val femaleVoices = listOf(GeminiVoice.KORE, GeminiVoice.ZEPHYR, GeminiVoice.AOEDE)
+        val newA = if (mode.hostAIsFemale) {
+            if (hostAVoice.isFemale) hostAVoice else femaleVoices[0]
+        } else {
+            if (!hostAVoice.isFemale) hostAVoice else maleVoices[0]
+        }
+        val poolB = if (mode.hostBIsFemale) femaleVoices else maleVoices
+        val newB = if (hostBVoice in poolB && hostBVoice != newA) {
+            hostBVoice
+        } else {
+            poolB.first { it != newA }
+        }
+        return copy(genderMode = mode, hostAVoice = newA, hostBVoice = newB)
+    }
+}
+
 data class PodcastTurn(
     val speakerName: String,
     val text: String,
     val voice: GeminiVoice,
-    val isHostB: Boolean
+    val isHostB: Boolean,
+    val devicePitch: Float = if (isHostB) 1.14f else 0.90f
 )
 
 data class TtsUiState(

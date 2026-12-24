@@ -177,6 +177,7 @@ data class MainUiState(
     val studyGuideMarkdown: String = "",
     val studyFaqMarkdown: String = "",
     val studyTimelineMarkdown: String = "",
+    val podcastConfig: com.example.data.model.PodcastConfig = com.example.data.model.PodcastConfig(),
     val isStudyToolLoading: Boolean = false,
     val studyToolError: String? = null,
     val rewriteMarkdown: String = "",
@@ -3055,6 +3056,82 @@ class MulakhisViewModel(
         }
     }
 
+    fun updateSummaryMetadata(
+        summaryId: Long,
+        title: String,
+        nickname: String,
+        imageUri: String,
+        customLink: String
+    ) {
+        val cleanTitle = title.trim().take(200)
+        if (cleanTitle.isEmpty()) return
+        val cleanNickname = nickname.trim().take(80)
+        val cleanLink = customLink.trim().take(600).let { raw ->
+            if (raw.startsWith("https://", true) || raw.startsWith("http://", true)) raw else ""
+        }
+        val coversDirPath = java.io.File(appContext.filesDir, "library_covers").absolutePath
+        val cleanImage = imageUri.trim().take(600).let { raw ->
+            when {
+                raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
+                raw.startsWith(coversDirPath) -> raw
+                raw.startsWith("file://$coversDirPath") -> raw
+                else -> ""
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            summaryDao.updateMetadata(summaryId, cleanTitle, cleanNickname, cleanImage, cleanLink)
+            _uiState.update { st ->
+                val active = st.activeResult
+                if (active != null && active.localId == summaryId) {
+                    st.copy(activeResult = active.copy(documentTitle = cleanTitle))
+                } else st
+            }
+        }
+    }
+
+    fun saveLibraryCoverImage(
+        summaryId: Long,
+        sourceUri: android.net.Uri,
+        onSaved: (String) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = runCatching {
+                val coversDir = java.io.File(appContext.filesDir, "library_covers")
+                if (!coversDir.exists()) coversDir.mkdirs()
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appContext.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val maxDim = 1024
+                var sample = 1
+                while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                    sample *= 2
+                }
+                val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = appContext.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@runCatching null
+                val outFile = java.io.File(coversDir, "cover_${summaryId}_${System.currentTimeMillis()}.jpg")
+                // Remove older covers for the same summary id to keep storage tiny
+                coversDir.listFiles()?.forEach { existing ->
+                    if (existing.name.startsWith("cover_${summaryId}_") && existing.absolutePath != outFile.absolutePath) {
+                        runCatching { existing.delete() }
+                    }
+                }
+                java.io.FileOutputStream(outFile).use { fos ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, fos)
+                }
+                bmp.recycle()
+                outFile.absolutePath
+            }.getOrNull()
+            if (!savedPath.isNullOrBlank()) {
+                withContext(Dispatchers.Main) {
+                    onSaved(savedPath)
+                }
+            }
+        }
+    }
+
     fun observeHighlights(summaryKey: String): kotlinx.coroutines.flow.Flow<List<HighlightNoteEntity>> =
         highlightDao.observeForSummary(summaryKey)
 
@@ -3165,9 +3242,44 @@ class MulakhisViewModel(
         }
     }
 
+    fun updatePodcastConfig(config: com.example.data.model.PodcastConfig) {
+        val isAr = _uiState.value.settings.appLanguage.usesArabicUi
+        _uiState.update { it.copy(podcastConfig = config) }
+        val (hostA, hostB) = config.hostNames(isAr)
+        val (pitchA, pitchB) = config.hostPitches()
+        ttsManager.updatePodcastVoices(
+            hostAVoice = config.hostAVoice,
+            hostBVoice = config.hostBVoice,
+            hostAPitch = pitchA,
+            hostBPitch = pitchB,
+            hostAName = hostA,
+            hostBName = hostB
+        )
+    }
+
+    fun previewPodcastVoice(voice: com.example.data.model.GeminiVoice, isHostB: Boolean) {
+        val settings = _uiState.value.settings
+        val isAr = settings.appLanguage.usesArabicUi
+        val config = _uiState.value.podcastConfig
+        val (pitchA, pitchB) = config.hostPitches()
+        val pitch = if (isHostB) pitchB else pitchA
+        val sample = if (isAr) {
+            "أهلاً بك! هذا نموذج سريع لصوت ${voice.voiceName} في البودكاست الصوتي."
+        } else {
+            "Hi! This is a quick voice preview of ${voice.voiceName} for your podcast."
+        }
+        ttsManager.previewVoice(
+            voice = voice,
+            pitch = pitch,
+            sampleText = sample,
+            settings = settings
+        )
+    }
+
     fun generateAudioOverview(title: String, markdown: String) {
+        val cfg = _uiState.value.podcastConfig
         runStudioMarkdownGenerator(
-            block = { s -> studyToolsService.generateAudioOverviewPodcast(title, markdown, s) },
+            block = { s -> studyToolsService.generateAudioOverviewPodcast(title, markdown, s, cfg) },
             onSuccess = { st, md -> st.copy(studyAudioOverviewMarkdown = md) }
         )
     }
@@ -3175,15 +3287,18 @@ class MulakhisViewModel(
     fun playPodcastAudio(title: String, scriptMarkdown: String) {
         if (scriptMarkdown.isBlank()) return
         val settings = _uiState.value.settings
+        val cfg = _uiState.value.podcastConfig
         val isAr = settings.appLanguage.usesArabicUi
-        val hostA = if (isAr) "طارق" else "Alex"
-        val hostB = if (isAr) "سلمى" else "Maya"
+        val (hostA, hostB) = cfg.hostNames(isAr)
+        val (pitchA, pitchB) = cfg.hostPitches()
         val turns = com.example.data.ai.StudyToolsService.parsePodcastTurns(
             scriptMarkdown = scriptMarkdown,
             hostAName = hostA,
             hostBName = hostB,
-            hostAVoice = com.example.data.model.GeminiVoice.PUCK,
-            hostBVoice = com.example.data.model.GeminiVoice.KORE
+            hostAVoice = cfg.hostAVoice,
+            hostBVoice = cfg.hostBVoice,
+            hostAPitch = pitchA,
+            hostBPitch = pitchB
         )
         ttsManager.startPodcast(
             title = if (isAr) "بودكاست: $title" else "Podcast: $title",
@@ -3206,11 +3321,12 @@ class MulakhisViewModel(
             return
         }
         val settings = _uiState.value.settings
+        val cfg = _uiState.value.podcastConfig
         viewModelScope.launch {
             _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
             try {
                 val script = withContext(Dispatchers.IO) {
-                    studyToolsService.generateAudioOverviewPodcast(title, markdown, settings)
+                    studyToolsService.generateAudioOverviewPodcast(title, markdown, settings, cfg)
                 }
                 if (script.isNotBlank()) {
                     studyStatsStore.recordStudyActivity()

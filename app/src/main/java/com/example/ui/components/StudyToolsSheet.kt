@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -61,6 +62,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.platform.LocalContext
+import com.example.data.model.GeminiVoice
+import com.example.data.model.PodcastConfig
+import com.example.data.model.PodcastDuration
+import com.example.data.model.PodcastGenderMode
 import com.example.data.model.TtsUiState
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.theme.LuxuryTokens
@@ -164,6 +169,9 @@ fun StudyToolsSheet(
     onGenerateTimeline: () -> Unit = {},
     onListenMarkdown: (String) -> Unit = {},
     ttsState: TtsUiState = TtsUiState(),
+    podcastConfig: PodcastConfig = PodcastConfig(),
+    onUpdatePodcastConfig: (PodcastConfig) -> Unit = {},
+    onPreviewPodcastVoice: (GeminiVoice, Boolean) -> Unit = { _, _ -> },
     onPlayPodcast: () -> Unit = {},
     onRegeneratePodcast: () -> Unit = {},
     onTogglePodcastPlayPause: () -> Unit = {},
@@ -335,9 +343,12 @@ fun StudyToolsSheet(
                             transcriptMarkdown = audioOverviewMarkdown,
                             fontSizeSp = fontSizeSp,
                             ttsState = ttsState,
+                            podcastConfig = podcastConfig,
                             cyanAccent = cyanAccent,
                             violetAccent = violetAccent,
                             mintAccent = mintAccent,
+                            onUpdateConfig = onUpdatePodcastConfig,
+                            onPreviewVoice = onPreviewPodcastVoice,
                             onPlayOrGenerate = onPlayPodcast,
                             onRegenerate = onRegeneratePodcast,
                             onTogglePlayPause = onTogglePodcastPlayPause,
@@ -1265,9 +1276,12 @@ private fun PodcastAudioPane(
     transcriptMarkdown: String,
     fontSizeSp: Float,
     ttsState: TtsUiState,
+    podcastConfig: PodcastConfig,
     cyanAccent: Color,
     violetAccent: Color,
     mintAccent: Color,
+    onUpdateConfig: (PodcastConfig) -> Unit,
+    onPreviewVoice: (GeminiVoice, Boolean) -> Unit,
     onPlayOrGenerate: () -> Unit,
     onRegenerate: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -1277,8 +1291,18 @@ private fun PodcastAudioPane(
 ) {
     val isArabic = LocalAppLanguage.current.usesArabicUi
     var showTranscript by remember(transcriptMarkdown) { mutableStateOf(false) }
-    val hostAName = if (isArabic) "طارق" else "Alex"
-    val hostBName = if (isArabic) "سلمى" else "Maya"
+    var showControls by remember { mutableStateOf(true) }
+    val (hostAName, hostBName) = podcastConfig.hostNames(isArabic)
+    val hostAGenderLabel = if (podcastConfig.genderMode.hostAIsFemale) {
+        if (isArabic) "أنثى" else "Female"
+    } else {
+        if (isArabic) "ذكر" else "Male"
+    }
+    val hostBGenderLabel = if (podcastConfig.genderMode.hostBIsFemale) {
+        if (isArabic) "أنثى" else "Female"
+    } else {
+        if (isArabic) "ذكر" else "Male"
+    }
     val isThisPodcastActive = ttsState.isActive && ttsState.isPodcastMode
     val isHostASpeaking = isThisPodcastActive && !ttsState.activeSpeakerIsHostB
     val isHostBSpeaking = isThisPodcastActive && ttsState.activeSpeakerIsHostB
@@ -1317,7 +1341,7 @@ private fun PodcastAudioPane(
                     )
                 }
 
-                // Dual Host Avatars
+                // Dual Host Avatars reflecting real chosen names, genders, and voices
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1325,13 +1349,13 @@ private fun PodcastAudioPane(
                 ) {
                     PodcastHostChip(
                         name = hostAName,
-                        role = if (isArabic) "محاور · صوت رجالي" else "Host A · Male voice",
+                        role = "$hostAGenderLabel · ${podcastConfig.hostAVoice.voiceName}",
                         accent = cyanAccent,
                         isActive = isHostASpeaking
                     )
                     PodcastHostChip(
                         name = hostBName,
-                        role = if (isArabic) "خبيرة · صوت نسائي" else "Host B · Female voice",
+                        role = "$hostBGenderLabel · ${podcastConfig.hostBVoice.voiceName}",
                         accent = violetAccent,
                         isActive = isHostBSpeaking
                     )
@@ -1362,11 +1386,11 @@ private fun PodcastAudioPane(
                 } else {
                     Text(
                         text = if (isArabic) {
-                            "اضغط تشغيل للاستماع الفوري إلى حوار طبيعي بصوتين مختلفين عن «$summaryTitle»."
+                            "${podcastConfig.duration.labelAr} (${podcastConfig.duration.minutesAr}) • ${podcastConfig.genderMode.labelAr} • $hostAName & $hostBName"
                         } else {
-                            "Tap play to listen instantly to a natural two-voice conversation unpacking \"$summaryTitle\"."
+                            "${podcastConfig.duration.labelEn} (${podcastConfig.duration.minutesEn}) • ${podcastConfig.genderMode.labelEn} • $hostAName & $hostBName"
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
@@ -1460,6 +1484,147 @@ private fun PodcastAudioPane(
             }
         }
 
+        // Podcast Episode & Voice Studio Controls (Duration, Gender Pair, Per-Host Voices + Preview)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showControls = !showControls },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = cyanAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isArabic) "إعدادات المدة وجنس المتحاورين والأصوات" else "Duration, Host Gender & Voices",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = if (showControls) (if (isArabic) "إخفاء" else "Hide") else (if (isArabic) "تعديل" else "Edit"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cyanAccent
+                    )
+                }
+
+                if (showControls) {
+                    // 1. Duration
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isArabic) "مدة الحلقة" else "Episode Duration",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PodcastDuration.entries.forEach { dur ->
+                                val selected = podcastConfig.duration == dur
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onUpdateConfig(podcastConfig.copy(duration = dur)) },
+                                    label = {
+                                        Text(
+                                            text = if (isArabic) "${dur.labelAr} (${dur.minutesAr})" else "${dur.labelEn} (${dur.minutesEn})",
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("podcast_duration_${dur.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Host Genders Pair
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isArabic) "جنس المتحاورين" else "Host Gender Pair",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PodcastGenderMode.entries.forEach { mode ->
+                                val selected = podcastConfig.genderMode == mode
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onUpdateConfig(podcastConfig.withGenderMode(mode)) },
+                                    label = {
+                                        Text(
+                                            text = if (isArabic) mode.labelAr else mode.labelEn,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("podcast_gender_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+
+                    // 3. Host A Voice Picker + Live Preview
+                    PodcastVoicePickerRow(
+                        label = if (isArabic) "صوت المحاور الأول ($hostAName — $hostAGenderLabel)" else "Host A voice ($hostAName — $hostAGenderLabel)",
+                        selectedVoice = podcastConfig.hostAVoice,
+                        accent = cyanAccent,
+                        isArabic = isArabic,
+                        onSelect = { v -> onUpdateConfig(podcastConfig.copy(hostAVoice = v)) },
+                        onPreview = { v -> onPreviewVoice(v, false) }
+                    )
+
+                    // 4. Host B Voice Picker + Live Preview
+                    PodcastVoicePickerRow(
+                        label = if (isArabic) "صوت المحاور الثاني ($hostBName — $hostBGenderLabel)" else "Host B voice ($hostBName — $hostBGenderLabel)",
+                        selectedVoice = podcastConfig.hostBVoice,
+                        accent = violetAccent,
+                        isArabic = isArabic,
+                        onSelect = { v -> onUpdateConfig(podcastConfig.copy(hostBVoice = v)) },
+                        onPreview = { v -> onPreviewVoice(v, true) }
+                    )
+
+                    if (hasEpisode) {
+                        Text(
+                            text = if (isArabic) {
+                                "تغيير الأصوات يطبّق فوراً على الحلقة الحالية. لتطبيق مدة أو أدوار جديدة، اضغط «حلقة جديدة»."
+                            } else {
+                                "Voice changes apply live to this episode. Tap \"New Episode\" to apply a new duration or gender grammar."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
         // Transcript stays collapsed by default so the experience is audio-first!
         if (hasEpisode) {
             TextButton(
@@ -1490,6 +1655,72 @@ private fun PodcastAudioPane(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodcastVoicePickerRow(
+    label: String,
+    selectedVoice: GeminiVoice,
+    accent: Color,
+    isArabic: Boolean,
+    onSelect: (GeminiVoice) -> Unit,
+    onPreview: (GeminiVoice) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = accent,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            TextButton(
+                onClick = { onPreview(selectedVoice) },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp), tint = accent)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (isArabic) "معاينة" else "Preview",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            GeminiVoice.entries.forEach { voice ->
+                val isSelected = selectedVoice == voice
+                val genderTag = if (voice.isFemale) {
+                    if (isArabic) "أنثى" else "F"
+                } else {
+                    if (isArabic) "ذكر" else "M"
+                }
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onSelect(voice) },
+                    label = {
+                        Text(
+                            text = "${voice.voiceName} · $genderTag",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 38.dp)
+                )
             }
         }
     }

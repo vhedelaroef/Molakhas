@@ -82,6 +82,7 @@ class SummaryTtsManager(
 
     private var chunks: List<String> = emptyList()
     private var turnVoices: List<GeminiVoice?> = emptyList()
+    private var turnPitches: List<Float> = emptyList()
     private var turnSpeakers: List<Pair<String, Boolean>> = emptyList()
     private var isPodcastModeFlag = false
     private var currentSettings: ApiSettings = ApiSettings()
@@ -146,6 +147,7 @@ class SummaryTtsManager(
         stopInternal(clearActive = false)
         chunks = newChunks
         turnVoices = emptyList()
+        turnPitches = emptyList()
         turnSpeakers = emptyList()
         isPodcastModeFlag = false
         pausedSampleOffset = 0
@@ -206,6 +208,7 @@ class SummaryTtsManager(
         stopInternal(clearActive = false)
         chunks = turns.map { it.text }
         turnVoices = turns.map { it.voice }
+        turnPitches = turns.map { it.devicePitch }
         turnSpeakers = turns.map { it.speakerName to it.isHostB }
         isPodcastModeFlag = true
         pausedSampleOffset = 0
@@ -293,6 +296,91 @@ class SummaryTtsManager(
         playFromChunk(safe, startOffsetSamples = 0)
     }
 
+    /**
+     * Live-swaps both podcast host voices, speaker names, and Device-TTS fallback pitches
+     * without regenerating the script. Restarts the current turn seamlessly if playing.
+     */
+    fun updatePodcastVoices(
+        hostAVoice: GeminiVoice,
+        hostBVoice: GeminiVoice,
+        hostAPitch: Float,
+        hostBPitch: Float,
+        hostAName: String,
+        hostBName: String
+    ) {
+        if (!isPodcastModeFlag || chunks.isEmpty()) return
+        turnVoices = turnSpeakers.map { (_, isB) -> if (isB) hostBVoice else hostAVoice }
+        turnPitches = turnSpeakers.map { (_, isB) -> if (isB) hostBPitch else hostAPitch }
+        turnSpeakers = turnSpeakers.map { (_, isB) -> (if (isB) hostBName else hostAName) to isB }
+        val idx = _state.value.currentChunkIndex.coerceIn(0, chunks.lastIndex)
+        val activePair = turnSpeakers[idx]
+        val activeVoice = turnVoices[idx] ?: _state.value.voice
+        _state.update {
+            it.copy(
+                voice = activeVoice,
+                activeSpeakerName = activePair.first,
+                activeSpeakerIsHostB = activePair.second
+            )
+        }
+        if (_state.value.isPlaying && !isPausedFlag) {
+            playFromChunk(idx, startOffsetSamples = 0)
+        } else {
+            pausedSampleOffset = 0
+        }
+    }
+
+    /**
+     * Plays a brief standalone sample so users can audition any podcast voice before playing.
+     */
+    fun previewVoice(
+        voice: GeminiVoice,
+        pitch: Float,
+        sampleText: String,
+        settings: ApiSettings
+    ) {
+        if (sampleText.isBlank()) return
+        currentSettings = settings
+        val canUseGeminiTts = when (settings.activeProvider) {
+            AiProviderType.BUILT_IN_GEMINI -> isFirebaseInitialized(appContext)
+            AiProviderType.GEMINI -> settings.effectiveApiKey.isNotBlank()
+            else -> false
+        }
+        val effectiveEngine = if (canUseGeminiTts && settings.ttsSettings.engine == TtsEngine.GEMINI_AI) {
+            TtsEngine.GEMINI_AI
+        } else {
+            TtsEngine.DEVICE_TTS
+        }
+        stopInternal(clearActive = false)
+        chunks = listOf(sampleText)
+        turnVoices = listOf(voice)
+        turnPitches = listOf(pitch)
+        turnSpeakers = listOf(voice.voiceName to voice.isFemale)
+        isPodcastModeFlag = true
+        pausedSampleOffset = 0
+        isPausedFlag = false
+        _state.update {
+            TtsUiState(
+                isActive = true,
+                isPlaying = false,
+                isLoading = true,
+                activeTitle = "🎙️ ${voice.voiceName}",
+                activeSourceText = sampleText,
+                currentChunkIndex = 0,
+                totalChunks = 1,
+                currentChunkPreview = sampleText,
+                chunkProgress = 0f,
+                engine = effectiveEngine,
+                voice = voice,
+                speed = settings.ttsSettings.speed.coerceIn(0.25f, 5.0f),
+                isPodcastMode = true,
+                activeSpeakerName = voice.voiceName,
+                activeSpeakerIsHostB = voice.isFemale,
+                errorMessage = null
+            )
+        }
+        playFromChunk(0, startOffsetSamples = 0)
+    }
+
     fun updateSpeed(speed: Float) {
         val safe = speed.coerceIn(0.25f, 5.0f)
         currentSettings = currentSettings.copy(
@@ -362,6 +450,7 @@ class SummaryTtsManager(
         if (clearActive) {
             chunks = emptyList()
             turnVoices = emptyList()
+            turnPitches = emptyList()
             turnSpeakers = emptyList()
             isPodcastModeFlag = false
             _state.update {
@@ -430,7 +519,7 @@ class SummaryTtsManager(
                         playPcmWithVariableSpeed(audio, offsetSamples)
                         offsetSamples = 0
                     } else {
-                        val pitch = if (isPodcastModeFlag) (if (isHostB) 1.12f else 0.93f) else 1.0f
+                        val pitch = if (isPodcastModeFlag) (turnPitches.getOrNull(idx) ?: if (isHostB) 1.14f else 0.90f) else 1.0f
                         _state.update { it.copy(isLoading = false, isPlaying = true, chunkProgress = 0f) }
                         syncNotification(isPlaying = true)
                         speakWithDeviceTts(chunkText, _state.value.speed, currentSettings.appLanguage, pitch)

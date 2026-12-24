@@ -525,6 +525,29 @@ class SearchQualityTest {
         assertTrue(arPodcast[1].isHostB)
         assertEquals(com.example.data.model.GeminiVoice.KORE, arPodcast[1].voice)
         assertFalse(arPodcast[1].text.contains("[music]"))
+        val twoMalesCfg = com.example.data.model.PodcastConfig().withGenderMode(com.example.data.model.PodcastGenderMode.TWO_MALES)
+        assertFalse(twoMalesCfg.hostAVoice.isFemale)
+        assertFalse(twoMalesCfg.hostBVoice.isFemale)
+        assertTrue(twoMalesCfg.hostAVoice != twoMalesCfg.hostBVoice)
+        val (m1, m2) = twoMalesCfg.hostNames(isArabic = true)
+        assertTrue(m1 != m2)
+        val twoMalesTurns = com.example.data.ai.StudyToolsService.parsePodcastTurns(
+            scriptMarkdown = "طارق: أهلاً يا كريم\nكريم: أهلاً بك يا طارق",
+            hostAName = m1,
+            hostBName = m2,
+            hostAVoice = twoMalesCfg.hostAVoice,
+            hostBVoice = twoMalesCfg.hostBVoice,
+            hostAPitch = twoMalesCfg.hostPitches().first,
+            hostBPitch = twoMalesCfg.hostPitches().second
+        )
+        assertEquals(2, twoMalesTurns.size)
+        assertFalse(twoMalesTurns[0].isHostB)
+        assertTrue(twoMalesTurns[1].isHostB)
+        assertTrue(twoMalesTurns[0].devicePitch != twoMalesTurns[1].devicePitch)
+        val twoFemalesCfg = com.example.data.model.PodcastConfig().withGenderMode(com.example.data.model.PodcastGenderMode.TWO_FEMALES)
+        assertTrue(twoFemalesCfg.hostAVoice.isFemale)
+        assertTrue(twoFemalesCfg.hostBVoice.isFemale)
+        assertTrue(twoFemalesCfg.hostAVoice != twoFemalesCfg.hostBVoice)
         assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("رد طويل " + "x".repeat(500), isArabic = true).size)
     }
 

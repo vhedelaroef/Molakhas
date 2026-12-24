@@ -726,9 +726,9 @@ fun AudioPlayerSheet(
                 ) {
                     Text(
                         text = if (isAr) {
-                            "🎙️ وضع البودكاست الثنائي مفعّل: يتبدّل الصوت تلقائياً بين طارق (صوت رجالي) وسلمى (صوت نسائي)."
+                            "🎙️ وضع البودكاست الثنائي مفعّل: يتبدّل الصوت تلقائياً بين المتحاورين حسب اختيارك."
                         } else {
-                            "🎙️ Two-host Podcast mode active: voices switch automatically between Alex and Maya."
+                            "🎙️ Two-host Podcast mode active: voices switch automatically between your selected hosts."
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,

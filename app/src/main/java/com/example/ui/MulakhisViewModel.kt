@@ -3138,7 +3138,7 @@ class MulakhisViewModel(
 
     private fun runStudioMarkdownGenerator(
         block: suspend (com.example.data.model.ApiSettings) -> String,
-        onSuccess: (MulakhisUiState, String) -> MulakhisUiState
+        onSuccess: (MainUiState, String) -> MainUiState
     ) {
         val settings = _uiState.value.settings
         viewModelScope.launch {

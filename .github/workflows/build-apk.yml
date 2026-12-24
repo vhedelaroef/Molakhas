@@ -131,7 +131,16 @@ jobs:
           fi
 
       - name: Run Unit & Security Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee /tmp/unit_test.log
+          RC=${PIPESTATUS[0]}
+          if [ "$RC" -ne 0 ]; then
+            grep -E "^e: |^> Task .* FAILED|FAILED$|AssertionError|ComparisonFailure|Exception:|What went wrong" /tmp/unit_test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$RC"
 
       - name: Run Android Lint
         run: ./gradlew :app:lintDebug --no-daemon

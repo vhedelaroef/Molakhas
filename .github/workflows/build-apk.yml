@@ -133,8 +133,20 @@ jobs:
       - name: Run Unit & Security Tests
         run: |
           set +e
-          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee /tmp/unit_test.log
-          RC=${PIPESTATUS[0]}
+          RC=1
+          for ATTEMPT in 1 2 3; do
+            ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee /tmp/unit_test.log
+            RC=${PIPESTATUS[0]}
+            if [ "$RC" -eq 0 ]; then break; fi
+            # Robolectric downloads its android-all jars from Maven Central at test
+            # runtime. Transient HTTP throttling there fails EVERY Robolectric class
+            # at classMethod (MavenArtifactFetcher) before any test body runs.
+            # Retry only for that infrastructure signature (caches are reused);
+            # real test failures fail fast as usual.
+            if ! grep -q "MavenArtifactFetcher" /tmp/unit_test.log; then break; fi
+            echo "Robolectric Maven fetch failed (attempt $ATTEMPT of 3) — retrying in 20s..."
+            sleep 20
+          done
           if [ "$RC" -ne 0 ]; then
             grep -E "^e: |^> Task .* FAILED|FAILED$|AssertionError|ComparisonFailure|Exception:|What went wrong" /tmp/unit_test.log | head -n 20 | while IFS= read -r line; do
               echo "::error::${line}"

@@ -19,11 +19,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +50,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.LuxuryTokens
+import com.example.ui.theme.NeonGlowBadge
+import com.example.ui.theme.neonGoldAccent
+
+private enum class LanguageFilterCategory { ALL, MODERN, ANCIENT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,18 +66,30 @@ fun LanguagePickerSheet(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    val goldAccent = neonGoldAccent()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(LanguageFilterCategory.ALL) }
 
-    val filtered = remember(query) {
+    val modernCount = remember { AppLanguage.entries.count { !it.isAncient } }
+    val ancientCount = remember { AppLanguage.entries.count { it.isAncient } }
+
+    val filtered = remember(query, category) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) {
-            AppLanguage.entries
-        } else {
-            AppLanguage.entries.filter { lang ->
+        AppLanguage.entries.filter { lang ->
+            val matchCategory = when (category) {
+                LanguageFilterCategory.ALL -> true
+                LanguageFilterCategory.MODERN -> !lang.isAncient
+                LanguageFilterCategory.ANCIENT -> lang.isAncient
+            }
+            if (!matchCategory) return@filter false
+            if (q.isEmpty()) true
+            else {
                 lang.nativeName.lowercase().contains(q) ||
                     lang.aiLanguageName.lowercase().contains(q) ||
-                    lang.code.lowercase().contains(q)
+                    lang.code.lowercase().contains(q) ||
+                    lang.eraLabel.lowercase().contains(q)
             }
         }
     }
@@ -80,7 +103,7 @@ fun LanguagePickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.84f)
+                .fillMaxHeight(0.88f)
                 .imePadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 16.dp),
@@ -91,15 +114,16 @@ fun LanguagePickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, LuxuryTokens.neonBorderBrush)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Language,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .padding(8.dp)
+                            .padding(9.dp)
                             .size(20.dp)
                     )
                 }
@@ -113,9 +137,13 @@ fun LanguagePickerSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = strings.common.allLanguagesBtn(AppLanguage.entries.size),
+                        text = if (isArabic) {
+                            "$modernCount لغة حديثة · $ancientCount لغة قديمة وتاريخية"
+                        } else {
+                            "$modernCount Modern · $ancientCount Ancient & Historical"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
                 IconButton(
@@ -129,10 +157,79 @@ fun LanguagePickerSheet(
                 }
             }
 
+            // Neon filter tabs: All / Modern / Ancient
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = category == LanguageFilterCategory.ALL,
+                    onClick = { category = LanguageFilterCategory.ALL },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (isArabic) "الكل (${AppLanguage.entries.size})" else "All (${AppLanguage.entries.size})",
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = category == LanguageFilterCategory.MODERN,
+                    onClick = { category = LanguageFilterCategory.MODERN },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (isArabic) "حديثة ($modernCount)" else "Modern ($modernCount)",
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = category == LanguageFilterCategory.ANCIENT,
+                    onClick = { category = LanguageFilterCategory.ANCIENT },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.HistoryEdu, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            text = if (isArabic) "قديمة ($ancientCount)" else "Ancient ($ancientCount)",
+                            maxLines = 1
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = goldAccent.copy(alpha = 0.18f),
+                        selectedLabelColor = goldAccent,
+                        selectedLeadingIconColor = goldAccent
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text(strings.common.languageSearchPlaceholder) },
+                placeholder = {
+                    Text(
+                        if (isArabic) "ابحث بالاسم أو الكود أو Latin أو Middle English..."
+                        else "Search name, code, Latin, Middle English, Sanskrit..."
+                    )
+                },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -142,7 +239,7 @@ fun LanguagePickerSheet(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline
@@ -155,7 +252,7 @@ fun LanguagePickerSheet(
             if (filtered.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     Text(
@@ -173,24 +270,25 @@ fun LanguagePickerSheet(
                 ) {
                     items(filtered, key = { it.name }) { lang ->
                         val isSelected = lang == selectedLanguage
+                        val accent = if (lang.isAncient) goldAccent else MaterialTheme.colorScheme.primary
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
+                                .heightIn(min = 56.dp)
                                 .clickable {
                                     onSelectLanguage(lang)
                                     onDismiss()
                                 }
                                 .testTag("language_picker_item_${lang.code}"),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                accent.copy(alpha = 0.14f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainer
                             },
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                color = if (isSelected) accent else if (lang.isAncient) goldAccent.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outlineVariant
                             )
                         ) {
                             Row(
@@ -201,25 +299,25 @@ fun LanguagePickerSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(9.dp),
                                     color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
+                                        accent
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                        accent.copy(alpha = 0.14f)
                                     }
                                 ) {
                                     Text(
                                         text = lang.code.uppercase(),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
+                                            MaterialTheme.colorScheme.background
                                         } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                            accent
                                         },
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = lang.nativeName,
                                         style = MaterialTheme.typography.bodyMedium.copy(
@@ -238,8 +336,15 @@ fun LanguagePickerSheet(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (lang.isAncient) {
+                                            NeonGlowBadge(
+                                                label = lang.eraLabel.ifBlank { if (isArabic) "قديمة" else "Ancient" },
+                                                accent = goldAccent
+                                            )
+                                        }
                                         if (lang.isRtl) {
                                             Surface(
                                                 shape = RoundedCornerShape(4.dp),
@@ -259,7 +364,7 @@ fun LanguagePickerSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = strings.selected,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = accent,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }

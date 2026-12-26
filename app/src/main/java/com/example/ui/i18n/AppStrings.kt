@@ -640,7 +640,36 @@ data class ExtraFeatureStrings(
     val expansionTargetStatus: (Int, Int) -> String = { actual, target -> "Actual: $actual words • Target: $target words" },
     val expansionRetryBtn: String = "Retry Expansion",
     val expansionRetryingLabel: String = "Expanding draft...",
-    val expansionRetryOk: String = "Expansion completed"
+    val expansionRetryOk: String = "Expansion completed",
+    // Full-text transcript (النص الكامل)
+    val transcriptTitle: String = "Full Text (Transcript)",
+    val transcriptOpenBtn: String = "Full Text",
+    val transcriptCreateFromHome: String = "Extract the full text of the book",
+    val transcriptCreateFromHomeDesc: String = "Get the complete original text — copy it, export it as a file, or send it to AI — no summarization needed.",
+    val transcriptPreparing: String = "Preparing full text...",
+    val transcriptCopyAll: String = "Copy All",
+    val transcriptCopyChunk: String = "Copy this section",
+    val transcriptExport: String = "Export File",
+    val transcriptShare: String = "Share",
+    val transcriptShareText: String = "Share as Text",
+    val transcriptShareFile: String = "Share as File",
+    val transcriptSendToAiChat: String = "Attach to AI Chat",
+    val transcriptSummarizeWithAi: String = "Summarize Full Text with AI",
+    val transcriptCopyAiPrompt: String = "Copy AI Prompt",
+    val transcriptSearchHint: String = "Search inside the full text...",
+    val transcriptWordsLabel: (Int) -> String = { n -> "$n words" },
+    val transcriptChunksLabel: (Int) -> String = { n -> "$n sections" },
+    val transcriptCharsLabel: (Int) -> String = { n -> "$n characters" },
+    val transcriptLegacyNotice: String = "This summary was created before full-text saving existed, so the text below may be limited (truncated reference text). New summaries keep the complete book text.",
+    val transcriptEmptyNotice: String = "No saved full text was found for this item. Summarize the book once more (or extract the full text from the Summarize tab) to save its complete text here.",
+    val transcriptExportOk: String = "File exported successfully",
+    val transcriptExportFailed: String = "Export failed — please try again",
+    val transcriptWorking: String = "Working...",
+    val transcriptDelete: String = "Delete Saved Full Text",
+    val transcriptDeleteConfirm: String = "Delete the saved full text of this book? The summary itself will not be affected.",
+    val transcriptSearchResults: (Int) -> String = { n -> "$n matching sections" },
+    val transcriptAttachPrompt: String = "Please read the attached full text and help me summarize / analyze it.",
+    val transcriptAiPromptIntro: String = "You are an expert study assistant. Read the full book text below carefully and produce a complete, well-structured summary of it (main ideas, chapter-by-chapter breakdown, key terms and conclusions). Here is the full text:\n\n"
 )
 
 data class UiStrings(
@@ -1290,4 +1319,15 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
     AppLanguage.TE -> stringsTe
     AppLanguage.ML -> stringsMl
     AppLanguage.AM -> stringsAm
+    AppLanguage.AR_EGY,
+    AppLanguage.AR_MAG,
+    AppLanguage.AR_LEV,
+    AppLanguage.AR_GULF,
+    AppLanguage.AR_CLA -> stringsAr
+    AppLanguage.HBO -> stringsHe
+    AppLanguage.OTA -> stringsTr
+    AppLanguage.ZH_HANT,
+    AppLanguage.YUE,
+    AppLanguage.LZH -> stringsZh
+    else -> stringsEn
 }

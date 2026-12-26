@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -99,6 +102,11 @@ fun SettingsContent(
     onUpdateFormatConfig: (SummaryFormatConfig) -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
     onUpdateSearchSpeedMode: (com.example.data.model.SearchSpeedMode) -> Unit = {},
+    onUpdateAutoFallback: (Boolean) -> Unit = {},
+    onUpdateSearchApiProvider: (com.example.data.model.SearchApiProvider) -> Unit = {},
+    onUpdateSearchApiKey: (String) -> Unit = {},
+    onUpdateNotebookPersona: (com.example.data.model.NotebookPersona) -> Unit = {},
+    onUpdateChatSpeedMode: (com.example.data.model.ChatSpeedMode) -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onToggleBiometricLock: (Boolean) -> Unit = {},
@@ -121,10 +129,22 @@ fun SettingsContent(
     var confirmClear by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
 
-    Column(
+    // Accent colors are @Composable (they read the color scheme), so they must be
+    // resolved here in composable context — NOT inside the LazyListScope below.
+    val isArabicUi = settings.appLanguage.usesArabicUi
+    val mintAccent = com.example.ui.theme.neonMintAccent()
+    val cyanAccent = com.example.ui.theme.neonCyanAccent()
+    val violetAccent = com.example.ui.theme.neonVioletAccent()
+    val goldAccent = com.example.ui.theme.neonGoldAccent()
+
+    val settingsListState = rememberLazyListState()
+    LazyColumn(
+        state = settingsListState,
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        item {
         if (showHeader) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -139,8 +159,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Language Picker Card (38 languages with quick chips + searchable sheet)
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -186,10 +208,16 @@ fun SettingsContent(
                 )
                 val quickLanguages = remember(settings.appLanguage) {
                     val defaults = listOf(
-                        AppLanguage.AR, AppLanguage.EN, AppLanguage.FR,
-                        AppLanguage.DE, AppLanguage.ES, AppLanguage.TR
+                        AppLanguage.AR,
+                        AppLanguage.EN,
+                        AppLanguage.LA_CLASSICAL,
+                        AppLanguage.ENM,
+                        AppLanguage.GRC,
+                        AppLanguage.COP,
+                        AppLanguage.FR,
+                        AppLanguage.ES
                     )
-                    (listOf(settings.appLanguage) + defaults).distinct().take(6)
+                    (listOf(settings.appLanguage) + defaults).distinct().take(8)
                 }
                 Row(
                     modifier = Modifier
@@ -241,7 +269,9 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
+        item {
         if (showLanguagePicker) {
             LanguagePickerSheet(
                 selectedLanguage = settings.appLanguage,
@@ -249,8 +279,76 @@ fun SettingsContent(
                 onDismiss = { showLanguagePicker = false }
             )
         }
+        }
+
+        // NotebookLM Persona & Fast AI Chatbot Mode Card
+        // (isArabicUi / neon accents are resolved above the LazyColumn — see note there)
+        item {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (isArabicUi) "استوديو NotebookLM وسرعة المحادثة" else "NotebookLM Studio & Chat Speed",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        Triple(com.example.data.model.ChatSpeedMode.FAST, if (isArabicUi) "⚡ سريع" else "⚡ Fast", mintAccent),
+                        Triple(com.example.data.model.ChatSpeedMode.AUTO, if (isArabicUi) "🧠 ذكي" else "🧠 Auto", cyanAccent),
+                        Triple(com.example.data.model.ChatSpeedMode.DEEP, if (isArabicUi) "🔬 عميق" else "🔬 Deep", violetAccent)
+                    ).forEach { (mode, label, accent) ->
+                        FilterChip(
+                            selected = settings.chatSpeedMode == mode,
+                            onClick = { onUpdateChatSpeedMode(mode) },
+                            label = { Text(label, maxLines = 1, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.20f),
+                                selectedLabelColor = accent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.model.NotebookPersona.entries.forEach { persona ->
+                        FilterChip(
+                            selected = settings.notebookPersona == persona,
+                            onClick = { onUpdateNotebookPersona(persona) },
+                            label = {
+                                Text(
+                                    text = if (isArabicUi) persona.labelAr else persona.labelEn,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = goldAccent.copy(alpha = 0.18f),
+                                selectedLabelColor = goldAccent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        }
 
         // Search Speed & Data Mode Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -301,8 +399,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Manual Local Backup & Restore Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -350,8 +450,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Biometric App Lock Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -394,8 +496,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Appearance & Night Reading Mode Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -499,8 +603,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Live Firebase / App Check diagnostics card when Built-in Gemini is selected
+        item {
         if (active == AiProviderType.BUILT_IN_GEMINI && firebaseReady) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -526,6 +632,15 @@ fun SettingsContent(
                         text = strings.appCheckRecaptchaLine(appCheckDiag.hasRecaptchaKey, appCheckDiag.packageName),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (settings.appLanguage.usesArabicUi) {
+                            "في نسخ Release APK يعمل Gemini المدمج تلقائياً عبر reCAPTCHA Enterprise دون إدخال أي رمز. راجع ملف FIREBASE_RELEASE_SETUP.md لإعداد التوقيع لمرة واحدة."
+                        } else {
+                            "In signed Release APKs, Built-in Gemini authenticates automatically via reCAPTCHA Enterprise with no manual token. See FIREBASE_RELEASE_SETUP.md for one-time setup."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                     if (!appCheckProbeMsg.isNullOrBlank()) {
                         Text(
@@ -618,8 +733,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Provider Selector Cards
+        item {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = strings.selectProviderTitle,
@@ -629,10 +746,10 @@ fun SettingsContent(
             AiProviderType.entries.forEach { provider ->
                 val isSelected = provider == active
                 val isBuiltInUnconfigured = provider == AiProviderType.BUILT_IN_GEMINI && !firebaseReady
-                val isReady = if (provider == AiProviderType.BUILT_IN_GEMINI) {
-                    firebaseReady
-                } else {
-                    settings.configs[provider]?.apiKey?.isNotBlank() == true
+                val isReady = when {
+                    provider == AiProviderType.BUILT_IN_GEMINI -> firebaseReady
+                    !provider.requiresApiKey -> settings.configs[provider]?.baseUrl?.isNotBlank() == true
+                    else -> settings.configs[provider]?.apiKey?.isNotBlank() == true
                 }
                 Surface(
                     modifier = Modifier
@@ -716,8 +833,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Missing Firebase config notice when Built-in Gemini is selected in an APK built without google-services.json
+        item {
         if (active == AiProviderType.BUILT_IN_GEMINI && !firebaseReady) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -746,8 +865,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Free tier info hint banner
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
@@ -772,17 +893,23 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
-        // Base URL input (always editable for Custom, optional view for others)
-        if (active == AiProviderType.CUSTOM || active == AiProviderType.OPENROUTER) {
+        // Base URL input (always editable for Custom, OpenRouter, and local Ollama/LM Studio)
+        item {
+        if (active == AiProviderType.CUSTOM || active == AiProviderType.OPENROUTER || active == AiProviderType.OLLAMA) {
             LtrInputWrapper {
                 OutlinedTextField(
                     value = currentConfig.baseUrl,
                     onValueChange = { onUpdateBaseUrl(active, it) },
                     label = {
                         Text(
-                            if (active == AiProviderType.CUSTOM) "Base URL (OpenAI-Compatible)"
-                            else "OpenRouter Base URL"
+                            when (active) {
+                                AiProviderType.CUSTOM -> "Base URL (OpenAI-Compatible)"
+                                AiProviderType.OPENROUTER -> "OpenRouter Base URL"
+                                AiProviderType.OLLAMA -> "Ollama / LM Studio Base URL"
+                                else -> "Base URL"
+                            }
                         )
                     },
                     placeholder = { Text(active.defaultBaseUrl) },
@@ -801,8 +928,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // API Key Input with Show/Hide toggle (only for providers requiring a manual key)
+        item {
         if (active.requiresApiKey) {
             LtrInputWrapper {
                 OutlinedTextField(
@@ -816,8 +945,15 @@ fun SettingsContent(
                             when (active) {
                                 AiProviderType.BUILT_IN_GEMINI -> ""
                                 AiProviderType.GEMINI -> "AIza..."
+                                AiProviderType.GROQ -> "gsk_..."
+                                AiProviderType.OPENAI -> "sk-..."
+                                AiProviderType.CLAUDE -> "sk-ant-..."
+                                AiProviderType.PERPLEXITY -> "pplx-..."
                                 AiProviderType.OPENROUTER -> "sk-or-v1-..."
                                 AiProviderType.DEEPSEEK -> "sk-..."
+                                AiProviderType.MISTRAL -> "API key..."
+                                AiProviderType.XAI -> "xai-..."
+                                AiProviderType.OLLAMA -> ""
                                 AiProviderType.CUSTOM -> strings.customKeyPlaceholder
                             }
                         )
@@ -850,7 +986,12 @@ fun SettingsContent(
                     )
                 )
             }
+        }
+        }
 
+        // Preset model chips & manual model input (for all external/local providers, including Ollama)
+        item {
+        if (active != AiProviderType.BUILT_IN_GEMINI) {
             // Quick preset model chips
             if (active.presetModels.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -910,8 +1051,141 @@ fun SettingsContent(
                 )
             }
         }
+        }
+
+        // Auto-Fallback Switch (external configured providers only — preserves Built-in Gemini isolation)
+        item {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (settings.appLanguage.usesArabicUi) "تحويل تلقائي بين المزوّدين المهيّأين" else "Auto-Fallback Across Configured Providers",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (settings.appLanguage.usesArabicUi) {
+                            "عند اختيار مزوّد بمفتاح API وتوقف الخدمة أو بلوغ الحد، ينتقل تلقائياً لمزوّد آخر محفوظ لديك (لا يشمل Gemini المدمج)."
+                        } else {
+                            "When an external key provider hits rate limits or outages, automatically retry your next configured provider (keeps Built-in Gemini isolated)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = settings.autoFallbackEnabled,
+                    onCheckedChange = onUpdateAutoFallback,
+                    modifier = Modifier.testTag("auto_fallback_switch")
+                )
+            }
+        }
+        }
+
+        // Search Engine API Integration Card (Serper Google / Brave / Tavily for faster Web, TikTok, IG & AI Chat)
+        item {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (settings.appLanguage.usesArabicUi) "محرك البحث المتقدم (الويب • TikTok • Instagram • الدردشة)" else "Enhanced Search API (Web • TikTok • Instagram • AI Chat)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (settings.appLanguage.usesArabicUi) {
+                        settings.searchApiProvider.hintAr
+                    } else {
+                        settings.searchApiProvider.hintEn
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.data.model.SearchApiProvider.entries.forEach { sp ->
+                        val selected = settings.searchApiProvider == sp
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onUpdateSearchApiProvider(sp) },
+                            label = {
+                                Text(
+                                    text = if (sp == com.example.data.model.SearchApiProvider.AUTO_FREE) {
+                                        if (settings.appLanguage.usesArabicUi) "مجاني تلقائي" else "Auto Free"
+                                    } else sp.name.lowercase().replaceFirstChar { it.uppercase() },
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            modifier = Modifier.testTag("search_api_${sp.name.lowercase()}")
+                        )
+                    }
+                }
+                if (settings.searchApiProvider != com.example.data.model.SearchApiProvider.AUTO_FREE) {
+                    var showSearchKey by remember(settings.searchApiProvider) { mutableStateOf(false) }
+                    LtrInputWrapper {
+                        OutlinedTextField(
+                            value = settings.searchApiKey,
+                            onValueChange = onUpdateSearchApiKey,
+                            label = {
+                                Text(
+                                    if (settings.appLanguage.usesArabicUi) "مفتاح ${settings.searchApiProvider.displayNameAr}" else "${settings.searchApiProvider.displayNameEn} Key"
+                                )
+                            },
+                            placeholder = { Text("API key...") },
+                            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            trailingIcon = {
+                                IconButton(onClick = { showSearchKey = !showSearchKey }) {
+                                    Icon(
+                                        imageVector = if (showSearchKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showSearchKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("search_api_key_input"),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        }
 
         // Test Connection Button
+        item {
         Button(
             onClick = onTestConnection,
             enabled = connectionTestState !is ConnectionTestState.Testing,
@@ -939,8 +1213,10 @@ fun SettingsContent(
                 Text(strings.testConnectionBtn)
             }
         }
+        }
 
         // Connection Test Feedback Banner
+        item {
         AnimatedVisibility(visible = connectionTestState !is ConnectionTestState.Idle && connectionTestState !is ConnectionTestState.Testing) {
             when (connectionTestState) {
                 is ConnectionTestState.Success -> {
@@ -1010,10 +1286,14 @@ fun SettingsContent(
                 else -> {}
             }
         }
+        }
 
+        item {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
 
         // Performance & Map-Reduce Controls
+        item {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = strings.perfSectionTitle,
@@ -1106,8 +1386,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Clear Keys Safety Control
+        item {
         if (!confirmClear) {
             OutlinedButton(
                 onClick = { confirmClear = true },
@@ -1153,6 +1435,7 @@ fun SettingsContent(
                     }
                 }
             }
+        }
         }
     }
 }

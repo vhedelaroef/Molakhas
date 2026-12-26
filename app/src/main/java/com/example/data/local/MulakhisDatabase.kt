@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FlashcardReviewEntity::class,
         SavedPromptEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class MulakhisDatabase : RoomDatabase() {
@@ -117,6 +117,14 @@ abstract class MulakhisDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE summaries ADD COLUMN nickname TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE summaries ADD COLUMN imageUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE summaries ADD COLUMN customLink TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: MulakhisDatabase? = null
 
@@ -133,7 +141,8 @@ abstract class MulakhisDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { instance = it }

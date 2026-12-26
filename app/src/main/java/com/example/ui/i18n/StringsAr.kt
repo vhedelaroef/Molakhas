@@ -108,7 +108,7 @@ internal val stringsAr = UiStrings(
     outputModeTitle = "وضع الإخراج (تلخيص أو توسيع)",
     modeSummarize = "تلخيص",
     modeBalanced = "شامل",
-    modeExpand = "توسيع وتفصيل",
+    modeExpand = "توسيع",
     modeSummarizeDesc = "استخلاص أهم الأفكار بإيجاز ووضوح",
     modeBalancedDesc = "الحفاظ على جميع التفاصيل والأمثلة والنتائج",
     modeExpandDesc = "شرح أعمق وتوسيع النص (مثلاً من 3000 إلى 6000 كلمة) بالاعتماد على المحتوى الأصلي",
@@ -305,6 +305,26 @@ internal val stringsAr = UiStrings(
             subtitle = "مباشر عبر Google AI Studio باستخدام مفتاحك الشخصي",
             freeHint = "خيار مستقل تماماً يعتمد على مفتاحك الشخصي من aistudio.google.com/apikey ولا يرتبط بإعدادات Gemini المدمج."
         ),
+        AiProviderType.GROQ to ProviderStrings(
+            name = "Groq Cloud (فائق السرعة)",
+            subtitle = "استجابة فورية مع حصة مجانية سخية (Llama & Qwen)",
+            freeHint = "مفتاح مجاني من console.groq.com — من أسرع المزوّدين في التلخيص والدردشة العربية."
+        ),
+        AiProviderType.OPENAI to ProviderStrings(
+            name = "OpenAI API (GPT)",
+            subtitle = "موديلات GPT-4.1 وGPT-4o وo4-mini مباشرة",
+            freeHint = "أضف مفتاحك من platform.openai.com — يدعم قراءة الصور (OCR) والدردشة الذكية."
+        ),
+        AiProviderType.CLAUDE to ProviderStrings(
+            name = "Anthropic Claude",
+            subtitle = "ممتاز في الصياغة الراقية والتحليل العميق والملخصات الطويلة",
+            freeHint = "مفتاحك من console.anthropic.com — يعمل عبر Messages API الرسمية ويدعم الصور."
+        ),
+        AiProviderType.PERPLEXITY to ProviderStrings(
+            name = "Perplexity Sonar (بحث حي)",
+            subtitle = "إجابات موثّقة مباشرة ببحث ويب حي من Perplexity",
+            freeHint = "مفتاحك من perplexity.ai/settings/api — رائع للأسئلة الحية والأخبار والمراجع."
+        ),
         AiProviderType.OPENROUTER to ProviderStrings(
             name = "OpenRouter API",
             subtitle = "موديلات مجانية متعددة عبر مفتاح واحد",
@@ -315,9 +335,24 @@ internal val stringsAr = UiStrings(
             subtitle = "مباشر من منصة DeepSeek",
             freeHint = "سريع وقوي في التلخيص • قد يتطلب رصيداً منخفض التكلفة."
         ),
+        AiProviderType.MISTRAL to ProviderStrings(
+            name = "Mistral AI",
+            subtitle = "موديلات أوروبية سريعة متعددة اللغات مع دعم الصور",
+            freeHint = "مفتاح من console.mistral.ai — أداء ممتاز متعدد اللغات."
+        ),
+        AiProviderType.XAI to ProviderStrings(
+            name = "xAI Grok",
+            subtitle = "موديلات Grok السريعة والذكية مباشرة من xAI",
+            freeHint = "مفتاح من console.x.ai — قوي في الشرح والتحليل."
+        ),
+        AiProviderType.OLLAMA to ProviderStrings(
+            name = "Ollama / LM Studio (محلي)",
+            subtitle = "خصوصية تامة وبدون مفتاح API على جهازك أو شبكتك",
+            freeHint = "شغّل Ollama على الحاسوب وأدخل عنوانه (أو 10.0.2.2:11434/v1 للمحاكي)."
+        ),
         AiProviderType.CUSTOM to ProviderStrings(
             name = "مزود مخصص (OpenAI-Compatible)",
-            subtitle = "Groq, Mistral, Together, Ollama أو أي بوابة مجانية",
+            subtitle = "Together, Cerebras, Fireworks أو أي بوابة متوافقة",
             freeHint = "أدخل Base URL والمفتاح واسم الموديل لأي خدمة متوافقة مع OpenAI."
         )
     ),
@@ -649,6 +684,34 @@ internal val stringsAr = UiStrings(
         expansionTargetStatus = { actual, target -> "النتيجة الفعلية: $actual كلمة • المستهدف: $target كلمة" },
         expansionRetryBtn = "إعادة محاولة التوسيع",
         expansionRetryingLabel = "جارٍ استكمال التوسيع...",
-        expansionRetryOk = "تم استكمال التوسيع"
+        expansionRetryOk = "تم استكمال التوسيع",
+        transcriptTitle = "النص الكامل (Transcript)",
+        transcriptOpenBtn = "النص الكامل",
+        transcriptCreateFromHome = "استخراج النص الكامل للكتاب",
+        transcriptCreateFromHomeDesc = "احصل على النص الأصلي الكامل للكتاب — انسخه أو حوّله لملف أو شاركه مع الـ AI — بدون تلخيص.",
+        transcriptPreparing = "جارٍ تجهيز النص الكامل...",
+        transcriptCopyAll = "نسخ الكل",
+        transcriptCopyChunk = "نسخ هذا القسم",
+        transcriptExport = "تصدير ملف",
+        transcriptShare = "مشاركة",
+        transcriptShareText = "مشاركة كنص",
+        transcriptShareFile = "مشاركة كملف",
+        transcriptSendToAiChat = "إرفاق في محادثة AI",
+        transcriptSummarizeWithAi = "تلخيص النص الكامل بالـ AI",
+        transcriptCopyAiPrompt = "نسخ برومبت للـ AI",
+        transcriptSearchHint = "ابحث داخل النص الكامل...",
+        transcriptWordsLabel = { n -> "$n كلمة" },
+        transcriptChunksLabel = { n -> "$n قسم" },
+        transcriptCharsLabel = { n -> "$n حرف" },
+        transcriptLegacyNotice = "تم إنشاء هذا الملخص قبل إضافة حفظ النص الكامل، لذلك النص التالي قد يكون محدوداً (نص مرجعي مختصر). الملخصات الجديدة تحفظ نص الكتاب كاملاً كما هو.",
+        transcriptEmptyNotice = "لم يتم العثور على نص كامل محفوظ لهذا العنصر. أعد تلخيص الكتاب مرة أخرى (أو استخرج النص الكامل من تبويب التلخيص) لحفظ نصه الكامل هنا.",
+        transcriptExportOk = "تم تصدير الملف بنجاح",
+        transcriptExportFailed = "فشل التصدير — حاول مرة أخرى",
+        transcriptWorking = "جارٍ العمل...",
+        transcriptDelete = "حذف النص الكامل المحفوظ",
+        transcriptDeleteConfirm = "حذف النص الكامل المحفوظ لهذا الكتاب؟ لن يتأثر الملخص نفسه.",
+        transcriptSearchResults = { n -> "$n قسم مطابق" },
+        transcriptAttachPrompt = "من فضلك اقرأ النص الكامل المرفق وساعدني في تلخيصه وتحليله.",
+        transcriptAiPromptIntro = "أنت مساعد دراسة خبير. اقرأ نص الكتاب الكامل التالي بعناية وأنتج عنه ملخصاً شاملاً ومنظماً (الأفكار الرئيسية، ملخص كل فصل، أهم المصطلحات والنتائج). إليك النص الكامل:\n\n"
     )
 )

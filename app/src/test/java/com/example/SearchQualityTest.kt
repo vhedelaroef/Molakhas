@@ -441,16 +441,36 @@ class SearchQualityTest {
     }
 
     @Test
-    fun all_58_languages_have_unique_codes_rtl_flags_and_valid_strings() {
+    fun all_languages_have_unique_codes_rtl_flags_and_valid_strings() {
         val langs = com.example.data.model.AppLanguage.entries
-        assertEquals(58, langs.size)
-        assertEquals(58, langs.map { it.code }.toSet().size)
+        val modernCount = langs.count { !it.isAncient }
+        val ancientCount = langs.count { it.isAncient }
+        assertTrue("Expected > 100 modern languages, got $modernCount", modernCount > 100)
+        assertTrue("Expected >= 30 ancient languages, got $ancientCount", ancientCount >= 30)
+        assertEquals(langs.size, langs.map { it.code }.toSet().size)
 
         val expectedRtl = setOf(
             com.example.data.model.AppLanguage.AR,
             com.example.data.model.AppLanguage.UR,
             com.example.data.model.AppLanguage.FA,
-            com.example.data.model.AppLanguage.HE
+            com.example.data.model.AppLanguage.HE,
+            com.example.data.model.AppLanguage.AR_EGY,
+            com.example.data.model.AppLanguage.AR_MAG,
+            com.example.data.model.AppLanguage.AR_LEV,
+            com.example.data.model.AppLanguage.AR_GULF,
+            com.example.data.model.AppLanguage.DV,
+            com.example.data.model.AppLanguage.KS,
+            com.example.data.model.AppLanguage.CKB,
+            com.example.data.model.AppLanguage.PS,
+            com.example.data.model.AppLanguage.SD,
+            com.example.data.model.AppLanguage.UG,
+            com.example.data.model.AppLanguage.YI,
+            com.example.data.model.AppLanguage.AR_CLA,
+            com.example.data.model.AppLanguage.HBO,
+            com.example.data.model.AppLanguage.ARC,
+            com.example.data.model.AppLanguage.SYC,
+            com.example.data.model.AppLanguage.PHN,
+            com.example.data.model.AppLanguage.OTA
         )
         assertEquals(expectedRtl, langs.filter { it.isRtl }.toSet())
 
@@ -464,6 +484,71 @@ class SearchQualityTest {
             assertTrue("Blank aiChat title for $lang", s.aiChat.assistantTitle.isNotBlank())
             assertTrue("Blank savedChatsTitle for $lang", s.aiChat.savedChatsTitle.isNotBlank())
         }
+    }
+
+    @Test
+    fun ai_chatbot_quick_question_classifier_routes_fast_vs_web() {
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("hi"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("ما عاصمة فرنسا؟"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("25 * 14 + 3"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("Define photosynthesis briefly"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("latest AI news 2026"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("أحدث أسعار الذهب اليوم"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("Summarize this file", attachmentContext = "Some doc"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("compare in depth these frameworks"))
+        assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("Short reply", isArabic = false).size)
+        assertTrue(com.example.data.model.AppLanguage.AR_EGY.usesArabicUi)
+        assertTrue(com.example.data.model.AppLanguage.AR_CLA.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.FA.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.HE.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.UR.usesArabicUi)
+        assertFalse(com.example.data.model.AppLanguage.EN.usesArabicUi)
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("what do you know about gravity?"))
+        assertTrue(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("ما السبب الرئيسي للظاهرة؟"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("who is the OpenAI CEO?"))
+        assertFalse(com.example.data.ai.AiChatBotService.isQuickSimpleQuestion("من هو رئيس مصر؟"))
+        assertEquals(754, com.example.ui.screens.parseVideoDurationSeconds("12:34"))
+        assertEquals(3920, com.example.ui.screens.parseVideoDurationSeconds("1:05:20"))
+        assertEquals(null, com.example.ui.screens.parseVideoDurationSeconds(""))
+        val arPodcast = com.example.data.ai.StudyToolsService.parsePodcastTurns(
+            scriptMarkdown = "**طارق:** أهلاً بكم في حلقة اليوم!\n**سلمى:** اليوم سنتحدث عن الذكاء الاصطناعي ببساطة [music].",
+            hostAName = "طارق",
+            hostBName = "سلمى"
+        )
+        assertEquals(2, arPodcast.size)
+        assertEquals("طارق", arPodcast[0].speakerName)
+        assertFalse(arPodcast[0].isHostB)
+        assertEquals(com.example.data.model.GeminiVoice.PUCK, arPodcast[0].voice)
+        assertFalse(arPodcast[0].text.contains("**"))
+        assertFalse(arPodcast[0].text.contains("طارق"))
+        assertEquals("سلمى", arPodcast[1].speakerName)
+        assertTrue(arPodcast[1].isHostB)
+        assertEquals(com.example.data.model.GeminiVoice.KORE, arPodcast[1].voice)
+        assertFalse(arPodcast[1].text.contains("[music]"))
+        val twoMalesCfg = com.example.data.model.PodcastConfig().withGenderMode(com.example.data.model.PodcastGenderMode.TWO_MALES)
+        assertFalse(twoMalesCfg.hostAVoice.isFemale)
+        assertFalse(twoMalesCfg.hostBVoice.isFemale)
+        assertTrue(twoMalesCfg.hostAVoice != twoMalesCfg.hostBVoice)
+        val (m1, m2) = twoMalesCfg.hostNames(isArabic = true)
+        assertTrue(m1 != m2)
+        val twoMalesTurns = com.example.data.ai.StudyToolsService.parsePodcastTurns(
+            scriptMarkdown = "طارق: أهلاً يا كريم\nكريم: أهلاً بك يا طارق",
+            hostAName = m1,
+            hostBName = m2,
+            hostAVoice = twoMalesCfg.hostAVoice,
+            hostBVoice = twoMalesCfg.hostBVoice,
+            hostAPitch = twoMalesCfg.hostPitches().first,
+            hostBPitch = twoMalesCfg.hostPitches().second
+        )
+        assertEquals(2, twoMalesTurns.size)
+        assertFalse(twoMalesTurns[0].isHostB)
+        assertTrue(twoMalesTurns[1].isHostB)
+        assertTrue(twoMalesTurns[0].devicePitch != twoMalesTurns[1].devicePitch)
+        val twoFemalesCfg = com.example.data.model.PodcastConfig().withGenderMode(com.example.data.model.PodcastGenderMode.TWO_FEMALES)
+        assertTrue(twoFemalesCfg.hostAVoice.isFemale)
+        assertTrue(twoFemalesCfg.hostBVoice.isFemale)
+        assertTrue(twoFemalesCfg.hostAVoice != twoFemalesCfg.hostBVoice)
+        assertEquals(3, com.example.data.ai.AiChatBotService.suggestFollowUpPrompts("رد طويل " + "x".repeat(500), isArabic = true).size)
     }
 
     @Test
@@ -481,6 +566,8 @@ class SearchQualityTest {
                 text = "Surface codes protect logical qubits [1].",
                 timestampMillis = 1_700_000_001_500L,
                 usedWebSearch = true,
+                responseTimeMs = 640L,
+                modeTag = "WEB",
                 sources = listOf(
                     com.example.data.model.AiChatSourceRef(
                         index = 1,
@@ -501,6 +588,8 @@ class SearchQualityTest {
         assertEquals(original[0].text, decoded[0].text)
         assertTrue(decoded[0].isUser)
         assertTrue(decoded[1].usedWebSearch)
+        assertEquals(640L, decoded[1].responseTimeMs)
+        assertEquals("WEB", decoded[1].modeTag)
         assertEquals(1, decoded[1].sources.size)
         assertEquals(
             com.example.data.model.SourceTrustTier.VERIFIED_ACADEMIC,
@@ -637,6 +726,129 @@ class SearchQualityTest {
         assertEquals(2, entries.size)
         assertEquals("Coroutines", entries[0].term)
         assertEquals("Date", entries[1].category)
+    }
+
+    // ------------------------------------------------------------------
+    // Full-text transcript (النص الكامل): serialize/parse + exporters
+    // ------------------------------------------------------------------
+
+    private fun sampleTranscript(): com.example.data.model.LoadedTranscript {
+        val chunks = listOf(
+            com.example.data.model.TranscriptChunk("الفصل الأول", "هذا هو النص الأول من الكتاب.\n\nفقرة ثانية هنا."),
+            com.example.data.model.TranscriptChunk("Chapter 2 <Draft>", "Body with <tags> & \"quotes\" and **markdown**.")
+        )
+        val metas = chunks.map {
+            com.example.data.model.TranscriptChunkMeta(
+                title = it.title,
+                wordCount = com.example.data.transcript.TranscriptStore.countWords(it.text),
+                charCount = it.text.length
+            )
+        }
+        return com.example.data.model.LoadedTranscript(
+            meta = com.example.data.model.TranscriptMeta(
+                id = "summary_7",
+                title = "كتاب الاختبار",
+                sourceLabel = "PDF • النطاق الكامل",
+                wordCount = metas.sumOf { it.wordCount },
+                charCount = metas.sumOf { it.charCount },
+                chunks = metas,
+                linkedSummaryId = 7L
+            ),
+            chunks = chunks
+        )
+    }
+
+    @Test
+    fun transcript_serialize_parse_roundtrip_preserves_chunks_and_arabic() {
+        val original = listOf(
+            com.example.data.model.TranscriptChunk("المقدمة", "نص عربي كامل هنا.\nسطر ثانٍ."),
+            com.example.data.model.TranscriptChunk("Chapter 2", "English body text."),
+            com.example.data.model.TranscriptChunk("", "بدون عنوان")
+        )
+        val serialized = com.example.data.transcript.TranscriptStore.serializeChunks(original)
+        val parsed = com.example.data.transcript.TranscriptStore.parseSerialized(serialized)
+        assertEquals(3, parsed.size)
+        assertEquals("المقدمة", parsed[0].title)
+        assertTrue(parsed[0].text.contains("نص عربي كامل هنا."))
+        assertEquals("Chapter 2", parsed[1].title)
+        assertEquals("English body text.", parsed[1].text.trim())
+        assertEquals("", parsed[2].title)
+        assertEquals(4, com.example.data.transcript.TranscriptStore.countWords("one two  three\nfour"))
+        assertEquals(0, com.example.data.transcript.TranscriptStore.countWords("   \n "))
+    }
+
+    @Test
+    fun transcript_exporters_plain_markdown_html_rtl_and_escaping() {
+        val loaded = sampleTranscript()
+
+        val plain = com.example.data.export.TranscriptExporter.buildPlainText(loaded)
+        assertTrue(plain.contains("كتاب الاختبار"))
+        assertTrue(plain.contains("الفصل الأول"))
+        assertTrue(plain.contains("فقرة ثانية هنا"))
+
+        val markdown = com.example.data.export.TranscriptExporter.buildMarkdown(loaded)
+        assertTrue(markdown.startsWith("# كتاب الاختبار"))
+        assertTrue(markdown.contains("## الفصل الأول"))
+        assertTrue(markdown.contains("## Chapter 2 <Draft>"))
+
+        val html = com.example.data.export.TranscriptExporter.buildHtml(loaded)
+        assertTrue(html.contains("dir=\"rtl\""))
+        assertTrue(html.contains("<h2>الفصل الأول</h2>"))
+        // HTML-significant characters from the body must be escaped
+        assertTrue(html.contains("&lt;tags&gt;"))
+        assertTrue(html.contains("&amp;"))
+        assertFalse(html.contains("<tags>"))
+
+        assertTrue(com.example.data.export.TranscriptExporter.detectRtl("هذا نص عربي طويل بالكامل"))
+        assertFalse(com.example.data.export.TranscriptExporter.detectRtl("This is a long English text"))
+    }
+
+    @Test
+    fun transcript_docx_is_valid_zip_with_escaped_document_xml() {
+        val loaded = sampleTranscript()
+        val out = java.io.ByteArrayOutputStream()
+        com.example.data.export.TranscriptExporter.exportDocx(out, loaded)
+
+        val entries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(out.toByteArray())).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+                entry = zip.nextEntry
+            }
+        }
+        assertTrue(entries.containsKey("[Content_Types].xml"))
+        assertTrue(entries.containsKey("word/document.xml"))
+        assertTrue(entries.containsKey("word/styles.xml"))
+
+        val documentXml = entries.getValue("word/document.xml")
+        assertTrue(documentXml.contains("كتاب الاختبار"))
+        assertTrue(documentXml.contains("الفصل الأول"))
+        // XML-significant characters must be escaped inside the document
+        assertTrue(documentXml.contains("&lt;tags&gt;"))
+        assertFalse(documentXml.contains("<w:t xml:space=\"preserve\">Body with <tags>"))
+        assertTrue(documentXml.contains("Heading1"))
+        assertTrue(documentXml.contains("Heading2"))
+    }
+
+    @Test
+    fun transcript_legacy_from_source_context_is_marked_limited() {
+        val legacy = com.example.data.transcript.TranscriptStore.legacyFromSourceContext(
+            title = "Old Book",
+            sourceLabel = "PDF",
+            sourceContext = "نص مرجعي قديم محدود الحجم"
+        )
+        assertTrue(legacy != null)
+        assertTrue(legacy!!.meta.isLegacyLimited)
+        assertEquals(1, legacy.chunks.size)
+        assertTrue(legacy.meta.wordCount > 0)
+
+        val empty = com.example.data.transcript.TranscriptStore.legacyFromSourceContext(
+            title = "Old Book",
+            sourceLabel = "PDF",
+            sourceContext = "   "
+        )
+        assertEquals(null, empty)
     }
 }
 

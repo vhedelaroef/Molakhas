@@ -17,6 +17,7 @@ import com.example.data.model.AiProviderType
 import com.example.data.model.ApiSettings
 import com.example.data.model.AppLanguage
 import com.example.data.model.GeminiVoice
+import com.example.data.model.PodcastTurn
 import com.example.data.model.TtsEngine
 import com.example.data.model.TtsUiState
 import kotlinx.coroutines.CancellationException
@@ -80,10 +81,17 @@ class SummaryTtsManager(
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private var chunks: List<String> = emptyList()
+    private var turnVoices: List<GeminiVoice?> = emptyList()
+    private var turnPitches: List<Float> = emptyList()
+    private var turnSpeakers: List<Pair<String, Boolean>> = emptyList()
+    private var isPodcastModeFlag = false
     private var currentSettings: ApiSettings = ApiSettings()
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
+    private val trackLock = Any()
+    @Volatile
     private var activeTrack: AudioTrack? = null
+    @Volatile
     private var isPausedFlag = false
     private var pausedSampleOffset = 0
 
@@ -138,6 +146,10 @@ class SummaryTtsManager(
 
         stopInternal(clearActive = false)
         chunks = newChunks
+        turnVoices = emptyList()
+        turnPitches = emptyList()
+        turnSpeakers = emptyList()
+        isPodcastModeFlag = false
         pausedSampleOffset = 0
         isPausedFlag = false
 
@@ -155,6 +167,71 @@ class SummaryTtsManager(
                 engine = settings.ttsSettings.engine,
                 voice = settings.ttsSettings.voice,
                 speed = settings.ttsSettings.speed.coerceIn(0.25f, 5.0f),
+                isPodcastMode = false,
+                activeSpeakerName = "",
+                activeSpeakerIsHostB = false,
+                errorMessage = null
+            )
+        }
+        playFromChunk(0, startOffsetSamples = 0)
+        syncNotification(isPlaying = true)
+    }
+
+    /**
+     * Plays a true two-host natural spoken Audio Podcast:
+     * - Automatically alternates Gemini AI voices (male PUCK ↔ female KORE) per speaker turn
+     * - Prefetches the next speaker's voice clip in parallel for gap-free dialogue
+     * - Seamlessly uses Device TTS with distinct speaker pitch if Gemini TTS isn't available
+     */
+    fun startPodcast(
+        title: String,
+        turns: List<PodcastTurn>,
+        rawTranscript: String,
+        settings: ApiSettings
+    ) {
+        if (turns.isEmpty()) {
+            startReading(title, rawTranscript, settings)
+            return
+        }
+        currentSettings = settings
+        val canUseGeminiTts = when (settings.activeProvider) {
+            AiProviderType.BUILT_IN_GEMINI -> isFirebaseInitialized(appContext)
+            AiProviderType.GEMINI -> settings.effectiveApiKey.isNotBlank()
+            else -> false
+        }
+        val effectiveEngine = if (canUseGeminiTts && settings.ttsSettings.engine == TtsEngine.GEMINI_AI) {
+            TtsEngine.GEMINI_AI
+        } else {
+            TtsEngine.DEVICE_TTS
+        }
+
+        stopInternal(clearActive = false)
+        chunks = turns.map { it.text }
+        turnVoices = turns.map { it.voice }
+        turnPitches = turns.map { it.devicePitch }
+        turnSpeakers = turns.map { it.speakerName to it.isHostB }
+        isPodcastModeFlag = true
+        pausedSampleOffset = 0
+        isPausedFlag = false
+
+        val firstTurn = turns.first()
+        _state.update {
+            TtsUiState(
+                isActive = true,
+                isPlaying = false,
+                isLoading = true,
+                activeTitle = title,
+                activeSourceText = rawTranscript,
+                currentChunkIndex = 0,
+                totalChunks = turns.size,
+                currentChunkPreview = firstTurn.text,
+                chunkProgress = 0f,
+                engine = effectiveEngine,
+                voice = firstTurn.voice,
+                speed = settings.ttsSettings.speed.coerceIn(0.25f, 5.0f),
+                isPodcastMode = true,
+                activeSpeakerName = firstTurn.speakerName,
+                activeSpeakerIsHostB = firstTurn.isHostB,
                 errorMessage = null
             )
         }
@@ -219,6 +296,91 @@ class SummaryTtsManager(
         playFromChunk(safe, startOffsetSamples = 0)
     }
 
+    /**
+     * Live-swaps both podcast host voices, speaker names, and Device-TTS fallback pitches
+     * without regenerating the script. Restarts the current turn seamlessly if playing.
+     */
+    fun updatePodcastVoices(
+        hostAVoice: GeminiVoice,
+        hostBVoice: GeminiVoice,
+        hostAPitch: Float,
+        hostBPitch: Float,
+        hostAName: String,
+        hostBName: String
+    ) {
+        if (!isPodcastModeFlag || chunks.isEmpty()) return
+        turnVoices = turnSpeakers.map { (_, isB) -> if (isB) hostBVoice else hostAVoice }
+        turnPitches = turnSpeakers.map { (_, isB) -> if (isB) hostBPitch else hostAPitch }
+        turnSpeakers = turnSpeakers.map { (_, isB) -> (if (isB) hostBName else hostAName) to isB }
+        val idx = _state.value.currentChunkIndex.coerceIn(0, chunks.lastIndex)
+        val activePair = turnSpeakers[idx]
+        val activeVoice = turnVoices[idx] ?: _state.value.voice
+        _state.update {
+            it.copy(
+                voice = activeVoice,
+                activeSpeakerName = activePair.first,
+                activeSpeakerIsHostB = activePair.second
+            )
+        }
+        if (_state.value.isPlaying && !isPausedFlag) {
+            playFromChunk(idx, startOffsetSamples = 0)
+        } else {
+            pausedSampleOffset = 0
+        }
+    }
+
+    /**
+     * Plays a brief standalone sample so users can audition any podcast voice before playing.
+     */
+    fun previewVoice(
+        voice: GeminiVoice,
+        pitch: Float,
+        sampleText: String,
+        settings: ApiSettings
+    ) {
+        if (sampleText.isBlank()) return
+        currentSettings = settings
+        val canUseGeminiTts = when (settings.activeProvider) {
+            AiProviderType.BUILT_IN_GEMINI -> isFirebaseInitialized(appContext)
+            AiProviderType.GEMINI -> settings.effectiveApiKey.isNotBlank()
+            else -> false
+        }
+        val effectiveEngine = if (canUseGeminiTts && settings.ttsSettings.engine == TtsEngine.GEMINI_AI) {
+            TtsEngine.GEMINI_AI
+        } else {
+            TtsEngine.DEVICE_TTS
+        }
+        stopInternal(clearActive = false)
+        chunks = listOf(sampleText)
+        turnVoices = listOf(voice)
+        turnPitches = listOf(pitch)
+        turnSpeakers = listOf(voice.voiceName to voice.isFemale)
+        isPodcastModeFlag = true
+        pausedSampleOffset = 0
+        isPausedFlag = false
+        _state.update {
+            TtsUiState(
+                isActive = true,
+                isPlaying = false,
+                isLoading = true,
+                activeTitle = "🎙️ ${voice.voiceName}",
+                activeSourceText = sampleText,
+                currentChunkIndex = 0,
+                totalChunks = 1,
+                currentChunkPreview = sampleText,
+                chunkProgress = 0f,
+                engine = effectiveEngine,
+                voice = voice,
+                speed = settings.ttsSettings.speed.coerceIn(0.25f, 5.0f),
+                isPodcastMode = true,
+                activeSpeakerName = voice.voiceName,
+                activeSpeakerIsHostB = voice.isFemale,
+                errorMessage = null
+            )
+        }
+        playFromChunk(0, startOffsetSamples = 0)
+    }
+
     fun updateSpeed(speed: Float) {
         val safe = speed.coerceIn(0.25f, 5.0f)
         currentSettings = currentSettings.copy(
@@ -226,21 +388,14 @@ class SummaryTtsManager(
         )
         _state.update { it.copy(speed = safe) }
 
-        val track = activeTrack
-        if (track != null && _state.value.engine == TtsEngine.GEMINI_AI) {
-            runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    val params = PlaybackParams().setSpeed(safe).setPitch(1.0f)
-                    track.playbackParams = params
-                }
-            }
-            // Note: PCM loop reads _state.value.speed live on every frame if using fallback time-stretch.
-        } else if (_state.value.engine == TtsEngine.DEVICE_TTS) {
+        if (_state.value.engine == TtsEngine.DEVICE_TTS) {
             runCatching { deviceTts?.setSpeechRate(safe) }
             if (_state.value.isPlaying) {
                 playFromChunk(_state.value.currentChunkIndex, startOffsetSamples = 0)
             }
         }
+        // For GEMINI_AI, playPcmWithVariableSpeed reads _state.value.speed on its own loop thread
+        // (avoiding cross-thread AudioTrack mutation / wrong speed during overlap-add stretching).
     }
 
     fun updateVoice(voice: GeminiVoice) {
@@ -294,6 +449,10 @@ class SummaryTtsManager(
         runCatching { deviceTts?.stop() }
         if (clearActive) {
             chunks = emptyList()
+            turnVoices = emptyList()
+            turnPitches = emptyList()
+            turnSpeakers = emptyList()
+            isPodcastModeFlag = false
             _state.update {
                 it.copy(
                     isActive = false,
@@ -303,6 +462,9 @@ class SummaryTtsManager(
                     totalChunks = 0,
                     currentChunkPreview = "",
                     chunkProgress = 0f,
+                    isPodcastMode = false,
+                    activeSpeakerName = "",
+                    activeSpeakerIsHostB = false,
                     errorMessage = null
                 )
             }
@@ -323,6 +485,9 @@ class SummaryTtsManager(
 
             while (idx in chunks.indices && isActive && !isPausedFlag) {
                 val chunkText = chunks[idx]
+                val speakerPair = turnSpeakers.getOrNull(idx)
+                val voiceOverride = turnVoices.getOrNull(idx)
+                val isHostB = speakerPair?.second ?: false
                 _state.update {
                     it.copy(
                         isActive = true,
@@ -332,26 +497,32 @@ class SummaryTtsManager(
                         totalChunks = chunks.size,
                         currentChunkPreview = chunkText,
                         chunkProgress = if (offsetSamples == 0) 0f else it.chunkProgress,
+                        voice = voiceOverride ?: it.voice,
+                        activeSpeakerName = speakerPair?.first.orEmpty(),
+                        activeSpeakerIsHostB = isHostB,
                         errorMessage = null
                     )
                 }
 
                 try {
                     if (_state.value.engine == TtsEngine.GEMINI_AI) {
-                        val audio = fetchOrGetCachedGeminiAudio(idx, chunkText)
+                        val audio = fetchOrGetCachedGeminiAudio(idx, chunkText, voiceOverride)
                         if (!isActive || isPausedFlag) return@launch
 
-                        // Prefetch next chunk in parallel while this one plays
+                        // Prefetch next chunk/turn with its actual speaker voice in parallel
                         if (idx + 1 in chunks.indices) {
-                            prefetchChunk(idx + 1, chunks[idx + 1])
+                            prefetchChunk(idx + 1, chunks[idx + 1], turnVoices.getOrNull(idx + 1))
                         }
 
                         _state.update { it.copy(isLoading = false, isPlaying = true) }
+                        syncNotification(isPlaying = true)
                         playPcmWithVariableSpeed(audio, offsetSamples)
                         offsetSamples = 0
                     } else {
+                        val pitch = if (isPodcastModeFlag) (turnPitches.getOrNull(idx) ?: if (isHostB) 1.14f else 0.90f) else 1.0f
                         _state.update { it.copy(isLoading = false, isPlaying = true, chunkProgress = 0f) }
-                        speakWithDeviceTts(chunkText, _state.value.speed, currentSettings.appLanguage)
+                        syncNotification(isPlaying = true)
+                        speakWithDeviceTts(chunkText, _state.value.speed, currentSettings.appLanguage, pitch)
                         offsetSamples = 0
                         _state.update { it.copy(chunkProgress = 1f) }
                     }
@@ -359,6 +530,13 @@ class SummaryTtsManager(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
+                    // Seamless fallback: if Gemini AI TTS fails during podcast playback, switch automatically to Device TTS with distinct host pitches
+                    if (isPodcastModeFlag && _state.value.engine == TtsEngine.GEMINI_AI) {
+                        Log.w(TAG, "Gemini podcast TTS failed at turn $idx; falling back seamlessly to Device TTS", e)
+                        _state.update { it.copy(engine = TtsEngine.DEVICE_TTS, errorMessage = null) }
+                        offsetSamples = 0
+                        continue
+                    }
                     Log.e(TAG, "TTS playback failed at chunk $idx", e)
                     _state.update {
                         it.copy(
@@ -367,6 +545,7 @@ class SummaryTtsManager(
                             errorMessage = e.message ?: "تعذر تشغيل القراءة الصوتية."
                         )
                     }
+                    syncNotification(isPlaying = false)
                     return@launch
                 }
             }
@@ -380,21 +559,26 @@ class SummaryTtsManager(
                         chunkProgress = 1f
                     )
                 }
+                syncNotification(isPlaying = false)
             }
         }
     }
 
-    private fun prefetchChunk(index: Int, text: String) {
+    private fun prefetchChunk(index: Int, text: String, voiceOverride: GeminiVoice? = null) {
         prefetchJob?.cancel()
         prefetchJob = scope.launch(Dispatchers.IO) {
             runCatching {
-                fetchOrGetCachedGeminiAudio(index, text)
+                fetchOrGetCachedGeminiAudio(index, text, voiceOverride)
             }
         }
     }
 
-    private suspend fun fetchOrGetCachedGeminiAudio(index: Int, text: String): SynthesizedAudio {
-        val voice = _state.value.voice
+    private suspend fun fetchOrGetCachedGeminiAudio(
+        index: Int,
+        text: String,
+        voiceOverride: GeminiVoice? = null
+    ): SynthesizedAudio {
+        val voice = voiceOverride ?: _state.value.voice
         val lang = currentSettings.appLanguage
         val key = "${currentSettings.activeProvider.name}|${voice.voiceName}|${lang.code}|$index|${text.hashCode()}"
         synchronized(audioCache) {
@@ -460,6 +644,7 @@ class SummaryTtsManager(
             AppLanguage.TE -> "te-IN"
             AppLanguage.ML -> "ml-IN"
             AppLanguage.AM -> "am-ET"
+            else -> if (lang.isAncient) null else lang.code
         }
 
         val activeProvider = currentSettings.activeProvider
@@ -492,9 +677,7 @@ class SummaryTtsManager(
                         languageCode = bcp47
                     )
                 }
-                AiProviderType.OPENROUTER,
-                AiProviderType.DEEPSEEK,
-                AiProviderType.CUSTOM -> {
+                else -> {
                     throw AiApiException(
                         "صوت Gemini بالذكاء الاصطناعي يعمل عند اختيار «Gemini المدمج» أو «Gemini API (مفتاح خاص)» في الإعدادات. يمكنك التبديل إلى «صوت الجهاز» للقراءة الفورية."
                     )
@@ -553,13 +736,23 @@ class SummaryTtsManager(
                 throw AiApiException("فشل طلب Gemini TTS (${response.code}). تحقق من صلاحية المفتاح أو بدّل إلى صوت الجهاز.")
             }
             val json = JSONObject(bodyStr)
-            val part = json.optJSONArray("candidates")
+            val parts = json.optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optJSONObject("inlineData")
-                ?: throw AiApiException("لم يُعد خادم Gemini بيانات صوتية.")
+            var part: JSONObject? = null
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val candidate = parts.optJSONObject(i)?.optJSONObject("inlineData")
+                    if (candidate != null && !candidate.isNull("data") && candidate.optString("data").isNotBlank()) {
+                        part = candidate
+                        break
+                    }
+                }
+            }
+            if (part == null) {
+                throw AiApiException("لم يُعد خادم Gemini بيانات صوتية.")
+            }
             val mime = part.optString("mimeType", "audio/L16;codec=pcm;rate=24000")
             val b64 = part.optString("data", "")
             if (b64.isBlank()) throw AiApiException("البيانات الصوتية المستلمة فارغة.")
@@ -611,13 +804,17 @@ class SummaryTtsManager(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
-        activeTrack = track
+        synchronized(trackLock) {
+            activeTrack = track
+        }
 
         try {
             val initialSpeed = _state.value.speed.coerceIn(0.25f, 5.0f)
             val nativeSpeedOk = runCatching {
                 track.playbackParams = PlaybackParams().setSpeed(initialSpeed).setPitch(1.0f)
             }.isSuccess
+            var lastAppliedNativeSpeed = if (nativeSpeedOk) initialSpeed else -1f
+            var wasUsingOverlapAdd = false
 
             track.play()
 
@@ -636,19 +833,28 @@ class SummaryTtsManager(
                 val speed = _state.value.speed.coerceIn(0.25f, 5.0f)
 
                 if (nativeSpeedOk && speed in 0.5f..2.0f) {
+                    wasUsingOverlapAdd = false
                     val count = min(nativeChunk.size, totalSamples - pos)
                     System.arraycopy(samples, pos, nativeChunk, 0, count)
-                    runCatching {
-                        track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1.0f)
+                    if (kotlin.math.abs(speed - lastAppliedNativeSpeed) > 0.01f) {
+                        runCatching {
+                            track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1.0f)
+                            lastAppliedNativeSpeed = speed
+                        }
                     }
                     val written = track.write(nativeChunk, 0, count)
                     if (written <= 0) break
                     pos += written
                 } else {
                     // Pitch-preserving overlap-add time-stretching for full 0.25x - 5.0x range
-                    if (nativeSpeedOk) {
+                    if (!wasUsingOverlapAdd) {
+                        overlap.fill(0f)
+                        wasUsingOverlapAdd = true
+                    }
+                    if (nativeSpeedOk && kotlin.math.abs(lastAppliedNativeSpeed - 1.0f) > 0.01f) {
                         runCatching {
                             track.playbackParams = PlaybackParams().setSpeed(1.0f).setPitch(1.0f)
+                            lastAppliedNativeSpeed = 1.0f
                         }
                     }
                     for (i in 0 until hopOut) {
@@ -674,8 +880,10 @@ class SummaryTtsManager(
                 delay(120)
             }
         } finally {
-            if (activeTrack === track) {
-                activeTrack = null
+            synchronized(trackLock) {
+                if (activeTrack === track) {
+                    activeTrack = null
+                }
             }
             runCatching {
                 track.pause()
@@ -698,12 +906,11 @@ class SummaryTtsManager(
     }
 
     private fun releaseActiveTrack() {
-        val t = activeTrack ?: return
-        activeTrack = null
+        val t = synchronized(trackLock) { activeTrack } ?: return
+        // Only pause/flush here to unblock any concurrent write(); playPcmWithVariableSpeed's finally block releases the track safely.
         runCatching {
             t.pause()
             t.flush()
-            t.release()
         }
     }
 
@@ -715,14 +922,28 @@ class SummaryTtsManager(
         }
         return suspendCancellableCoroutine { cont ->
             lateinit var tts: TextToSpeech
+            var settled = false
             tts = TextToSpeech(appContext) { status ->
+                settled = true
                 if (status == TextToSpeech.SUCCESS) {
-                    deviceTts = tts
-                    deviceTtsReady = true
-                    applyDeviceLocale(tts, language)
-                    if (cont.isActive) cont.resume(tts)
+                    if (cont.isActive) {
+                        deviceTts = tts
+                        deviceTtsReady = true
+                        applyDeviceLocale(tts, language)
+                        cont.resume(tts)
+                    } else {
+                        runCatching { tts.shutdown() }
+                    }
                 } else {
-                    if (cont.isActive) cont.resume(tts)
+                    runCatching { tts.shutdown() }
+                    if (cont.isActive) {
+                        cont.resumeWith(Result.failure(AiApiException("تعذر تهيئة محرك صوت الجهاز (TTS).")))
+                    }
+                }
+            }
+            cont.invokeOnCancellation {
+                if (!settled) {
+                    runCatching { tts.shutdown() }
                 }
             }
         }
@@ -788,6 +1009,14 @@ class SummaryTtsManager(
             AppLanguage.TE -> Locale.forLanguageTag("te-IN")
             AppLanguage.ML -> Locale.forLanguageTag("ml-IN")
             AppLanguage.AM -> Locale.forLanguageTag("am-ET")
+            AppLanguage.AR_EGY -> Locale.forLanguageTag("ar-EG")
+            AppLanguage.AR_MAG -> Locale.forLanguageTag("ar-MA")
+            AppLanguage.AR_LEV -> Locale.forLanguageTag("ar-LB")
+            AppLanguage.AR_GULF -> Locale.forLanguageTag("ar-SA")
+            AppLanguage.AR_CLA -> Locale.forLanguageTag("ar-SA")
+            AppLanguage.ZH_HANT -> Locale.TRADITIONAL_CHINESE
+            AppLanguage.YUE -> Locale.forLanguageTag("yue-HK")
+            else -> if (language.isAncient) Locale.US else Locale.forLanguageTag(language.code)
         }
         val res = tts.setLanguage(locale)
         if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -798,10 +1027,12 @@ class SummaryTtsManager(
     private suspend fun speakWithDeviceTts(
         text: String,
         speed: Float,
-        language: AppLanguage
+        language: AppLanguage,
+        pitch: Float = 1.0f
     ) = withContext(Dispatchers.Main) {
         val tts = ensureDeviceTtsReady(language)
         tts.setSpeechRate(speed.coerceIn(0.25f, 5.0f))
+        tts.setPitch(pitch.coerceIn(0.75f, 1.35f))
         val utteranceId = "mulakhis_${System.currentTimeMillis()}"
         suspendCancellableCoroutine { cont ->
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -811,12 +1042,19 @@ class SummaryTtsManager(
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(id: String?) {
-                    if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                    if (id == utteranceId && cont.isActive) {
+                        cont.resumeWith(Result.failure(AiApiException("حدث خطأ أثناء القراءة بصوت الجهاز.")))
+                    }
+                }
+                override fun onError(id: String?, errorCode: Int) {
+                    if (id == utteranceId && cont.isActive) {
+                        cont.resumeWith(Result.failure(AiApiException("حدث خطأ أثناء القراءة بصوت الجهاز (رمز: $errorCode).")))
+                    }
                 }
             })
             val result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (result != TextToSpeech.SUCCESS && cont.isActive) {
-                cont.resume(Unit)
+                cont.resumeWith(Result.failure(AiApiException("تعذر بدء القراءة بصوت الجهاز.")))
             }
             cont.invokeOnCancellation {
                 runCatching { tts.stop() }

@@ -26,5 +26,8 @@ data class SummaryEntity(
     val folder: String = "",
     val tags: String = "",
     val notes: String = "",
+    val nickname: String = "",
+    val imageUri: String = "",
+    val customLink: String = "",
     val deletedAtMillis: Long? = null
 )

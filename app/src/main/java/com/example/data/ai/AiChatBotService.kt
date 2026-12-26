@@ -3,6 +3,8 @@ package com.example.data.ai
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiChatSourceRef
 import com.example.data.model.ApiSettings
+import com.example.data.model.ChatSpeedMode
+import com.example.data.model.NotebookPersona
 import com.example.data.model.SourceTrustTier
 import com.example.data.web.SourceTrustClassifier
 import com.example.data.web.WebPageItem
@@ -17,10 +19,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Interactive Google Gemini AI Chatbot with optional Live Web Search & Verified-Source Grounding.
- * Supports natural conversation as well as multi-engine search -> concurrent page extraction -> cited Markdown replies.
+ * Interactive AI Chatbot with Smart Intent Routing (Fast / Auto / Deep),
+ * Instant Quick-Answer LRU Cache, NotebookLM Personas, and Live Web Search Grounding.
  */
 class AiChatBotService(private val aiClient: MultiProviderAiClient) {
+
+    private val quickCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 64
+    }
 
     suspend fun sendMessage(
         userMessage: String,
@@ -29,13 +35,25 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         verifiedOnly: Boolean,
         settings: ApiSettings,
         attachmentContext: String = "",
+        chatSpeedMode: ChatSpeedMode = settings.chatSpeedMode,
+        persona: NotebookPersona = settings.notebookPersona,
+        bypassCache: Boolean = false,
         onStatus: (String) -> Unit = {},
         onSourcesReady: (List<AiChatSourceRef>) -> Unit = {},
-        onStreamDelta: (String) -> Unit = {}
+        onStreamDelta: (String) -> Unit = {},
+        onMetaReady: (modeTag: String, elapsedMs: Long) -> Unit = { _, _ -> }
     ): Pair<String, List<AiChatSourceRef>> = coroutineScope {
+        val startedMs = System.currentTimeMillis()
         val cleanMsg = userMessage.trim()
         val s = stringsFor(settings.appLanguage)
-        val useFastMode = settings.searchSpeedMode == com.example.data.model.SearchSpeedMode.FAST
+        val isQuickQuery = isQuickSimpleQuestion(cleanMsg, attachmentContext)
+        val effectiveWebSearch = when (chatSpeedMode) {
+            ChatSpeedMode.FAST -> false
+            ChatSpeedMode.DEEP -> webSearchEnabled
+            ChatSpeedMode.AUTO -> webSearchEnabled && !isQuickQuery
+        }
+        val useUltraFast = chatSpeedMode == ChatSpeedMode.FAST || (chatSpeedMode == ChatSpeedMode.AUTO && isQuickQuery && !effectiveWebSearch)
+        val useFastWeb = chatSpeedMode != ChatSpeedMode.DEEP && settings.searchSpeedMode == com.example.data.model.SearchSpeedMode.FAST
         val effectiveUserMessage = if (attachmentContext.isNotBlank()) {
             "$cleanMsg\n\n${PromptSafety.wrapUntrustedSource("user_attachment", attachmentContext.take(7500))}"
         } else {
@@ -44,35 +62,74 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
 
         val priorHistory = history
             .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(8)
-            .map { it.isUser to it.text.take(900) }
+            .takeLast(if (useUltraFast) 6 else 12)
+            .map { it.isUser to it.text.take(if (useUltraFast) 650 else 1_200) }
 
-        if (!webSearchEnabled) {
+        val cacheEligible = !bypassCache && !effectiveWebSearch && attachmentContext.isBlank() && priorHistory.isEmpty() && cleanMsg.length in 2..160
+        val cacheKey = if (!effectiveWebSearch && attachmentContext.isBlank() && priorHistory.isEmpty() && cleanMsg.length in 2..160) {
+            "${settings.activeProvider.name}|${settings.effectiveModel}|${settings.appLanguage.code}|${persona.name}|${chatSpeedMode.name}|${cleanMsg.lowercase()}"
+        } else {
+            null
+        }
+        if (cacheEligible && cacheKey != null) {
+            val cached = synchronized(quickCache) { quickCache[cacheKey] }
+            if (!cached.isNullOrBlank()) {
+                val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                onMetaReady("CACHE", elapsed)
+                onStreamDelta(cached)
+                return@coroutineScope cached to emptyList()
+            }
+        }
+
+        if (!effectiveWebSearch) {
             val sysPrompt = PromptSafety.hardenSystemPrompt(
-                """
-                You are an intelligent, helpful, accurate AI assistant inside Artificial Summarizer.
-                Always respond naturally and clearly in ${settings.appLanguage.aiLanguageName}.
-                Format structured answers using clean Markdown (headings, bullet lists, bold key terms) when helpful.
-                Be honest if something is uncertain or requires live verification (suggest enabling Live Web Search if asked about breaking real-time events).
-                """.trimIndent()
+                if (useUltraFast) {
+                    """
+                    You are a sharp, lightning-fast AI assistant. Reply concisely and directly in ${settings.appLanguage.aiLanguageName}.
+                    Style: ${persona.promptDirective}
+                    Skip filler introductions. Give the exact answer immediately, using short bullets only when helpful.
+                    """.trimIndent()
+                } else {
+                    """
+                    You are an intelligent, thorough, accurate AI assistant inside Mulakhis AI Studio.
+                    Always respond naturally and clearly in ${settings.appLanguage.aiLanguageName}.
+                    Style: ${persona.promptDirective}
+                    Format structured answers using clean Markdown (headings, bullet lists, bold key terms) when helpful.
+                    Be honest if something is uncertain or requires live verification (suggest switching to Deep/Web mode for breaking real-time events).
+                    """.trimIndent()
+                }
             )
 
+            val modeTag = if (useUltraFast) "FAST" else if (chatSpeedMode == ChatSpeedMode.DEEP) "DEEP" else "SMART"
+            onStatus(if (useUltraFast) "⚡..." else s.chatThinking)
             val reply = aiClient.chatWithContext(
                 settings = settings,
                 systemPrompt = sysPrompt,
                 history = priorHistory,
                 userMessage = effectiveUserMessage,
-                maxOutputTokens = 2048,
+                maxOutputTokens = if (useUltraFast) 1024 else 4096,
+                ultraFast = useUltraFast,
                 onStreamDelta = onStreamDelta
             )
+            if (cacheKey != null && reply.isNotBlank()) {
+                synchronized(quickCache) { quickCache[cacheKey] = reply }
+            }
+            onMetaReady(modeTag, (System.currentTimeMillis() - startedMs).coerceAtLeast(1L))
             return@coroutineScope reply to emptyList()
         }
 
-        // Live Web Search Grounding flow
+        // Live Web Search Grounding flow (with smart query rewrite + optional Search API)
         onStatus(s.aiChat.searchingWebStatus)
-        val searchQuery = buildSearchQueryFromMessage(cleanMsg, history)
-        val searchTimeoutMs = if (useFastMode) 4_200L else 9_000L
-        val maxSources = if (useFastMode) 3 else 5
+        val heuristicQuery = buildSearchQueryFromMessage(cleanMsg, history)
+        val shouldRewrite = (!useFastWeb && cleanMsg.length >= 12) || (priorHistory.isNotEmpty() && cleanMsg.length < 36)
+        val searchQuery = if (shouldRewrite) {
+            rewriteSearchQueryWithAi(cleanMsg, priorHistory, settings) ?: heuristicQuery
+        } else {
+            heuristicQuery
+        }
+        val searchTimeoutMs = if (useFastWeb) 4_800L else 9_500L
+        val maxSources = if (useFastWeb) 4 else 6
+        val contentLimitChars = if (useFastWeb) 2_200 else 3_200
 
         var candidates: List<WebPageItem> = try {
             withTimeoutOrNull(searchTimeoutMs) {
@@ -81,7 +138,9 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     page = 1,
                     preferredLangCode = settings.appLanguage.code,
                     strictVerifiedOnly = verifiedOnly,
-                    fastMode = useFastMode
+                    fastMode = useFastWeb,
+                    searchApiProvider = settings.searchApiProvider,
+                    searchApiKey = settings.searchApiKey
                 ).results
             }.orEmpty()
         } catch (ce: CancellationException) {
@@ -93,13 +152,15 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
         // Only run fallback search when strict verified mode truly returned nothing
         if (candidates.isEmpty() && verifiedOnly) {
             candidates = try {
-                withTimeoutOrNull(if (useFastMode) 3_500L else 7_000L) {
+                withTimeoutOrNull(if (useFastWeb) 3_800L else 7_000L) {
                     WebService.search(
                         query = searchQuery,
                         page = 1,
                         preferredLangCode = settings.appLanguage.code,
                         strictVerifiedOnly = false,
-                        fastMode = useFastMode
+                        fastMode = useFastWeb,
+                        searchApiProvider = settings.searchApiProvider,
+                        searchApiKey = settings.searchApiKey
                     ).results
                 }.orEmpty()
             } catch (ce: CancellationException) {
@@ -116,6 +177,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 """
                 You are an intelligent AI assistant. Web search returned no reachable pages for this query.
                 Always reply in ${settings.appLanguage.aiLanguageName}.
+                Style: ${persona.promptDirective}
                 Clearly inform the user if live sources couldn't be retrieved, and provide your best verified general knowledge concisely.
                 """.trimIndent()
             )
@@ -124,20 +186,22 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                 systemPrompt = fallbackSys,
                 history = priorHistory,
                 userMessage = effectiveUserMessage,
-                maxOutputTokens = 2048,
+                maxOutputTokens = 3072,
+                ultraFast = false,
                 onStreamDelta = onStreamDelta
             )
+            onMetaReady("SMART", (System.currentTimeMillis() - startedMs).coerceAtLeast(1L))
             return@coroutineScope reply to emptyList()
         }
 
         // Concurrent extraction respecting FAST vs THOROUGH mode
-        val semaphore = Semaphore(if (useFastMode) 3 else 4)
+        val semaphore = Semaphore(if (useFastWeb) 4 else 5)
         val extractedList = topCandidates.mapIndexed { idx, item ->
             async {
                 semaphore.withPermit {
-                    val hasRichSnippet = item.snippet.length >= 110
-                    val fetchTimeout = if (useFastMode) {
-                        if (hasRichSnippet) 1_900L else 2_400L
+                    val hasRichSnippet = item.snippet.length >= 220
+                    val fetchTimeout = if (useFastWeb) {
+                        if (hasRichSnippet) 1_600L else 2_400L
                     } else {
                         5_000L
                     }
@@ -145,8 +209,8 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                         withTimeoutOrNull(fetchTimeout) {
                             WebService.fetchWebPageContent(
                                 item = item,
-                                allowReaderFallback = !useFastMode,
-                                fastMode = useFastMode
+                                allowReaderFallback = !useFastWeb,
+                                fastMode = useFastWeb
                             )
                         }
                     } catch (ce: CancellationException) {
@@ -160,7 +224,7 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
                     val resolvedTier = SourceTrustClassifier.classify(resolvedUrl, item.sourceEngine)
                     val body = fetched?.extractedText?.trim().orEmpty()
                     val usableContent = if (body.length >= 100) {
-                        body.take(1_600)
+                        body.take(contentLimitChars)
                     } else {
                         item.snippet.ifBlank { resolvedTitle }
                     }
@@ -201,8 +265,9 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
 
         val groundedSystemPrompt = PromptSafety.hardenSystemPrompt(
             """
-            You are an expert Google Gemini research & conversation assistant with access to live web sources.
+            You are an expert NotebookLM-caliber research & conversation assistant with access to live web sources.
             Always reply in ${settings.appLanguage.aiLanguageName}.
+            Style: ${persona.promptDirective}
             Rules:
             - Synthesize clear, direct, factual Markdown answers grounded in the numbered live web sources below.
             - Cite sources inline right after factual claims using bracket notation like [1] or [2][3].
@@ -220,11 +285,91 @@ class AiChatBotService(private val aiClient: MultiProviderAiClient) {
             systemPrompt = groundedSystemPrompt,
             history = priorHistory,
             userMessage = effectiveUserMessage,
-            maxOutputTokens = 2048,
+            maxOutputTokens = 4096,
+            ultraFast = false,
             onStreamDelta = onStreamDelta
         )
 
+        onMetaReady(if (chatSpeedMode == ChatSpeedMode.DEEP) "DEEP" else "WEB", (System.currentTimeMillis() - startedMs).coerceAtLeast(1L))
         reply to sourceRefs
+    }
+
+    companion object {
+        private val REALTIME_ASCII_WORD_REGEX = Regex(
+            "\\b(today|latest|recent|news|current|now|price|prices|cost|stock|weather|score|match|election|release|version|ceo|president|winner|2025|2026|2027|2028|search|source|sources|cite|citation|verify|research|paper|study|essay)\\b"
+        )
+        private val REALTIME_ARABIC_WORD_REGEX = Regex(
+            "(?<![\\p{L}])(?:ال|و)?(?:رئيس|وزير|إصدار|اصدار)(?![\\p{L}])"
+        )
+        private val REALTIME_PHRASE_MARKERS = listOf(
+            "fact check", "compare in depth", "full report", "http://", "https://", "www.",
+            "اليوم", "أحدث", "احدث", "آخر", "اخر", "أخبار", "اخبار", "سعر", "أسعار",
+            "طقس", "مباراة", "نتيجة", "نتائج", "ابحث", "مصادر", "مصدر", "توثيق", "تحقق",
+            "دراسة", "ورقة", "تقرير", "مقال", "مقارنة شاملة", "الحالي", "حالياً", "الآن",
+            "موعد", "الرابط", "رابط", "موقع", "لينك"
+        )
+
+        /**
+         * Classifies whether a user query can take the ultra-fast direct path (skipping web search
+         * and query rewriting) to minimize latency on quick, simple questions.
+         */
+        fun isQuickSimpleQuestion(message: String, attachmentContext: String = ""): Boolean {
+            if (attachmentContext.isNotBlank()) return false
+            val trimmed = message.trim()
+            if (trimmed.isEmpty()) return true
+            val lower = trimmed.lowercase()
+            if (REALTIME_ASCII_WORD_REGEX.containsMatchIn(lower)) return false
+            if (REALTIME_ARABIC_WORD_REGEX.containsMatchIn(lower)) return false
+            if (REALTIME_PHRASE_MARKERS.any { lower.contains(it) }) return false
+            val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (words.size <= 12 && trimmed.length <= 120) return true
+            if (Regex("^[0-9+\\-*/=()^.%\\s]+$").matches(trimmed)) return true
+            return false
+        }
+
+        fun suggestFollowUpPrompts(lastReply: String, isArabic: Boolean): List<String> {
+            val isLong = lastReply.length > 420
+            return if (isArabic) {
+                buildList {
+                    add("بسّط الإجابة بمثال سريع")
+                    if (isLong) add("لخّصها في 3 نقاط فقط") else add("اعطني تفاصيل أعمق")
+                    add("اختبر فهمي بسؤال سريع")
+                }
+            } else {
+                buildList {
+                    add("Explain simply with an example")
+                    if (isLong) add("Summarize in 3 bullets") else add("Go deeper with key details")
+                    add("Quiz me with a quick question")
+                }
+            }
+        }
+    }
+
+    private suspend fun rewriteSearchQueryWithAi(
+        message: String,
+        history: List<Pair<Boolean, String>>,
+        settings: ApiSettings
+    ): String? = try {
+        withTimeoutOrNull(2_800L) {
+            val contextHint = history.takeLast(4).joinToString("\n") { (isUser, txt) ->
+                (if (isUser) "User: " else "Assistant: ") + txt.take(140)
+            }
+            val rewritten = aiClient.generateText(
+                settings = settings,
+                systemPrompt = "Rewrite the user message into ONE concise web search query (4-9 keywords, no quotes, no explanation, preserve proper nouns/brands/URLs/Arabic or English language). Return ONLY the query.",
+                userPrompt = if (contextHint.isNotBlank()) "Context:\n$contextHint\n\nLatest question:\n$message" else message,
+                maxOutputTokens = 96
+            ).lineSequence().firstOrNull().orEmpty()
+                .replace(Regex("[\"'`]+"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(140)
+            rewritten.takeIf { it.length >= 3 }
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
     }
 
     private fun buildSearchQueryFromMessage(

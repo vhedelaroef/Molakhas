@@ -98,12 +98,22 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.AiChatBotService
 import com.example.data.local.AiChatSessionEntity
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AiChatSourceRef
+import com.example.data.model.ChatSpeedMode
+import com.example.data.model.NotebookPersona
 import com.example.data.model.SourceTrustTier
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.ResearchStrings
+import com.example.ui.theme.LuxuryTokens
+import com.example.ui.theme.NeonGlowBadge
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonGoldAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonVioletAccent
 import java.text.DateFormat
 import java.util.Date
 
@@ -140,6 +150,10 @@ fun AiChatBotSheet(
     onClearAttachment: () -> Unit = {},
     onOpenPrompts: () -> Unit = {},
     onOpenCitations: (List<AiChatSourceRef>) -> Unit = {},
+    chatSpeedMode: ChatSpeedMode = ChatSpeedMode.AUTO,
+    onChangeChatSpeedMode: (ChatSpeedMode) -> Unit = {},
+    notebookPersona: NotebookPersona = NotebookPersona.STANDARD,
+    onChangeNotebookPersona: (NotebookPersona) -> Unit = {},
     onDeepResearchTopic: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -305,15 +319,16 @@ fun AiChatBotSheet(
                     }
                 } else {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .padding(8.dp)
+                                .padding(9.dp)
                                 .size(20.dp)
                         )
                     }
@@ -482,7 +497,7 @@ fun AiChatBotSheet(
                             modifier = Modifier.testTag("ai_chatbot_web_search_toggle")
                         )
                     }
-                    if (webSearchEnabled) {
+                    if (webSearchEnabled && chatSpeedMode != ChatSpeedMode.FAST) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -506,6 +521,72 @@ fun AiChatBotSheet(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("ai_chatbot_verified_toggle")
+                            )
+                        }
+                    }
+
+                    // Smart Speed Router: Fast / Auto / Deep
+                    val isArabic = LocalAppLanguage.current.usesArabicUi
+                    val mintAccent = neonMintAccent()
+                    val cyanAccent = neonCyanAccent()
+                    val violetAccent = neonVioletAccent()
+                    val goldAccent = neonGoldAccent()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            Triple(ChatSpeedMode.FAST, if (isArabic) "⚡ سريع جداً" else "⚡ Fast", mintAccent),
+                            Triple(ChatSpeedMode.AUTO, if (isArabic) "🧠 تلقائي ذكي" else "🧠 Smart Auto", cyanAccent),
+                            Triple(ChatSpeedMode.DEEP, if (isArabic) "🔬 بحث عميق" else "🔬 Deep", violetAccent)
+                        ).forEach { (mode, label, accent) ->
+                            val isSelected = chatSpeedMode == mode
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onChangeChatSpeedMode(mode) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accent.copy(alpha = 0.20f),
+                                    selectedLabelColor = accent
+                                ),
+                                modifier = Modifier.testTag("ai_chat_speed_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    // NotebookLM Persona quick pills
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NotebookPersona.entries.forEach { persona ->
+                            val isSelected = notebookPersona == persona
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onChangeNotebookPersona(persona) },
+                                label = {
+                                    Text(
+                                        text = if (isArabic) persona.labelAr else persona.labelEn,
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = goldAccent.copy(alpha = 0.18f),
+                                    selectedLabelColor = goldAccent
+                                )
                             )
                         }
                     }
@@ -604,6 +685,7 @@ fun AiChatBotSheet(
                                 onRegenerate = onRegenerateLast,
                                 onShorter = { onSend(strings.aiChat.shorterPrompt) },
                                 onExpand = { onSend(strings.aiChat.expandPrompt) },
+                                onFollowUp = { prompt -> onSend(prompt) },
                                 onOpenSource = { src ->
                                     runCatching {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.url)))
@@ -1031,11 +1113,13 @@ private fun AiChatBubble(
     onRegenerate: () -> Unit = {},
     onShorter: () -> Unit = {},
     onExpand: () -> Unit = {},
+    onFollowUp: (String) -> Unit = {},
     onOpenSource: (AiChatSourceRef) -> Unit,
     onOpenCitations: () -> Unit = {},
     onDeepResearch: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = LocalAppLanguage.current.usesArabicUi
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
@@ -1181,6 +1265,31 @@ private fun AiChatBubble(
                         }
                     }
 
+                    // Mode & response speed badge
+                    if (!message.isUser && !message.isError && (message.modeTag.isNotBlank() || message.responseTimeMs > 0L)) {
+                        val badgeAccent = when (message.modeTag) {
+                            "FAST", "CACHE" -> neonMintAccent()
+                            "WEB" -> neonCyanAccent()
+                            "DEEP" -> neonVioletAccent()
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        val timeLabel = if (message.responseTimeMs > 0L) {
+                            if (message.responseTimeMs < 1000L) "${message.responseTimeMs}ms"
+                            else String.format(java.util.Locale.US, "%.1fs", message.responseTimeMs / 1000f)
+                        } else ""
+                        val modeLabel = when (message.modeTag) {
+                            "CACHE" -> if (isArabic) "💾 فوري من الذاكرة" else "💾 Cached"
+                            "FAST" -> if (isArabic) "⚡ وضع سريع" else "⚡ Fast"
+                            "WEB" -> if (isArabic) "🌐 بحث حي" else "🌐 Web"
+                            "DEEP" -> if (isArabic) "🔬 بحث عميق" else "🔬 Deep"
+                            else -> if (isArabic) "✨ ذكي" else "✨ Smart"
+                        }
+                        NeonGlowBadge(
+                            label = if (timeLabel.isNotBlank()) "$modeLabel · $timeLabel" else modeLabel,
+                            accent = badgeAccent
+                        )
+                    }
+
                     if (showQuickActions) {
                         Row(
                             modifier = Modifier
@@ -1215,6 +1324,29 @@ private fun AiChatBubble(
                                     .heightIn(min = 48.dp)
                                     .testTag("ai_chatbot_expand_button")
                             )
+                        }
+
+                        val followUps = remember(message.text, isArabic) {
+                            AiChatBotService.suggestFollowUpPrompts(message.text, isArabic)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            followUps.forEach { prompt ->
+                                SuggestionChip(
+                                    onClick = { onFollowUp(prompt) },
+                                    label = {
+                                        Text(
+                                            text = prompt,
+                                            maxLines = 1,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }

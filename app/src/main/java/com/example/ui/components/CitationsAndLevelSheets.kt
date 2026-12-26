@@ -190,9 +190,8 @@ fun RewriteLevelSheet(
                     !errorMessage.isNullOrBlank() -> Box(modifier = Modifier.padding(18.dp)) {
                         Text(errorMessage, color = MaterialTheme.colorScheme.error)
                     }
-                    rewrittenMarkdown.isNotBlank() -> Text(
-                        text = rewrittenMarkdown,
-                        style = MaterialTheme.typography.bodyMedium,
+                    rewrittenMarkdown.isNotBlank() -> MarkdownView(
+                        markdown = rewrittenMarkdown,
                         modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp)
                     )
                     else -> Box(modifier = Modifier.padding(18.dp)) {

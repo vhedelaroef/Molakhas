@@ -83,6 +83,20 @@ open class MultiProviderAiClient(
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    // Reusable client for large media uploads via Gemini Files API (avoids thread-pool leaks per call)
+    private val filesUploadClient by lazy {
+        httpClientOverride ?: OkHttpClient.Builder()
+            .connectionPool(sharedPool)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun JSONObject.optNonNullString(key: String, fallback: String = ""): String =
+        if (isNull(key)) fallback else optString(key, fallback)
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private fun ensureNetworkAvailable() {
@@ -154,31 +168,28 @@ open class MultiProviderAiClient(
                 onStreamDelta = onStreamDelta
             )
         }
-        if (!settings.hasValidKeyOrLocal) {
-            throw AiApiException(
-                "لم يتم ضبط مفتاح API للمزود ${settings.activeProvider.displayNameAr}. أضف مفتاحك في الإعدادات لإكمال الطلب.",
-                isQuotaOrAuth = true
-            )
-        }
-        when (settings.activeProvider) {
-            AiProviderType.BUILT_IN_GEMINI -> firebaseAi.generateText(
-                systemPrompt,
-                userPrompt,
-                maxOutputTokens,
-                onStreamDelta
-            )
-            AiProviderType.GEMINI -> {
-                val reply = callGemini(settings, systemPrompt, userPrompt, null, maxOutputTokens)
-                onStreamDelta(reply)
-                reply
+        return@withContext runWithOptionalAutoFallback(settings) { activeSettings ->
+            if (!activeSettings.hasValidKeyOrLocal) {
+                throw AiApiException(
+                    "لم يتم ضبط مفتاح API للمزود ${activeSettings.activeProvider.displayNameAr}. أضف مفتاحك في الإعدادات لإكمال الطلب.",
+                    isQuotaOrAuth = true
+                )
             }
-            AiProviderType.OPENROUTER,
-            AiProviderType.DEEPSEEK,
-            AiProviderType.CUSTOM -> {
-                val reply = callOpenAiCompatible(settings, systemPrompt, userPrompt, null, maxOutputTokens)
-                onStreamDelta(reply)
-                reply
+            val reply = when (activeSettings.activeProvider) {
+                AiProviderType.BUILT_IN_GEMINI -> firebaseAi.generateText(
+                    systemPrompt,
+                    userPrompt,
+                    maxOutputTokens,
+                    onStreamDelta
+                )
+                AiProviderType.GEMINI -> callGemini(activeSettings, systemPrompt, userPrompt, null, maxOutputTokens)
+                AiProviderType.CLAUDE -> callClaude(activeSettings, systemPrompt, userPrompt, null, maxOutputTokens)
+                else -> callOpenAiCompatible(activeSettings, systemPrompt, userPrompt, null, maxOutputTokens)
             }
+            if (activeSettings.activeProvider != AiProviderType.BUILT_IN_GEMINI) {
+                onStreamDelta(reply)
+            }
+            reply
         }
     }
 
@@ -188,6 +199,7 @@ open class MultiProviderAiClient(
         history: List<Pair<Boolean, String>>,
         userMessage: String,
         maxOutputTokens: Int = 4096,
+        ultraFast: Boolean = false,
         onStreamDelta: (String) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         ensureNetworkAvailable()
@@ -197,32 +209,86 @@ open class MultiProviderAiClient(
                 history = history,
                 userMessage = userMessage,
                 maxOutputTokens = maxOutputTokens,
+                ultraFast = ultraFast,
                 onStreamDelta = onStreamDelta
             )
         }
-        if (!settings.hasValidKeyOrLocal) {
-            throw AiApiException(
-                "لم يتم ضبط مفتاح API للمزود ${settings.activeProvider.displayNameAr}. أضف مفتاحك في الإعدادات لإكمال المحادثة.",
-                isQuotaOrAuth = true
+        return@withContext runWithOptionalAutoFallback(settings) { activeSettings ->
+            if (!activeSettings.hasValidKeyOrLocal) {
+                throw AiApiException(
+                    "لم يتم ضبط مفتاح API للمزود ${activeSettings.activeProvider.displayNameAr}. أضف مفتاحك في الإعدادات لإكمال المحادثة.",
+                    isQuotaOrAuth = true
+                )
+            }
+            val reply = when (activeSettings.activeProvider) {
+                AiProviderType.BUILT_IN_GEMINI -> firebaseAi.chatWithContext(
+                    systemPrompt,
+                    history,
+                    userMessage,
+                    maxOutputTokens,
+                    ultraFast,
+                    onStreamDelta
+                )
+                AiProviderType.GEMINI -> callGeminiChat(activeSettings, systemPrompt, history, userMessage, maxOutputTokens)
+                AiProviderType.CLAUDE -> callClaudeChat(activeSettings, systemPrompt, history, userMessage, maxOutputTokens)
+                else -> callOpenAiCompatibleChat(activeSettings, systemPrompt, history, userMessage, maxOutputTokens)
+            }
+            if (activeSettings.activeProvider != AiProviderType.BUILT_IN_GEMINI) {
+                onStreamDelta(reply)
+            }
+            reply
+        }
+    }
+
+    private suspend fun runWithOptionalAutoFallback(
+        settings: ApiSettings,
+        block: suspend (ApiSettings) -> String
+    ): String {
+        val candidates = if (!settings.autoFallbackEnabled || settings.activeProvider == AiProviderType.BUILT_IN_GEMINI) {
+            listOf(settings.activeProvider)
+        } else {
+            val priority = listOf(
+                AiProviderType.GROQ,
+                AiProviderType.OPENROUTER,
+                AiProviderType.GEMINI,
+                AiProviderType.OPENAI,
+                AiProviderType.CLAUDE,
+                AiProviderType.DEEPSEEK,
+                AiProviderType.MISTRAL,
+                AiProviderType.XAI,
+                AiProviderType.PERPLEXITY,
+                AiProviderType.CUSTOM
             )
+            buildList {
+                add(settings.activeProvider)
+                priority.forEach { candidate ->
+                    if (candidate == settings.activeProvider) return@forEach
+                    val cfg = settings.configs[candidate]
+                    // Only fall back to external providers that require and have an API key;
+                    // BUILT_IN_GEMINI and local OLLAMA stay isolated unless explicitly selected.
+                    val configured = candidate.requiresApiKey && cfg?.apiKey?.isNotBlank() == true
+                    if (configured) add(candidate)
+                }
+            }
         }
-        val reply = when (settings.activeProvider) {
-            AiProviderType.BUILT_IN_GEMINI -> firebaseAi.chatWithContext(
-                systemPrompt,
-                history,
-                userMessage,
-                maxOutputTokens,
-                onStreamDelta
-            )
-            AiProviderType.GEMINI -> callGeminiChat(settings, systemPrompt, history, userMessage, maxOutputTokens)
-            AiProviderType.OPENROUTER,
-            AiProviderType.DEEPSEEK,
-            AiProviderType.CUSTOM -> callOpenAiCompatibleChat(settings, systemPrompt, history, userMessage, maxOutputTokens)
+
+        var lastError: AiApiException? = null
+        for ((index, provider) in candidates.withIndex()) {
+            val attemptSettings = if (provider == settings.activeProvider) {
+                settings
+            } else {
+                settings.copy(activeProvider = provider)
+            }
+            try {
+                return block(attemptSettings)
+            } catch (e: AiApiException) {
+                lastError = e
+                val canRetryNext = index < candidates.lastIndex &&
+                    (e.isRateLimit || e.isQuotaOrAuth || e.httpCode == 408 || (e.httpCode ?: 0) >= 500)
+                if (!canRetryNext) throw e
+            }
         }
-        if (settings.activeProvider != AiProviderType.BUILT_IN_GEMINI) {
-            onStreamDelta(reply)
-        }
-        reply
+        throw lastError ?: AiApiException("تعذر الاتصال بجميع مزوّدي الذكاء الاصطناعي المهيّأين.")
     }
 
     suspend fun extractTextFromImage(
@@ -249,6 +315,7 @@ open class MultiProviderAiClient(
         when (settings.activeProvider) {
             AiProviderType.BUILT_IN_GEMINI -> firebaseAi.extractTextFromImage(jpegBytes)
             AiProviderType.GEMINI -> callGemini(settings, sys, usr, jpegBytes, 8192)
+            AiProviderType.CLAUDE -> callClaude(settings, sys, usr, jpegBytes, 8192)
             else -> callOpenAiCompatible(settings, sys, usr, jpegBytes, 8192)
         }
     }
@@ -351,9 +418,7 @@ open class MultiProviderAiClient(
                 }
                 return@withContext callGeminiMedia(settings, sys, usr, audioBytes, mimeType, null, 16384)
             }
-            AiProviderType.OPENROUTER,
-            AiProviderType.DEEPSEEK,
-            AiProviderType.CUSTOM -> {
+            else -> {
                 throw AiApiException(
                     "تفريغ صوت الفيديو تلقائياً متاح حصرياً عند اختيار «Gemini المدمج» أو «Gemini API (مفتاح خاص)» في الإعدادات.",
                     isQuotaOrAuth = true
@@ -370,18 +435,12 @@ open class MultiProviderAiClient(
         usr: String,
         onStatus: (String) -> Unit
     ): String {
-        val uploadClient = OkHttpClient.Builder()
-            .connectionPool(sharedPool)
-            .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(180, TimeUnit.SECONDS)
-            .writeTimeout(180, TimeUnit.SECONDS)
-            .build()
+        val uploadClient = filesUploadClient
 
         val apiKey = settings.effectiveApiKey
         val hostBase = settings.effectiveBaseUrl
-            .replace("/v1beta", "")
-            .replace("/v1", "")
+            .trimEnd('/')
+            .replace(Regex("/v\\d+(?:beta\\d*|alpha\\d*)?/?$"), "")
             .trimEnd('/')
             .ifEmpty { "https://generativelanguage.googleapis.com" }
 
@@ -427,9 +486,9 @@ open class MultiProviderAiClient(
                 ?: throw AiApiException("استجابة غير مكتملة من Gemini Files API.")
         }
 
-        val fileUri = fileObj.optString("uri").trim()
-        val resourceName = fileObj.optString("name").trim()
-        var state = fileObj.optString("state").trim()
+        val fileUri = fileObj.optNonNullString("uri").trim()
+        val resourceName = fileObj.optNonNullString("name").trim()
+        var state = fileObj.optNonNullString("state").trim()
 
         if (fileUri.isBlank()) {
             throw AiApiException("لم يُرجع Gemini Files API معرف الملف.")
@@ -448,7 +507,7 @@ open class MultiProviderAiClient(
                     .build()
                 state = runCatching {
                     uploadClient.newCall(pollReq).execute().use { r ->
-                        if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()).optString("state") else state
+                        if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()).optNonNullString("state", state) else state
                     }
                 }.getOrDefault(state)
                 polls++
@@ -505,9 +564,7 @@ open class MultiProviderAiClient(
                 }
                 return@withContext callGeminiMedia(settings, sys, usr, null, "video/mp4", youtubeUrl, 16384)
             }
-            AiProviderType.OPENROUTER,
-            AiProviderType.DEEPSEEK,
-            AiProviderType.CUSTOM -> {
+            else -> {
                 throw AiApiException(
                     "استخراج نص فيديو يوتيوب تلقائياً متاح حصرياً عند اختيار «Gemini المدمج» أو «Gemini API (مفتاح خاص)» في الإعدادات.",
                     isQuotaOrAuth = true
@@ -817,14 +874,138 @@ open class MultiProviderAiClient(
                 throw AiApiException("استجابة فارغة من الخادم (${settings.effectiveModel}).")
             }
             val msgObj = choices.getJSONObject(0).optJSONObject("message")
-            val content = msgObj?.optString("content", "").orEmpty().trim()
-            if (content.isEmpty()) {
-                val reasoning = msgObj?.optString("reasoning_content", "").orEmpty().trim()
-                if (reasoning.isNotEmpty()) return@executeRequest reasoning
-                throw AiApiException("لم يُعد الموديل نصاً في حقل الاستجابة.")
+            val content = msgObj?.optNonNullString("content", "").orEmpty().trim()
+            val text = if (content.isNotEmpty()) {
+                content
+            } else {
+                msgObj?.optNonNullString("reasoning_content", "").orEmpty().trim().ifEmpty {
+                    throw AiApiException("لم يُعد الموديل نصاً في حقل الاستجابة.")
+                }
             }
-            content
+            appendPerplexityCitationsIfPresent(root, text)
         }
+    }
+
+    private fun callClaude(
+        settings: ApiSettings,
+        systemPrompt: String,
+        userPrompt: String,
+        jpegBytes: ByteArray?,
+        maxOutputTokens: Int
+    ): String {
+        val base = settings.effectiveBaseUrl.trimEnd('/')
+        val url = if (base.endsWith("/messages")) base else "$base/messages"
+        val userContent = if (jpegBytes != null) {
+            val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "image")
+                        .put(
+                            "source",
+                            JSONObject()
+                                .put("type", "base64")
+                                .put("media_type", "image/jpeg")
+                                .put("data", b64)
+                        )
+                )
+                .put(JSONObject().put("type", "text").put("text", userPrompt))
+        } else {
+            userPrompt
+        }
+        val payload = JSONObject().apply {
+            put("model", settings.effectiveModel)
+            put("max_tokens", maxOutputTokens.coerceIn(256, 8192))
+            if (systemPrompt.isNotBlank()) put("system", systemPrompt)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", userContent)))
+        }
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", settings.effectiveApiKey)
+            .addHeader("anthropic-version", "2023-06-01")
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        return executeRequest(req, settings.activeProvider) { bodyStr ->
+            parseClaudeResponse(bodyStr, settings.effectiveModel)
+        }
+    }
+
+    private fun callClaudeChat(
+        settings: ApiSettings,
+        systemPrompt: String,
+        history: List<Pair<Boolean, String>>,
+        userMessage: String,
+        maxOutputTokens: Int
+    ): String {
+        val base = settings.effectiveBaseUrl.trimEnd('/')
+        val url = if (base.endsWith("/messages")) base else "$base/messages"
+        val messages = JSONArray()
+        var lastRole = ""
+        history.filter { it.second.isNotBlank() }.takeLast(12).forEach { (isUser, text) ->
+            val role = if (isUser) "user" else "assistant"
+            // Anthropic Messages API requires alternating roles starting with user
+            if (messages.length() == 0 && role != "user") return@forEach
+            if (role == lastRole) return@forEach
+            messages.put(JSONObject().put("role", role).put("content", text.take(1200)))
+            lastRole = role
+        }
+        if (lastRole == "user") {
+            messages.put(JSONObject().put("role", "assistant").put("content", "…"))
+        }
+        messages.put(JSONObject().put("role", "user").put("content", userMessage))
+
+        val payload = JSONObject().apply {
+            put("model", settings.effectiveModel)
+            put("max_tokens", maxOutputTokens.coerceIn(256, 8192))
+            if (systemPrompt.isNotBlank()) put("system", systemPrompt)
+            put("messages", messages)
+        }
+        val req = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", settings.effectiveApiKey)
+            .addHeader("anthropic-version", "2023-06-01")
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        return executeRequest(req, settings.activeProvider, useChatClient = true) { bodyStr ->
+            parseClaudeResponse(bodyStr, settings.effectiveModel)
+        }
+    }
+
+    private fun parseClaudeResponse(bodyStr: String, model: String): String {
+        val root = JSONObject(bodyStr)
+        val contentArr = root.optJSONArray("content")
+            ?: throw AiApiException("استجابة فارغة من Claude ($model).")
+        val sb = StringBuilder()
+        for (i in 0 until contentArr.length()) {
+            val block = contentArr.optJSONObject(i) ?: continue
+            if (block.optString("type") == "text") {
+                sb.append(block.optNonNullString("text"))
+            }
+        }
+        return sb.toString().trim().ifEmpty {
+            throw AiApiException("لم يُعد Claude نصاً في الاستجابة ($model).")
+        }
+    }
+
+    private fun appendPerplexityCitationsIfPresent(root: JSONObject, text: String): String {
+        val citations = root.optJSONArray("citations") ?: return text
+        if (citations.length() == 0) return text
+        val alreadyHasRefs = text.contains("http://") || text.contains("https://")
+        if (alreadyHasRefs) return text
+        val refs = buildString {
+            appendLine()
+            appendLine()
+            appendLine("### المصادر")
+            for (i in 0 until citations.length().coerceAtMost(8)) {
+                val u = if (citations.isNull(i)) "" else citations.optString(i, "").trim()
+                if (u.startsWith("http")) {
+                    appendLine("- **[${i + 1}]** [$u]($u)")
+                }
+            }
+        }.trimEnd()
+        return if (refs.contains("](")) text + refs else text
     }
 
     private fun callGeminiChat(
@@ -919,8 +1100,8 @@ open class MultiProviderAiClient(
         if (systemPrompt.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         }
-        history.filter { it.second.isNotBlank() }.takeLast(8).forEach { (isUser, text) ->
-            messages.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text.take(900)))
+        history.filter { it.second.isNotBlank() }.takeLast(12).forEach { (isUser, text) ->
+            messages.put(JSONObject().put("role", if (isUser) "user" else "assistant").put("content", text.take(1200)))
         }
         messages.put(JSONObject().put("role", "user").put("content", userMessage))
 
@@ -951,13 +1132,15 @@ open class MultiProviderAiClient(
                 throw AiApiException("استجابة فارغة من الخادم (${settings.effectiveModel}).")
             }
             val msgObj = choices.getJSONObject(0).optJSONObject("message")
-            val content = msgObj?.optString("content", "").orEmpty().trim()
-            if (content.isEmpty()) {
-                val reasoning = msgObj?.optString("reasoning_content", "").orEmpty().trim()
-                if (reasoning.isNotEmpty()) return@executeRequest reasoning
-                throw AiApiException("لم يُعد الموديل نصاً في حقل الاستجابة.")
+            val content = msgObj?.optNonNullString("content", "").orEmpty().trim()
+            val text = if (content.isNotEmpty()) {
+                content
+            } else {
+                msgObj?.optNonNullString("reasoning_content", "").orEmpty().trim().ifEmpty {
+                    throw AiApiException("لم يُعد الموديل نصاً في حقل الاستجابة.")
+                }
             }
-            content
+            appendPerplexityCitationsIfPresent(root, text)
         }
     }
 
@@ -974,11 +1157,13 @@ open class MultiProviderAiClient(
             executeWithClient(primaryHttp, request, provider, parseSuccess)
         } catch (e: AiApiException) {
             throw e
+        } catch (e: SocketTimeoutException) {
+            val netHint = if (net.isVpnActive) " (ملاحظة: اتصال VPN نشط حالياً — جرّب إيقافه مؤقتاً)." else ""
+            throw AiApiException("انتهت مهلة انتظار الرد من الخادم$netHint. جرب تقليل حجم الجزء أو موديل أسرع.")
         } catch (e: Exception) {
             val shouldRetryHttp1 = e is SSLException ||
                 e is ProtocolException ||
-                e is EOFException ||
-                e is SocketTimeoutException
+                e is EOFException
             if (shouldRetryHttp1) {
                 try {
                     executeWithClient(fallbackHttp, request, provider, parseSuccess)

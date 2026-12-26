@@ -108,7 +108,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             )
             callWithRateLimitRetry(
                 settings = settings,
-                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction, outputMode, settings.appLanguage),
+                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction, outputMode, settings.appLanguage, settings.notebookPersona),
                 userPrompt = buildFinalPrompt(
                     title = document.title,
                     scopeLabel = scopeLabel,
@@ -145,9 +145,8 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             val totalChunks = selectedChunks.size
             val useParallel = settings.activeProvider == AiProviderType.BUILT_IN_GEMINI && settings.delayBetweenRequestsSec == 0
             val completedCount = AtomicInteger(0)
-            val orderedSummaries = arrayOfNulls<Pair<String, String>>(totalChunks)
 
-            if (useParallel) {
+            val partialSummaries: List<Pair<String, String>> = if (useParallel) {
                 val semaphore = Semaphore(permits = 3)
                 onProgress(
                     PipelineProgress(
@@ -175,7 +174,6 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                                     totalChunks = totalChunks,
                                     fraction = 0.15f + (completedCount.get().toFloat() / totalChunks.toFloat()) * 0.6f
                                 )
-                                orderedSummaries[idx] = chunk.title to summary
                                 val done = completedCount.incrementAndGet()
                                 onProgress(
                                     PipelineProgress(
@@ -187,11 +185,15 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                                         fraction = 0.15f + (done.toFloat() / totalChunks.toFloat()) * 0.6f
                                     )
                                 )
+                                idx to (chunk.title to summary)
                             }
                         }
                     }.awaitAll()
+                        .sortedBy { it.first }
+                        .map { it.second }
                 }
             } else {
+                val sequentialResults = mutableListOf<Pair<String, String>>()
                 selectedChunks.forEachIndexed { idx, chunk ->
                     currentCoroutineContext().ensureActive()
                     val displayIdx = idx + 1
@@ -217,7 +219,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                         totalChunks = totalChunks,
                         fraction = fraction
                     )
-                    orderedSummaries[idx] = chunk.title to summary
+                    sequentialResults.add(chunk.title to summary)
 
                     if (idx < selectedChunks.lastIndex && settings.delayBetweenRequestsSec > 0) {
                         waitSeconds(settings.delayBetweenRequestsSec) { rem ->
@@ -236,11 +238,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
                         }
                     }
                 }
-            }
-
-            val partialSummaries = orderedSummaries.indices.map { idx ->
-                orderedSummaries[idx]
-                    ?: throw AiApiException("Missing summary output for chunk ${idx + 1} of $totalChunks.")
+                sequentialResults
             }
 
             // REDUCE PHASE: Merge summaries with live streaming preview
@@ -308,7 +306,7 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
             val combinedText = currentBatch.joinToString("\n\n---\n\n")
             callWithRateLimitRetry(
                 settings = settings,
-                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction, outputMode, settings.appLanguage),
+                systemPrompt = buildSystemPrompt(style, length, customInstructions, targetSizeUnit, targetSizeInstruction, outputMode, settings.appLanguage, settings.notebookPersona),
                 userPrompt = buildFinalPrompt(
                     title = document.title,
                     scopeLabel = scopeLabel,
@@ -789,7 +787,8 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         targetSizeUnit: TargetSizeUnit,
         targetSizeInstruction: String?,
         outputMode: OutputMode,
-        outputLanguage: com.example.data.model.AppLanguage
+        outputLanguage: com.example.data.model.AppLanguage,
+        persona: com.example.data.model.NotebookPersona = com.example.data.model.NotebookPersona.STANDARD
     ): String {
         val styleRule = when (style) {
             SummaryStyle.BULLET_POINTS ->
@@ -813,7 +812,13 @@ class MapReduceSummarizer(private val client: MultiProviderAiClient) {
         }
         val safeExtra = PromptSafety.sanitizeDelimiterTags(customInstructions.trim())
         val extra = if (safeExtra.isNotBlank()) "\nUser extra instructions: $safeExtra" else ""
-        val languageRule = "CRITICAL OUTPUT LANGUAGE RULE: Write the ENTIRE final output strictly in ${outputLanguage.aiLanguageName} (${outputLanguage.nativeName}), including all headings, bullets, labels, and Q&A markers, regardless of the source text language."
+        val ancientNote = if (outputLanguage.isAncient) {
+            "\nHistorical register note: Use authentic ${outputLanguage.aiLanguageName} (${outputLanguage.eraLabel}) phrasing, morphology, and script/transliteration conventions."
+        } else ""
+        val personaRule = if (persona != com.example.data.model.NotebookPersona.STANDARD) {
+            "\nTone / Persona directive: ${persona.promptDirective}"
+        } else ""
+        val languageRule = "CRITICAL OUTPUT LANGUAGE RULE: Write the ENTIRE final output strictly in ${outputLanguage.aiLanguageName} (${outputLanguage.nativeName}), including all headings, bullets, labels, and Q&A markers, regardless of the source text language.$ancientNote$personaRule"
         val roleLine = when (outputMode) {
             OutputMode.EXPAND -> "You are an expert educator, analyst, and long-form writer. Your job is to EXPAND and DEEPEN the provided material inside <${PromptSafety.DATA_TAG}> into a richer, clearer, longer work (e.g., expanding 3000 source words into 6000 well-structured words when requested)."
             OutputMode.BALANCED -> "You are an expert comprehensive analyst who preserves all key ideas, sub-points, nuances, and examples from <${PromptSafety.DATA_TAG}>."

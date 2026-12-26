@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Newspaper
@@ -76,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -96,6 +98,13 @@ import com.example.data.web.WebPageItem
 import com.example.data.web.WebService
 import com.example.ui.components.CompactOutputConfiguratorCard
 import com.example.ui.components.PipelineProgressCard
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.theme.LuxuryTokens
+import com.example.ui.theme.NeonGlowBadge
+import com.example.ui.theme.NeonLiveDot
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonVioletAccent
 import com.example.ui.components.SearchPaginationBar
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.i18n.ResearchStrings
@@ -148,9 +157,14 @@ fun WebScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    val cyanAccent = neonCyanAccent()
+    val mintAccent = neonMintAccent()
+    val violetAccent = neonVioletAccent()
     val context = LocalContext.current
     var inputMode by rememberSaveable { mutableIntStateOf(0) } // 0 = search, 1 = links, 2 = deep research
     var selectedTrustFilter by rememberSaveable { mutableStateOf<SourceTrustTier?>(null) }
+    var sortMode by rememberSaveable { mutableIntStateOf(0) } // 0 = trust grouped, 1 = search order, 2 = richest snippet
 
     val orderedTiers = remember {
         listOf(
@@ -168,6 +182,14 @@ fun WebScreen(
         orderedTiers.mapNotNull { tier ->
             val list = byTier[tier]
             if (list.isNullOrEmpty()) null else tier to list
+        }
+    }
+
+    val filteredFlatResults = remember(searchResults, selectedTrustFilter, sortMode) {
+        val base = if (selectedTrustFilter == null) searchResults else searchResults.filter { it.trustTier == selectedTrustFilter }
+        when (sortMode) {
+            2 -> base.sortedByDescending { it.snippet.length }
+            else -> base
         }
     }
 
@@ -192,15 +214,16 @@ fun WebScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Public,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier
-                                    .padding(8.dp)
+                                    .padding(10.dp)
                                     .size(22.dp)
                             )
                         }
@@ -438,30 +461,53 @@ fun WebScreen(
                                 }
                             }
 
-                            Button(
-                                onClick = {
-                                    if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
-                                    else onSummarizeWeb()
-                                },
-                                enabled = !isBusy,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 52.dp)
-                                    .testTag("summarize_web_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LuxuryTokens.neonCtaBrush)
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.summarizeWebCta(webQueue.size),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Button(
+                                    onClick = {
+                                        if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
+                                        else onSummarizeWeb()
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("summarize_web_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.Transparent,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledContainerColor = Color.Transparent,
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                ) {
+                                    val webCtaText = when (outputMode) {
+                                        OutputMode.EXPAND -> if (isArabic) {
+                                            if (webQueue.size == 1) "توسيع الموقع المحدد" else "توسيع ${webQueue.size} مواقع معاً"
+                                        } else {
+                                            if (webQueue.size == 1) "Expand Selected Page" else "Expand ${webQueue.size} Pages Together"
+                                        }
+                                        OutputMode.BALANCED -> if (isArabic) {
+                                            if (webQueue.size == 1) "تحليل شامل للموقع المحدد" else "تحليل شامل لـ ${webQueue.size} مواقع"
+                                        } else {
+                                            if (webQueue.size == 1) "Analyze Selected Page" else "Analyze ${webQueue.size} Pages Together"
+                                        }
+                                        OutputMode.SUMMARIZE -> strings.summarizeWebCta(webQueue.size)
+                                    }
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = webCtaText,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -521,6 +567,40 @@ fun WebScreen(
                     }
                 }
 
+                // Smart quick-research topic chips
+                item(key = "web_quick_topics") {
+                    val quickTopics = remember(isArabic) {
+                        if (isArabic) {
+                            listOf("أحدث أبحاث الذكاء الاصطناعي", "تاريخ الحضارات القديمة", "مقارنة علمية", "الاقتصاد العالمي", "مقالات طبية موثقة")
+                        } else {
+                            listOf("Latest AI research", "Ancient history review", "Peer-reviewed science", "Global economics", "Medical overview")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        quickTopics.forEach { topic ->
+                            FilterChip(
+                                selected = searchQuery.trim().equals(topic, ignoreCase = true),
+                                onClick = {
+                                    onSearchQueryChange(topic)
+                                    onSearch()
+                                },
+                                label = { Text(topic, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = cyanAccent.copy(alpha = 0.18f),
+                                    selectedLabelColor = cyanAccent
+                                ),
+                                modifier = Modifier.height(36.dp)
+                            )
+                        }
+                    }
+                }
+
                 if (isSearching) {
                     item {
                         Box(
@@ -575,6 +655,58 @@ fun WebScreen(
                 } else {
                     item(key = "web_trust_filter_bar") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    NeonLiveDot(color = mintAccent)
+                                    NeonGlowBadge(
+                                        label = if (isArabic) "${filteredFlatResults.size} مصدر" else "${filteredFlatResults.size} sources",
+                                        accent = cyanAccent
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        filteredFlatResults.take(6).forEach { page ->
+                                            if (page.url !in queuedUrls) onToggleInQueue(page)
+                                        }
+                                    },
+                                    enabled = !isBusy && filteredFlatResults.any { it.url !in queuedUrls }
+                                ) {
+                                    Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isArabic) "إضافة أول 6" else "Queue top 6", maxLines = 1)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    0 to if (isArabic) "مرتب بالثقة" else "By trust",
+                                    1 to if (isArabic) "ترتيب البحث" else "Search order",
+                                    2 to if (isArabic) "الأغنى نصاً" else "Richest text"
+                                ).forEach { (id, label) ->
+                                    FilterChip(
+                                        selected = sortMode == id,
+                                        onClick = { sortMode = id },
+                                        label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = violetAccent.copy(alpha = 0.20f),
+                                            selectedLabelColor = violetAccent
+                                        ),
+                                        modifier = Modifier.height(36.dp)
+                                    )
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -644,21 +776,40 @@ fun WebScreen(
                         }
                     }
 
-                    val visibleGroups = if (selectedTrustFilter == null) {
-                        groupedResults
-                    } else {
-                        groupedResults.filter { it.first == selectedTrustFilter }
-                    }
-
-                    visibleGroups.forEach { (tier, tierPages) ->
-                        item(key = "trust_header_${tier.name}") {
-                            TrustTierGroupHeader(
-                                tier = tier,
-                                count = tierPages.size,
-                                researchStrings = strings.research
-                            )
+                    if (sortMode == 0) {
+                        val visibleGroups = if (selectedTrustFilter == null) {
+                            groupedResults
+                        } else {
+                            groupedResults.filter { it.first == selectedTrustFilter }
                         }
-                        items(tierPages, key = { it.url }) { page ->
+
+                        visibleGroups.forEach { (tier, tierPages) ->
+                            item(key = "trust_header_${tier.name}") {
+                                TrustTierGroupHeader(
+                                    tier = tier,
+                                    count = tierPages.size,
+                                    researchStrings = strings.research
+                                )
+                            }
+                            items(tierPages, key = { it.url }) { page ->
+                                val selected = page.url in queuedUrls
+                                WebResultCard(
+                                    page = page,
+                                    selected = selected,
+                                    openLabel = strings.openSite,
+                                    selectedLabel = strings.selected,
+                                    selectLabel = strings.select,
+                                    onToggle = { onToggleInQueue(page) },
+                                    onOpenExternal = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page.url)))
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredFlatResults, key = { it.url }) { page ->
                             val selected = page.url in queuedUrls
                             WebResultCard(
                                 page = page,

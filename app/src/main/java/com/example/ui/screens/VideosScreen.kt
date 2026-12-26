@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,6 +97,13 @@ import com.example.data.video.VideoItem
 import com.example.data.video.VideoPlatform
 import com.example.data.video.VideoService
 import com.example.ui.components.CompactOutputConfiguratorCard
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.theme.LuxuryTokens
+import com.example.ui.theme.NeonGlowBadge
+import com.example.ui.theme.NeonLiveDot
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonVioletAccent
 import com.example.ui.components.PipelineProgressCard
 import com.example.ui.components.SearchPaginationBar
 import com.example.ui.i18n.LocalAppStrings
@@ -150,8 +158,26 @@ fun VideosScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = LocalAppLanguage.current.usesArabicUi
+    val cyanAccent = neonCyanAccent()
+    val mintAccent = neonMintAccent()
+    val violetAccent = neonVioletAccent()
     val context = LocalContext.current
     var inputMode by remember { mutableIntStateOf(0) } // 0 = search, 1 = links
+    var durationFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Short<=10m, 2=Mid 10-30m, 3=Long>30m
+
+    val filteredResults = remember(searchResults, durationFilter) {
+        if (durationFilter == 0) searchResults
+        else searchResults.filter { item ->
+            val sec = parseVideoDurationSeconds(item.duration) ?: return@filter false
+            when (durationFilter) {
+                1 -> sec <= 600
+                2 -> sec in 601..1800
+                3 -> sec > 1800
+                else -> true
+            }
+        }
+    }
 
     val queuedKeys = remember(videoQueue) {
         videoQueue.map { "${it.platform.name}:${it.id}" }.toSet()
@@ -170,15 +196,16 @@ fun VideosScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.VideoLibrary,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
-                                    .padding(8.dp)
+                                    .padding(10.dp)
                                     .size(22.dp)
                             )
                         }
@@ -474,30 +501,53 @@ fun VideosScreen(
                                 }
                             }
 
-                            Button(
-                                onClick = {
-                                    if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
-                                    else onSummarizeVideos()
-                                },
-                                enabled = !isBusy,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 52.dp)
-                                    .testTag("summarize_videos_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(LuxuryTokens.neonCtaBrush)
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.summarizeVideosCta(videoQueue.size),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Button(
+                                    onClick = {
+                                        if (!settings.hasValidKeyOrLocal) onOpenSettingsSheet()
+                                        else onSummarizeVideos()
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("summarize_videos_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.Transparent,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledContainerColor = Color.Transparent,
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                ) {
+                                    val videoCtaText = when (outputMode) {
+                                        OutputMode.EXPAND -> if (isArabic) {
+                                            if (videoQueue.size == 1) "توسيع الفيديو المحدد" else "توسيع ${videoQueue.size} فيديوهات معاً"
+                                        } else {
+                                            if (videoQueue.size == 1) "Expand Selected Video" else "Expand ${videoQueue.size} Videos Together"
+                                        }
+                                        OutputMode.BALANCED -> if (isArabic) {
+                                            if (videoQueue.size == 1) "تحليل شامل للفيديو المحدد" else "تحليل شامل لـ ${videoQueue.size} فيديوهات"
+                                        } else {
+                                            if (videoQueue.size == 1) "Analyze Selected Video" else "Analyze ${videoQueue.size} Videos Together"
+                                        }
+                                        OutputMode.SUMMARIZE -> strings.summarizeVideosCta(videoQueue.size)
+                                    }
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = videoCtaText,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -566,6 +616,40 @@ fun VideosScreen(
                     }
                 }
 
+                // Smart quick-discovery topic chips
+                item(key = "video_quick_topics") {
+                    val quickTopics = remember(isArabic) {
+                        if (isArabic) {
+                            listOf("شرح الذكاء الاصطناعي", "محاضرة تاريخ", "بودكاست تطوير الذات", "ملخص كتاب", "دورة برمجة")
+                        } else {
+                            listOf("AI explained", "History lecture", "Deep dive podcast", "Book summary", "Coding tutorial")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        quickTopics.forEach { topic ->
+                            FilterChip(
+                                selected = searchQuery.trim().equals(topic, ignoreCase = true),
+                                onClick = {
+                                    onSearchQueryChange(topic)
+                                    onSearch()
+                                },
+                                label = { Text(topic, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = cyanAccent.copy(alpha = 0.18f),
+                                    selectedLabelColor = cyanAccent
+                                ),
+                                modifier = Modifier.height(36.dp)
+                            )
+                        }
+                    }
+                }
+
                 // Search results list (YouTube-style cards)
                 if (isSearching) {
                     item {
@@ -619,21 +703,99 @@ fun VideosScreen(
                         }
                     }
                 } else {
-                    items(searchResults, key = { "${it.platform.name}:${it.id}" }) { video ->
-                        val isSelected = "${video.platform.name}:${video.id}" in queuedKeys
-                        VideoResultCard(
-                            video = video,
-                            selected = isSelected,
-                            openLabel = strings.openExternal,
-                            selectedLabel = strings.selected,
-                            selectLabel = strings.select,
-                            onToggle = { onToggleVideoInQueue(video) },
-                            onOpenExternal = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.url)))
+                    item(key = "video_results_toolbar") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    NeonLiveDot(color = mintAccent)
+                                    NeonGlowBadge(
+                                        label = if (isArabic) "${filteredResults.size} / ${searchResults.size} فيديو" else "${filteredResults.size} / ${searchResults.size} videos",
+                                        accent = cyanAccent
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        filteredResults.take(5).forEach { v ->
+                                            val key = "${v.platform.name}:${v.id}"
+                                            if (key !in queuedKeys) onToggleVideoInQueue(v)
+                                        }
+                                    },
+                                    enabled = !isBusy && filteredResults.any { "${it.platform.name}:${it.id}" !in queuedKeys }
+                                ) {
+                                    Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isArabic) "إضافة أول 5" else "Queue top 5", maxLines = 1)
                                 }
                             }
-                        )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    0 to if (isArabic) "كل المدد" else "All lengths",
+                                    1 to if (isArabic) "قصير ≤10د" else "Short ≤10m",
+                                    2 to if (isArabic) "متوسط 10–30د" else "Mid 10–30m",
+                                    3 to if (isArabic) "طويل >30د" else "Long >30m"
+                                ).forEach { (id, label) ->
+                                    val sel = durationFilter == id
+                                    FilterChip(
+                                        selected = sel,
+                                        onClick = { durationFilter = id },
+                                        label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = violetAccent.copy(alpha = 0.20f),
+                                            selectedLabelColor = violetAccent
+                                        ),
+                                        modifier = Modifier.height(36.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (filteredResults.isEmpty()) {
+                        item(key = "video_duration_empty") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = if (isArabic) "لا توجد فيديوهات تطابق هذه المدة في الصفحة الحالية — اختر «كل المدد»." else "No videos match this duration filter on this page — choose \"All lengths\".",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredResults, key = { "${it.platform.name}:${it.id}" }) { video ->
+                            val isSelected = "${video.platform.name}:${video.id}" in queuedKeys
+                            VideoResultCard(
+                                video = video,
+                                selected = isSelected,
+                                openLabel = strings.openExternal,
+                                selectedLabel = strings.selected,
+                                selectLabel = strings.select,
+                                onToggle = { onToggleVideoInQueue(video) },
+                                onOpenExternal = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.url)))
+                                    }
+                                }
+                            )
+                        }
                     }
                     item {
                         SearchPaginationBar(
@@ -993,5 +1155,16 @@ private fun VideoTimeRangeCard(
                 }
             }
         }
+    }
+}
+
+internal fun parseVideoDurationSeconds(duration: String): Int? {
+    val clean = duration.trim()
+    if (clean.isEmpty()) return null
+    val parts = clean.split(":").mapNotNull { it.trim().toIntOrNull() }
+    return when (parts.size) {
+        2 -> parts[0] * 60 + parts[1]
+        3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+        else -> null
     }
 }

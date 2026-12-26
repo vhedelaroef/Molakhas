@@ -23,19 +23,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.TextFormat
+import androidx.compose.material.icons.rounded.Timeline
+import com.example.ui.components.StudyToolTab
+import com.example.ui.i18n.LocalAppLanguage
+import com.example.ui.theme.NeonStudioCard
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonGoldAccent
+import com.example.ui.theme.neonMintAccent
+import com.example.ui.theme.neonRoseAccent
+import com.example.ui.theme.neonVioletAccent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -100,7 +115,9 @@ fun ResultScreen(
     onResetFormat: () -> Unit,
     onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String, OutputMode) -> Unit,
     onOpenChat: () -> Unit,
+    onOpenTranscript: () -> Unit = {},
     onOpenStudyTools: () -> Unit = {},
+    onOpenStudyTool: (StudyToolTab) -> Unit = { onOpenStudyTools() },
     onOpenNotes: () -> Unit = {},
     onOpenSpeedReader: () -> Unit = {},
     onOpenRewriteLevel: () -> Unit = {},
@@ -148,10 +165,11 @@ fun ResultScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Sticky Top Header
+        // Sticky Top Header with luxury translucent tint & hairline gold-accent divider
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 0.dp
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+            tonalElevation = 0.dp,
+            shadowElevation = 4.dp
         ) {
             Row(
                 modifier = Modifier
@@ -436,6 +454,19 @@ fun ResultScreen(
                             }
 
                             OutlinedButton(
+                                onClick = onOpenTranscript,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_transcript_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary)
+                            ) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.extra.transcriptOpenBtn, color = MaterialTheme.colorScheme.tertiary)
+                            }
+
+                            OutlinedButton(
                                 onClick = onOpenNotes,
                                 modifier = Modifier
                                     .height(48.dp)
@@ -581,13 +612,117 @@ fun ResultScreen(
                     }
                 }
 
+                // NotebookLM-style AI Studio Launchpad
+                item(key = "notebook_studio_launchpad") {
+                    val isArabic = LocalAppLanguage.current.usesArabicUi
+                    val cyanAccent = neonCyanAccent()
+                    val violetAccent = neonVioletAccent()
+                    val mintAccent = neonMintAccent()
+                    val goldAccent = neonGoldAccent()
+                    val roseAccent = neonRoseAccent()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isArabic) "استوديو NotebookLM الذكي" else "NotebookLM AI Studio",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (isArabic) "10 أدوات فورية" else "10 Studio Tools",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            NeonStudioCard(
+                                title = if (isArabic) "بودكاست صوتي" else "Audio Overview",
+                                subtitle = if (isArabic) "حوار مذيعين" else "2-host podcast",
+                                icon = Icons.Rounded.Podcasts,
+                                accent = cyanAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.AUDIO_OVERVIEW) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "موجز تنفيذي" else "Briefing Doc",
+                                subtitle = if (isArabic) "أهم المحاور" else "Key themes",
+                                icon = Icons.Rounded.Description,
+                                accent = violetAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.BRIEFING_DOC) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "دليل دراسة" else "Study Guide",
+                                subtitle = if (isArabic) "مراجعة وإتقان" else "Q&A + checklist",
+                                icon = Icons.Rounded.School,
+                                accent = mintAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.STUDY_GUIDE) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "أسئلة شائعة" else "FAQ",
+                                subtitle = if (isArabic) "سؤال وجواب" else "Quick answers",
+                                icon = Icons.Rounded.HelpOutline,
+                                accent = goldAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.FAQ) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = if (isArabic) "الخط الزمني" else "Timeline",
+                                subtitle = if (isArabic) "المراحل والأحداث" else "Milestones",
+                                icon = Icons.Rounded.Timeline,
+                                accent = roseAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.TIMELINE) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = strings.studyFlashcardsTab,
+                                subtitle = if (isArabic) "حفظ وتكرار" else "Spaced recall",
+                                icon = Icons.Rounded.Style,
+                                accent = cyanAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.FLASHCARDS) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = strings.studyQuizTab,
+                                subtitle = if (isArabic) "اختبر نفسك" else "MCQ quiz",
+                                icon = Icons.Rounded.Quiz,
+                                accent = violetAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.QUIZ) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                            NeonStudioCard(
+                                title = strings.studyMindMapTab,
+                                subtitle = if (isArabic) "خريطة بصرية" else "Visual map",
+                                icon = Icons.Rounded.AccountTree,
+                                accent = mintAccent,
+                                onClick = { onOpenStudyTool(StudyToolTab.MIND_MAP) },
+                                modifier = Modifier.width(142.dp)
+                            )
+                        }
+                    }
+                }
+
                 // Formatted Markdown Reading Surface
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
                     ) {
                         MarkdownView(
                             markdown = result.markdownContent,
@@ -649,8 +784,13 @@ fun ResultScreen(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                val isSheetArabic = LocalAppLanguage.current.usesArabicUi
                 Text(
-                    strings.resummarizeSheetTitle,
+                    when (pickedMode) {
+                        OutputMode.EXPAND -> if (isSheetArabic) "إعادة التوسيع بنفس النطاق" else "Re-expand Same Scope"
+                        OutputMode.BALANCED -> if (isSheetArabic) "إعادة الإخراج الشامل بنفس النطاق" else "Re-run Balanced Output"
+                        OutputMode.SUMMARIZE -> strings.resummarizeSheetTitle
+                    },
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
@@ -704,7 +844,23 @@ fun ResultScreen(
                                 }
                                 pickedLength = len
                             },
-                            label = { Text(strings.lengthTitle(len)) },
+                            label = {
+                                Text(
+                                    when (pickedMode) {
+                                        OutputMode.EXPAND -> when (len) {
+                                            SummaryLength.SHORT -> if (isSheetArabic) "خفيف" else "Light"
+                                            SummaryLength.MEDIUM -> if (isSheetArabic) "موسّع" else "Extended"
+                                            SummaryLength.DETAILED -> if (isSheetArabic) "معمّق" else "Deep"
+                                        }
+                                        OutputMode.BALANCED -> when (len) {
+                                            SummaryLength.SHORT -> if (isSheetArabic) "مركّز" else "Focused"
+                                            SummaryLength.MEDIUM -> if (isSheetArabic) "متوازن" else "Balanced"
+                                            SummaryLength.DETAILED -> if (isSheetArabic) "كامل" else "Full"
+                                        }
+                                        OutputMode.SUMMARIZE -> strings.lengthTitle(len)
+                                    }
+                                )
+                            },
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -723,6 +879,7 @@ fun ResultScreen(
                         pickedUnit = newUnit
                     },
                     onValueChange = { pickedValue = it.filter(Char::isDigit).take(6) },
+                    outputMode = pickedMode,
                     tagPrefix = "sheet_target_size"
                 )
 
@@ -755,7 +912,14 @@ fun ResultScreen(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(strings.resummarizeNowBtn, fontWeight = FontWeight.Bold)
+                    Text(
+                        when (pickedMode) {
+                            OutputMode.EXPAND -> if (isSheetArabic) "إعادة التوسيع الآن" else "Re-expand Now"
+                            OutputMode.BALANCED -> if (isSheetArabic) "إعادة الإخراج الشامل" else "Re-run Balanced"
+                            OutputMode.SUMMARIZE -> strings.resummarizeNowBtn
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

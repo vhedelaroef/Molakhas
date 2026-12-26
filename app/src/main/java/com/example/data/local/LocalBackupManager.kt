@@ -64,6 +64,9 @@ object LocalBackupManager {
                     .put("folder", s.folder)
                     .put("tags", s.tags)
                     .put("notes", s.notes)
+                    .put("nickname", s.nickname)
+                    .put("imageUri", if (s.imageUri.startsWith("https://", true) || s.imageUri.startsWith("http://", true)) s.imageUri else "")
+                    .put("customLink", s.customLink)
             )
         }
         root.put("summaries", sumArr)
@@ -224,7 +227,14 @@ object LocalBackupManager {
                     isFavorite = obj.optBoolean("isFavorite", false),
                     folder = obj.optString("folder", "").take(120),
                     tags = obj.optString("tags", "").take(500),
-                    notes = obj.optString("notes", "").take(10_000)
+                    notes = obj.optString("notes", "").take(10_000),
+                    nickname = obj.optString("nickname", "").take(80),
+                    imageUri = obj.optString("imageUri", "").take(600).let { raw ->
+                        if (raw.startsWith("https://", true) || raw.startsWith("http://", true)) raw else ""
+                    },
+                    customLink = obj.optString("customLink", "").take(600).let { raw ->
+                        if (raw.startsWith("https://", true) || raw.startsWith("http://", true)) raw else ""
+                    }
                 )
             )
         }

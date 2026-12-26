@@ -153,6 +153,8 @@ fun HomeScreen(
     onDismissError: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
+    onUpdateNotebookPersona: (com.example.data.model.NotebookPersona) -> Unit = {},
+    onOpenTranscript: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -227,6 +229,63 @@ fun HomeScreen(
                     )
                 }
 
+                // 5b. Full-text transcript (النص الكامل) — extract complete book text without AI summarization
+                if (activeDocuments.any { it.chunks.isNotEmpty() }) {
+                    item(key = "home_full_transcript") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Text(
+                                        text = strings.extra.transcriptCreateFromHome,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Text(
+                                    text = strings.extra.transcriptCreateFromHomeDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenTranscript,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.fillMaxWidth().testTag("home_open_transcript_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Subject,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.extra.transcriptTitle, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 6. Scope Selector (Single book: Full / Chapters / Range + AI Chapter Detection; Multi-book: combined card)
                 if (singleDocument != null && (singleDocument.chunks.isNotEmpty() || singleDocument.totalPages > 0)) {
                     item {
@@ -278,57 +337,145 @@ fun HomeScreen(
                 )
             }
 
+            // 7b. NotebookLM Persona & Tone Studio
+            item(key = "home_notebook_persona") {
+                val isArabic = com.example.ui.i18n.LocalAppLanguage.current.usesArabicUi
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, com.example.ui.theme.LuxuryTokens.subtleBorderBrush)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isArabic) "شخصية وأسلوب الاستوديو (NotebookLM)" else "NotebookLM Studio Persona",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            com.example.ui.theme.NeonGlowBadge(
+                                label = "${AppLanguage.entries.size} " + if (isArabic) "لغة" else "langs",
+                                accent = com.example.ui.theme.neonGoldAccent()
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            com.example.data.model.NotebookPersona.entries.forEach { persona ->
+                                val isSelected = settings.notebookPersona == persona
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { onUpdateNotebookPersona(persona) },
+                                    label = {
+                                        Text(
+                                            text = if (isArabic) persona.labelAr else persona.labelEn,
+                                            maxLines = 1,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 8. Primary Summarize CTA
             item {
                 val canSummarize = activeDocuments.isNotEmpty() && effectiveSelectedChunks.isNotEmpty() && !isBusy
-                Button(
-                    onClick = {
-                        if (!settings.hasValidKeyOrLocal) {
-                            onOpenSettingsSheet()
-                        } else {
-                            onStartSummarize()
-                        }
-                    },
-                    enabled = canSummarize,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("start_summarize_button"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        .height(58.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            brush = if (canSummarize) {
+                                com.example.ui.theme.LuxuryTokens.neonCtaBrush
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                )
+                            }
+                        )
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = when {
-                            loadedDocuments.isEmpty() -> strings.ctaUploadFirst
-                            activeDocuments.isEmpty() -> strings.ctaSelectBook
-                            !settings.hasValidKeyOrLocal -> strings.ctaSetApiKey
-                            effectiveSelectedChunks.isEmpty() -> strings.ctaSelectChapterOrOcr
-                            activeDocuments.size >= 2 -> if (outputMode == OutputMode.EXPAND) {
-                                strings.ctaExpandMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                    Button(
+                        onClick = {
+                            if (!settings.hasValidKeyOrLocal) {
+                                onOpenSettingsSheet()
                             } else {
-                                strings.ctaSummarizeMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                                onStartSummarize()
                             }
-                            effectiveSelectedChunks.size > 1 -> if (outputMode == OutputMode.EXPAND) {
-                                strings.ctaExpandParts(effectiveSelectedChunks.size)
-                            } else {
-                                strings.ctaSummarizeParts(effectiveSelectedChunks.size)
-                            }
-                            outputMode == OutputMode.EXPAND -> strings.ctaExpandNow
-                            else -> strings.startSummarizeLabel
                         },
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+                        enabled = canSummarize,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("start_summarize_button"),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = Color.Transparent,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = when {
+                                loadedDocuments.isEmpty() -> strings.ctaUploadFirst
+                                activeDocuments.isEmpty() -> strings.ctaSelectBook
+                                !settings.hasValidKeyOrLocal -> strings.ctaSetApiKey
+                                effectiveSelectedChunks.isEmpty() -> strings.ctaSelectChapterOrOcr
+                                activeDocuments.size >= 2 -> when (outputMode) {
+                                    OutputMode.EXPAND -> strings.ctaExpandMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                                    OutputMode.BALANCED -> if (com.example.ui.i18n.LocalAppLanguage.current.usesArabicUi) {
+                                        "ابدأ التحليل الشامل لـ ${activeDocuments.size} كتب (${effectiveSelectedChunks.size} جزء)"
+                                    } else {
+                                        "Analyze ${activeDocuments.size} books (${effectiveSelectedChunks.size} parts)"
+                                    }
+                                    OutputMode.SUMMARIZE -> strings.ctaSummarizeMultiBooks(activeDocuments.size, effectiveSelectedChunks.size)
+                                }
+                                effectiveSelectedChunks.size > 1 -> when (outputMode) {
+                                    OutputMode.EXPAND -> strings.ctaExpandParts(effectiveSelectedChunks.size)
+                                    OutputMode.BALANCED -> if (com.example.ui.i18n.LocalAppLanguage.current.usesArabicUi) {
+                                        "ابدأ التحليل الشامل (${effectiveSelectedChunks.size} أجزاء)"
+                                    } else {
+                                        "Start balanced analysis (${effectiveSelectedChunks.size} parts)"
+                                    }
+                                    OutputMode.SUMMARIZE -> strings.ctaSummarizeParts(effectiveSelectedChunks.size)
+                                }
+                                outputMode == OutputMode.EXPAND -> strings.ctaExpandNow
+                                outputMode == OutputMode.BALANCED -> if (com.example.ui.i18n.LocalAppLanguage.current.usesArabicUi) {
+                                    "ابدأ التحليل الشامل الآن"
+                                } else {
+                                    "Start Balanced Analysis"
+                                }
+                                else -> strings.startSummarizeLabel
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
             }
@@ -356,14 +503,15 @@ private fun HeroBannerCard(
     var showLangMenu by remember { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.2.dp, com.example.ui.theme.LuxuryTokens.neonBorderBrush)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(178.dp)
+                .height(192.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_library_1797611170585),
@@ -371,7 +519,7 @@ private fun HeroBannerCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            // Theme-aware scrim for crisp legibility in Dark, AMOLED, Sepia, and Light modes
+            // Luxury multi-stop scrim with warm champagne ambient sheen
             val scrimBase = MaterialTheme.colorScheme.surfaceContainerLow
             Box(
                 modifier = Modifier
@@ -379,9 +527,22 @@ private fun HeroBannerCard(
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                scrimBase.copy(alpha = 0.25f),
-                                scrimBase.copy(alpha = 0.80f),
+                                scrimBase.copy(alpha = 0.20f),
+                                scrimBase.copy(alpha = 0.78f),
                                 scrimBase.copy(alpha = 0.96f)
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                Color.Transparent,
+                                scrimBase.copy(alpha = 0.45f)
                             )
                         )
                     )
@@ -389,7 +550,7 @@ private fun HeroBannerCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(18.dp),
+                    .padding(20.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
@@ -1393,11 +1554,17 @@ private fun StyleConfiguratorCard(
     onCustomInstructionsChange: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = com.example.ui.i18n.LocalAppLanguage.current.usesArabicUi
+    val modeBorderColor = when (outputMode) {
+        OutputMode.EXPAND -> com.example.ui.theme.neonVioletAccent().copy(alpha = 0.65f)
+        OutputMode.BALANCED -> com.example.ui.theme.neonCyanAccent().copy(alpha = 0.55f)
+        OutputMode.SUMMARIZE -> MaterialTheme.colorScheme.outlineVariant
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(if (outputMode == OutputMode.SUMMARIZE) 1.dp else 1.2.dp, modeBorderColor)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1448,27 +1615,70 @@ private fun StyleConfiguratorCard(
                 }
             }
 
+            val rawStyleDesc = strings.styleDesc(selectedStyle)
+            val modeAwareStyleDesc = when {
+                outputMode == OutputMode.EXPAND && isArabic ->
+                    rawStyleDesc
+                        .replace("ملخص مقروء", "شرح موسّع مقروء")
+                        .replace("تلخيص شامل", "توسيع وتفصيل شامل")
+                        .replace("خلاصة حادة", "تفصيل منظم")
+                        .replace("ملخص", "شرح موسّع")
+                        .replace("تلخيص", "توسيع")
+                outputMode == OutputMode.EXPAND && !isArabic ->
+                    rawStyleDesc
+                        .replace("Summary", "Expanded analysis")
+                        .replace("summary", "expanded analysis")
+                        .replace("Summarize", "Expand")
+                        .replace("summarize", "expand")
+                else -> rawStyleDesc
+            }
             Text(
-                text = strings.styleDesc(selectedStyle),
+                text = modeAwareStyleDesc,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Summary Length Selector
+            // Summary / Expansion Length Selector
             val hasCustomTarget = targetSizeUnit != TargetSizeUnit.AUTO &&
                 (targetSizeValue.toIntOrNull() ?: 0) > 0
+            val scaleRowLabel = when (outputMode) {
+                OutputMode.EXPAND -> when {
+                    hasCustomTarget -> if (isArabic) "التوسيع (تلقائي):" else "Expansion (Auto):"
+                    else -> if (isArabic) "التوسيع:" else "Expansion:"
+                }
+                OutputMode.BALANCED -> when {
+                    hasCustomTarget -> if (isArabic) "التغطية (تلقائي):" else "Coverage (Auto):"
+                    else -> if (isArabic) "التغطية:" else "Coverage:"
+                }
+                OutputMode.SUMMARIZE -> if (hasCustomTarget) strings.lengthAutoLabel else strings.lengthLabel
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (hasCustomTarget) strings.lengthAutoLabel else strings.lengthLabel,
+                    scaleRowLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 SummaryLength.entries.forEach { length ->
                     val sel = length == selectedLength && !hasCustomTarget
+                    val chipText = when (outputMode) {
+                        OutputMode.EXPAND -> when (length) {
+                            SummaryLength.SHORT -> if (isArabic) "خفيف" else "Light"
+                            SummaryLength.MEDIUM -> if (isArabic) "موسّع" else "Extended"
+                            SummaryLength.DETAILED -> if (isArabic) "معمّق" else "Deep"
+                        }
+                        OutputMode.BALANCED -> when (length) {
+                            SummaryLength.SHORT -> if (isArabic) "مركّز" else "Focused"
+                            SummaryLength.MEDIUM -> if (isArabic) "متوازن" else "Balanced"
+                            SummaryLength.DETAILED -> if (isArabic) "كامل" else "Full"
+                        }
+                        OutputMode.SUMMARIZE -> strings.lengthTitle(length)
+                    }
                     FilterChip(
                         selected = sel,
                         onClick = {
@@ -1477,7 +1687,7 @@ private fun StyleConfiguratorCard(
                             }
                             onLengthChange(length)
                         },
-                        label = { Text(strings.lengthTitle(length)) },
+                        label = { Text(chipText, maxLines = 1) },
                         modifier = Modifier.height(48.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -1495,6 +1705,7 @@ private fun StyleConfiguratorCard(
                 valueText = targetSizeValue,
                 onUnitChange = onTargetSizeUnitChange,
                 onValueChange = onTargetSizeValueChange,
+                outputMode = outputMode,
                 tagPrefix = "home_target_size"
             )
 
@@ -1505,7 +1716,18 @@ private fun StyleConfiguratorCard(
                 value = customInstructions,
                 onValueChange = onCustomInstructionsChange,
                 label = { Text(strings.customInstructionsLabel) },
-                placeholder = { Text(strings.customInstructionsPlaceholder) },
+                placeholder = {
+                    Text(
+                        when (outputMode) {
+                            OutputMode.EXPAND -> if (isArabic) {
+                                "مثال: توسّع في الشرح والأمثلة والتطبيقات العملية..."
+                            } else {
+                                "e.g. Expand explanations, examples, and practical applications..."
+                            }
+                            else -> strings.customInstructionsPlaceholder
+                        }
+                    )
+                },
                 minLines = 2,
                 maxLines = 4,
                 shape = RoundedCornerShape(14.dp),

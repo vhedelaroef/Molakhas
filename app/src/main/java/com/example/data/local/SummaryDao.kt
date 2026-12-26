@@ -42,6 +42,15 @@ interface SummaryDao {
     @Query("UPDATE summaries SET notes = :notes WHERE id = :id")
     suspend fun updateNotes(id: Long, notes: String)
 
+    @Query("UPDATE summaries SET documentTitle = :title, nickname = :nickname, imageUri = :imageUri, customLink = :customLink WHERE id = :id")
+    suspend fun updateMetadata(
+        id: Long,
+        title: String,
+        nickname: String,
+        imageUri: String,
+        customLink: String
+    )
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(entities: List<SummaryEntity>)
 

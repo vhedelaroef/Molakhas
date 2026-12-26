@@ -4,8 +4,11 @@ enum class AppLanguage(
     val code: String,
     val nativeName: String,
     val aiLanguageName: String,
-    val isRtl: Boolean
+    val isRtl: Boolean,
+    val isAncient: Boolean = false,
+    val eraLabel: String = ""
 ) {
+    // ── Core & Major Modern Languages ───────────────────────────────────────
     AR("ar", "العربية", "Arabic", true),
     EN("en", "English", "English", false),
     FR("fr", "Français", "French", false),
@@ -13,12 +16,12 @@ enum class AppLanguage(
     IT("it", "Italiano", "Italian", false),
     ES("es", "Español", "Spanish", false),
     NL("nl", "Nederlands", "Dutch", false),
-    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false),
+    COP("cop", "Ⲙⲉⲧⲣⲉⲙⲛ̀ⲭⲏⲙⲓ", "Coptic (using authentic Coptic script, Sahidic/Bohairic)", false, isAncient = true, eraLabel = "2nd–17th c. CE"),
     TR("tr", "Türkçe", "Turkish", false),
     PT("pt", "Português", "Portuguese", false),
     RU("ru", "Русский", "Russian", false),
     ID("id", "Bahasa Indonesia", "Indonesian", false),
-    ZH("zh", "中文", "Simplified Chinese", false),
+    ZH("zh", "中文 (简体)", "Simplified Chinese", false),
     JA("ja", "日本語", "Japanese", false),
     HI("hi", "हिन्दी", "Hindi", false),
     UR("ur", "اردو", "Urdu", true),
@@ -63,7 +66,134 @@ enum class AppLanguage(
     TA("ta", "தமிழ்", "Tamil", false),
     TE("te", "తెలుగు", "Telugu", false),
     ML("ml", "മലയാളം", "Malayalam", false),
-    AM("am", "አማርኛ", "Amharic", false)
+    AM("am", "አማርኛ", "Amharic", false),
+
+    // ── Extended Modern Languages (130+ total modern) ───────────────────────
+    AR_EGY("arz", "مصري (العامية المصرية)", "Egyptian Arabic (Masri dialect)", true),
+    AR_MAG("ary", "الدارجة المغربية", "Moroccan Arabic (Darija)", true),
+    AR_LEV("apc", "الشامية", "Levantine Arabic", true),
+    AR_GULF("afb", "الخليجية", "Gulf Arabic (Khaleeji)", true),
+    ZH_HANT("zh-Hant", "繁體中文", "Traditional Chinese", false),
+    YUE("yue", "廣東話", "Cantonese", false),
+    AF("af", "Afrikaans", "Afrikaans", false),
+    AK("ak", "Twi / Akan", "Akan (Twi)", false),
+    AS("as", "অসমীয়া", "Assamese", false),
+    AY("ay", "Aymar aru", "Aymara", false),
+    BM("bm", "Bamanankan", "Bambara", false),
+    BE("be", "Беларуская", "Belarusian", false),
+    BHO("bho", "भोजपुरी", "Bhojpuri", false),
+    BS("bs", "Bosanski", "Bosnian", false),
+    BR("br", "Brezhoneg", "Breton", false),
+    MY("my", "မြန်မာဘာသာ", "Burmese (Myanmar)", false),
+    CEB("ceb", "Cebuano", "Cebuano", false),
+    NY("ny", "Chichewa", "Chichewa (Nyanja)", false),
+    CO("co", "Corsu", "Corsican", false),
+    DV("dv", "ދިވެހި", "Dhivehi (Maldivian)", true),
+    DOI("doi", "डोगरी", "Dogri", false),
+    EO("eo", "Esperanto", "Esperanto", false),
+    EE("ee", "Eʋegbe", "Ewe", false),
+    FO("fo", "Føroyskt", "Faroese", false),
+    FJ("fj", "Vosa Vakaviti", "Fijian", false),
+    FY("fy", "Frysk", "West Frisian", false),
+    FF("ff", "Fulfulde", "Fulah (Pulaar)", false),
+    GN("gn", "Avañe'ẽ", "Guarani", false),
+    GU("gu", "ગુજરાતી", "Gujarati", false),
+    HT("ht", "Kreyòl Ayisyen", "Haitian Creole", false),
+    HA("ha", "Hausa", "Hausa", false),
+    HAW("haw", "ʻŌlelo Hawaiʻi", "Hawaiian", false),
+    HMN("hmn", "Hmoob", "Hmong", false),
+    IG("ig", "Igbo", "Igbo", false),
+    ILO("ilo", "Ilokano", "Ilocano", false),
+    GA("ga", "Gaeilge", "Irish", false),
+    JV("jv", "Basa Jawa", "Javanese", false),
+    KN("kn", "ಕನ್ನಡ", "Kannada", false),
+    KS("ks", "کٲشُر", "Kashmiri", true),
+    KM("km", "ខ្មែរ", "Khmer", false),
+    RW("rw", "Ikinyarwanda", "Kinyarwanda", false),
+    KOK("kok", "कोंकणी", "Konkani", false),
+    KU("ku", "Kurmancî", "Kurdish (Kurmanji)", false),
+    CKB("ckb", "کوردیی ناوەندی", "Kurdish (Sorani)", true),
+    KY("ky", "Кыргызча", "Kyrgyz", false),
+    LO("lo", "ລາວ", "Lao", false),
+    LN("ln", "Lingála", "Lingala", false),
+    LG("lg", "Luganda", "Luganda", false),
+    LB("lb", "Lëtzebuergesch", "Luxembourgish", false),
+    MAI("mai", "मैथिली", "Maithili", false),
+    MG("mg", "Malagasy", "Malagasy", false),
+    MT("mt", "Malti", "Maltese", false),
+    MI("mi", "Te Reo Māori", "Māori", false),
+    MR("mr", "मराठी", "Marathi", false),
+    MN("mn", "Монгол", "Mongolian", false),
+    NE("ne", "नेपाली", "Nepali", false),
+    NSO("nso", "Sepedi", "Northern Sotho (Sepedi)", false),
+    OC("oc", "Occitan", "Occitan", false),
+    OR_LANG("or", "ଓଡ଼ିଆ", "Odia (Oriya)", false),
+    OM("om", "Afaan Oromoo", "Oromo", false),
+    PS("ps", "پښتو", "Pashto", true),
+    PA("pa", "ਪੰਜਾਬੀ", "Punjabi", false),
+    QU("qu", "Runasimi", "Quechua", false),
+    SM("sm", "Gagana Sāmoa", "Samoan", false),
+    GD("gd", "Gàidhlig", "Scottish Gaelic", false),
+    SN("sn", "chiShona", "Shona", false),
+    SD("sd", "سنڌي", "Sindhi", true),
+    SI("si", "සිංහල", "Sinhala", false),
+    SO("so", "Soomaali", "Somali", false),
+    SU("su", "Basa Sunda", "Sundanese", false),
+    TG("tg", "Тоҷикӣ", "Tajik", false),
+    TT("tt", "Татарча", "Tatar", false),
+    TI("ti", "ትግርኛ", "Tigrinya", false),
+    TS("ts", "Xitsonga", "Tsonga", false),
+    TK("tk", "Türkmençe", "Turkmen", false),
+    UG("ug", "ئۇيغۇرچە", "Uyghur", true),
+    CY("cy", "Cymraeg", "Welsh", false),
+    WO("wo", "Wolof", "Wolof", false),
+    XH("xh", "isiXhosa", "Xhosa", false),
+    YI("yi", "ייִדיש", "Yiddish", true),
+    YO("yo", "Yorùbá", "Yoruba", false),
+    ZU("zu", "isiZulu", "Zulu", false),
+    ST("st", "Sesotho", "Southern Sotho", false),
+    TN("tn", "Setswana", "Tswana", false),
+    BO("bo", "བོད་སྐད་", "Tibetan", false),
+    DZ("dz", "རྫོང་ཁ", "Dzongkha", false),
+    MNI("mni", "ꯃꯩꯇꯩꯂꯣꯟ", "Meiteilon (Manipuri)", false),
+
+    // ── Ancient, Classical & Historical Languages (34 total incl. Coptic) ───
+    LA_CLASSICAL("la", "Lingua Latina Classica", "Classical Latin (authentic Golden Age Latin prose & vocabulary, 1st c. BCE–2nd c. CE)", false, isAncient = true, eraLabel = "1st c. BCE–2nd c. CE"),
+    LA_MEDIEVAL("la-med", "Latinitas Mediaevalis", "Medieval / Ecclesiastical Latin (authentic Church and Scholastic Latin)", false, isAncient = true, eraLabel = "4th–15th c. CE"),
+    ENM("enm", "Middle English (Englisch)", "Middle English (authentic Chaucerian vocabulary, spelling, and syntax from 1150–1500 CE)", false, isAncient = true, eraLabel = "1150–1500 CE"),
+    ANG("ang", "Ænglisc (Old English)", "Old English / Anglo-Saxon (authentic West Saxon style with thorn þ, eth ð, ash æ)", false, isAncient = true, eraLabel = "450–1150 CE"),
+    EN_EMOD("en-emod", "Early Modern English", "Early Modern English (authentic Shakespearean / Elizabethan prose, 1500–1700 CE)", false, isAncient = true, eraLabel = "1500–1700 CE"),
+    GRC("grc", "Ἀρχαία Ἑλληνική", "Ancient Attic / Classical Greek (authentic polytonic Greek script)", false, isAncient = true, eraLabel = "5th–4th c. BCE"),
+    GRC_KOINE("grc-koi", "Κοινὴ Ἑλληνική", "Koine / Hellenistic Greek (authentic polytonic Greek script)", false, isAncient = true, eraLabel = "300 BCE–300 CE"),
+    AR_CLA("ar-cla", "العربية الفصحى التراثية", "Classical Literary Arabic (authentic Turath / Pre-Islamic & Abbasid Fus'ha style)", true, isAncient = true, eraLabel = "6th–13th c. CE"),
+    HBO("hbo", "עברית מקראית", "Biblical Hebrew (authentic Classical Hebrew script and syntax)", true, isAncient = true, eraLabel = "10th–2nd c. BCE"),
+    ARC("arc", "ארמית (Aramaic)", "Imperial / Classical Aramaic (authentic Aramaic script with optional transliteration)", true, isAncient = true, eraLabel = "6th c. BCE–7th c. CE"),
+    SYC("syc", "ܠܫܢܐ ܣܘܪܝܝܐ", "Classical Syriac (authentic Syriac script with brief gloss where helpful)", true, isAncient = true, eraLabel = "2nd–13th c. CE"),
+    SA("sa", "संस्कृतम् (Sanskrit)", "Classical Sanskrit (authentic Devanagari script)", false, isAncient = true, eraLabel = "5th c. BCE–12th c. CE"),
+    PI("pi", "पालि (Pali)", "Pali (classical Theravada canonical language in Devanagari or Latin script)", false, isAncient = true, eraLabel = "3rd c. BCE–5th c. CE"),
+    NON("non", "Norrœnt (Old Norse)", "Old Norse (authentic Viking Age Icelandic/Norse orthography)", false, isAncient = true, eraLabel = "800–1350 CE"),
+    GOT("got", "𐌲𐌿𐍄𐌹𐍃𐌺 (Gothic)", "Gothic (authentic Gothic script or standard transliteration with brief notes)", false, isAncient = true, eraLabel = "4th c. CE"),
+    CU("cu", "Словѣньскъ (Old Church Slavonic)", "Old Church Slavonic (authentic early Cyrillic orthography)", false, isAncient = true, eraLabel = "9th–11th c. CE"),
+    LZH("lzh", "文言文 (Classical Chinese)", "Classical / Literary Chinese (authentic concise Wenyan style)", false, isAncient = true, eraLabel = "5th c. BCE–1919"),
+    EGY("egy", "r n kmt (Middle Egyptian)", "Ancient Middle Egyptian (academic Egyptological transliteration with key Unicode hieroglyphs and gloss)", false, isAncient = true, eraLabel = "2000–1300 BCE"),
+    EGX_DEM("egx-dem", "Demotic Egyptian", "Ancient Demotic Egyptian (academic transliteration with concise modern gloss)", false, isAncient = true, eraLabel = "7th c. BCE–5th c. CE"),
+    AKK("akk", "Akkadû (Akkadian)", "Akkadian / Babylonian-Assyrian (academic Assyriological transliteration with key cuneiform signs and gloss)", false, isAncient = true, eraLabel = "2500 BCE–1st c. CE"),
+    SUX("sux", "eme-gir (Sumerian)", "Sumerian (academic transliteration with key cuneiform signs and concise gloss)", false, isAncient = true, eraLabel = "3100–2000 BCE"),
+    PEO("peo", "Old Persian", "Old Persian (Achaemenid transliteration with key cuneiform signs and gloss)", false, isAncient = true, eraLabel = "525–330 BCE"),
+    PAL("pal", "Pārsīg (Middle Persian)", "Middle Persian / Pahlavi (academic transliteration with gloss)", false, isAncient = true, eraLabel = "224–651 CE"),
+    AE("ae", "Avestan", "Avestan (academic transliteration with gloss)", false, isAncient = true, eraLabel = "1st mill. BCE"),
+    HIT("hit", "Nešili (Hittite)", "Hittite (academic transliteration with gloss)", false, isAncient = true, eraLabel = "1600–1180 BCE"),
+    PHN("phn", "𐤃𐤁𐤓𐤉𐤌 𐤊𐤍𐤏𐤍𐤉𐤌 (Phoenician)", "Phoenician / Punic (Phoenician transliteration with script samples and gloss)", true, isAncient = true, eraLabel = "11th–2nd c. BCE"),
+    GEZ("gez", "ግዕዝ (Ge'ez)", "Ge'ez / Classical Ethiopic (authentic Ge'ez script)", false, isAncient = true, eraLabel = "4th–19th c. CE"),
+    FRO("fro", "Ancien françois", "Old French (authentic medieval Gallo-Romance vocabulary and spelling)", false, isAncient = true, eraLabel = "8th–14th c. CE"),
+    SGA("sga", "Goídelc (Old Irish)", "Old Irish (authentic medieval Goídelc orthography)", false, isAncient = true, eraLabel = "6th–10th c. CE"),
+    XCL("xcl", "Գրաբար (Classical Armenian)", "Classical Armenian / Grabar (authentic Armenian script)", false, isAncient = true, eraLabel = "5th–11th c. CE"),
+    OTA("ota", "لسان عثمانى (Ottoman Turkish)", "Ottoman Turkish (authentic Ottoman Arabic script)", true, isAncient = true, eraLabel = "14th–20th c. CE"),
+    GOH("goh", "Althochdeutsch", "Old High German (authentic early medieval German orthography)", false, isAncient = true, eraLabel = "750–1050 CE"),
+    GMH("gmh", "Mittelhochdeutsch", "Middle High German (authentic medieval German courtly orthography)", false, isAncient = true, eraLabel = "1050–1350 CE");
+
+    val usesArabicUi: Boolean
+        get() = this == AR || this == AR_EGY || this == AR_MAG || this == AR_LEV || this == AR_GULF || this == AR_CLA
 }
 
 enum class AppTab(val labelAr: String) {
@@ -109,6 +239,64 @@ enum class AiProviderType(
             "gemini-4-hydrogen" to "Gemini 4 Hydrogen"
         )
     ),
+    GROQ(
+        displayNameAr = "Groq Cloud (فائق السرعة)",
+        subtitleAr = "استجابة فورية مع حصة مجانية سخية عبر Llama & Qwen",
+        defaultBaseUrl = "https://api.groq.com/openai/v1",
+        defaultModel = "llama-3.3-70b-versatile",
+        supportsVision = false,
+        requiresApiKey = true,
+        freeHintAr = "مفتاح مجاني من console.groq.com — من أسرع المزوّدين في التلخيص والدردشة العربية.",
+        presetModels = listOf(
+            "llama-3.3-70b-versatile" to "Llama 3.3 70B (متوازن وسريع)",
+            "qwen/qwen3-32b" to "Qwen 3 32B (قوي بالعربية)",
+            "meta-llama/llama-4-scout-17b-16e-instruct" to "Llama 4 Scout 17B",
+            "llama-3.1-8b-instant" to "Llama 3.1 8B (أسرع ما يمكن)"
+        )
+    ),
+    OPENAI(
+        displayNameAr = "OpenAI API (GPT)",
+        subtitleAr = "موديلات GPT-4.1 وGPT-4o وo4-mini مباشرة",
+        defaultBaseUrl = "https://api.openai.com/v1",
+        defaultModel = "gpt-4.1-mini",
+        supportsVision = true,
+        requiresApiKey = true,
+        freeHintAr = "أضف مفتاحك من platform.openai.com — يدعم قراءة الصور (OCR) والدردشة الذكية.",
+        presetModels = listOf(
+            "gpt-4.1-mini" to "GPT-4.1 Mini (متوازن واقتصادي)",
+            "gpt-4.1" to "GPT-4.1 (دقة عالية)",
+            "gpt-4o-mini" to "GPT-4o Mini (سريع جداً)",
+            "o4-mini" to "o4-mini (تفكير وتحليل)"
+        )
+    ),
+    CLAUDE(
+        displayNameAr = "Anthropic Claude",
+        subtitleAr = "ممتاز في الصياغة الراقية والتحليل العميق والملخصات الطويلة",
+        defaultBaseUrl = "https://api.anthropic.com/v1",
+        defaultModel = "claude-sonnet-4-20250514",
+        supportsVision = true,
+        requiresApiKey = true,
+        freeHintAr = "مفتاحك من console.anthropic.com — يعمل مباشرة عبر Messages API الرسمية ويدعم الصور.",
+        presetModels = listOf(
+            "claude-sonnet-4-20250514" to "Claude Sonnet 4 (متوازن وقوي)",
+            "claude-3-5-haiku-latest" to "Claude 3.5 Haiku (سريع واقتصادي)",
+            "claude-3-7-sonnet-latest" to "Claude 3.7 Sonnet (تحليلي)"
+        )
+    ),
+    PERPLEXITY(
+        displayNameAr = "Perplexity Sonar (بحث حي)",
+        subtitleAr = "إجابات موثّقة مباشرة ببحث ويب حي من Perplexity",
+        defaultBaseUrl = "https://api.perplexity.ai",
+        defaultModel = "sonar",
+        supportsVision = false,
+        requiresApiKey = true,
+        freeHintAr = "مفتاحك من perplexity.ai/settings/api — رائع للأسئلة الحية والأخبار والمراجع الحديثة.",
+        presetModels = listOf(
+            "sonar" to "Sonar (بحث سريع)",
+            "sonar-pro" to "Sonar Pro (بحث عميق بمصادر أكثر)",
+            "sonar-reasoning-pro" to "Sonar Reasoning Pro (تحليلي)"
+        )
+    ),
     OPENROUTER(
         displayNameAr = "OpenRouter API",
         subtitleAr = "موديلات مجانية متعددة عبر مفتاح واحد",
@@ -138,17 +326,59 @@ enum class AiProviderType(
             "deepseek-reasoner" to "DeepSeek Reasoner (R1 - تحليلي)"
         )
     ),
+    MISTRAL(
+        displayNameAr = "Mistral AI",
+        subtitleAr = "موديلات أوروبية سريعة ومتميزة متعددة اللغات",
+        defaultBaseUrl = "https://api.mistral.ai/v1",
+        defaultModel = "mistral-small-latest",
+        supportsVision = true,
+        requiresApiKey = true,
+        freeHintAr = "مفتاح من console.mistral.ai — يدعم اللغات المتعددة وقراءة الصور.",
+        presetModels = listOf(
+            "mistral-small-latest" to "Mistral Small (سريع واقتصادي)",
+            "mistral-medium-latest" to "Mistral Medium (متوازن)",
+            "mistral-large-latest" to "Mistral Large (الأقوى)"
+        )
+    ),
+    XAI(
+        displayNameAr = "xAI Grok",
+        subtitleAr = "موديلات Grok السريعة والذكية مباشرة من xAI",
+        defaultBaseUrl = "https://api.x.ai/v1",
+        defaultModel = "grok-3-mini",
+        supportsVision = false,
+        requiresApiKey = true,
+        freeHintAr = "مفتاح من console.x.ai — قوي في الشرح المختصر والتحليل.",
+        presetModels = listOf(
+            "grok-3-mini" to "Grok 3 Mini (سريع)",
+            "grok-3" to "Grok 3 (متقدم)"
+        )
+    ),
+    OLLAMA(
+        displayNameAr = "Ollama / LM Studio (محلي)",
+        subtitleAr = "خصوصية تامة وبدون مفتاح API على جهازك أو شبكتك",
+        defaultBaseUrl = "http://127.0.0.1:11434/v1",
+        defaultModel = "qwen2.5:7b",
+        supportsVision = false,
+        requiresApiKey = false,
+        freeHintAr = "شغّل Ollama على الكمبيوتر وضع عنوان IP الخاص به (أو 10.0.2.2:11434/v1 للمحاكي).",
+        presetModels = listOf(
+            "qwen2.5:7b" to "Qwen 2.5 7B (عربي ممتاز)",
+            "llama3.2:latest" to "Llama 3.2 (خفيف وسريع)",
+            "gemma3:4b" to "Gemma 3 4B (متوازن)",
+            "deepseek-r1:7b" to "DeepSeek R1 7B (تحليلي)"
+        )
+    ),
     CUSTOM(
         displayNameAr = "مزود مخصص (OpenAI-Compatible)",
-        subtitleAr = "Groq, Mistral, Together, Ollama أو أي بوابة مجانية",
-        defaultBaseUrl = "https://api.groq.com/openai/v1",
-        defaultModel = "llama-3.3-70b-versatile",
+        subtitleAr = "Together, Cerebras, Fireworks أو أي بوابة متوافقة",
+        defaultBaseUrl = "https://api.together.xyz/v1",
+        defaultModel = "meta-llama/Llama-3.3-70B-Instruct-Turbo",
         supportsVision = false,
         requiresApiKey = true,
         freeHintAr = "أدخل Base URL والمفتاح واسم الموديل لأي خدمة متوافقة مع OpenAI",
         presetModels = listOf(
-            "llama-3.3-70b-versatile" to "Groq Llama 3.3 70B (مجاني سريع)",
-            "meta-llama/llama-4-scout-17b-16e-instruct" to "Groq Llama 4 Scout",
+            "meta-llama/Llama-3.3-70B-Instruct-Turbo" to "Together Llama 3.3 70B",
+            "llama-3.3-70b" to "Cerebras Llama 3.3 70B",
             "mistral-small-latest" to "Mistral Small"
         )
     )
@@ -246,6 +476,96 @@ data class TtsSettings(
     val speed: Float = 1.0f
 )
 
+enum class PodcastDuration(
+    val labelAr: String,
+    val labelEn: String,
+    val minutesAr: String,
+    val minutesEn: String,
+    val turnRange: String,
+    val maxTokens: Int
+) {
+    SHORT("قصير", "Short", "1–2 د", "1–2 min", "6–8", 1800),
+    MEDIUM("متوسط", "Medium", "3–4 د", "3–4 min", "10–14", 3200),
+    LONG("عميق", "Deep Dive", "6–8 د", "6–8 min", "18–24", 5200)
+}
+
+enum class PodcastGenderMode(
+    val labelAr: String,
+    val labelEn: String,
+    val hostAIsFemale: Boolean,
+    val hostBIsFemale: Boolean
+) {
+    MALE_FEMALE("ذكر + أنثى", "Male + Female", false, true),
+    FEMALE_MALE("أنثى + ذكر", "Female + Male", true, false),
+    TWO_MALES("ذكر + ذكر", "Two Males", false, false),
+    TWO_FEMALES("أنثى + أنثى", "Two Females", true, true)
+}
+
+data class PodcastConfig(
+    val duration: PodcastDuration = PodcastDuration.MEDIUM,
+    val genderMode: PodcastGenderMode = PodcastGenderMode.MALE_FEMALE,
+    val hostAVoice: GeminiVoice = GeminiVoice.PUCK,
+    val hostBVoice: GeminiVoice = GeminiVoice.KORE
+) {
+    fun hostNames(isArabic: Boolean): Pair<String, String> {
+        val maleAr = listOf("طارق", "كريم", "عمر")
+        val femaleAr = listOf("سلمى", "ليلى", "نور")
+        val maleEn = listOf("Alex", "Jordan", "Sam")
+        val femaleEn = listOf("Maya", "Zoe", "Chloe")
+
+        fun pickName(voice: GeminiVoice, isFemale: Boolean, exclude: String?): String {
+            val pool = when {
+                isArabic && isFemale -> femaleAr
+                isArabic -> maleAr
+                isFemale -> femaleEn
+                else -> maleEn
+            }
+            val preferred = when (voice) {
+                GeminiVoice.PUCK, GeminiVoice.KORE -> pool[0]
+                GeminiVoice.CHARON, GeminiVoice.ZEPHYR -> pool[1]
+                GeminiVoice.ORUS, GeminiVoice.AOEDE -> pool[2]
+            }
+            return if (preferred != exclude) preferred else pool.first { it != exclude }
+        }
+
+        val nameA = pickName(hostAVoice, genderMode.hostAIsFemale, null)
+        val nameB = pickName(hostBVoice, genderMode.hostBIsFemale, nameA)
+        return nameA to nameB
+    }
+
+    fun hostPitches(): Pair<Float, Float> = when (genderMode) {
+        PodcastGenderMode.MALE_FEMALE -> 0.90f to 1.14f
+        PodcastGenderMode.FEMALE_MALE -> 1.14f to 0.90f
+        PodcastGenderMode.TWO_MALES -> 0.85f to 0.99f
+        PodcastGenderMode.TWO_FEMALES -> 1.06f to 1.20f
+    }
+
+    fun withGenderMode(mode: PodcastGenderMode): PodcastConfig {
+        val maleVoices = listOf(GeminiVoice.PUCK, GeminiVoice.CHARON, GeminiVoice.ORUS)
+        val femaleVoices = listOf(GeminiVoice.KORE, GeminiVoice.ZEPHYR, GeminiVoice.AOEDE)
+        val newA = if (mode.hostAIsFemale) {
+            if (hostAVoice.isFemale) hostAVoice else femaleVoices[0]
+        } else {
+            if (!hostAVoice.isFemale) hostAVoice else maleVoices[0]
+        }
+        val poolB = if (mode.hostBIsFemale) femaleVoices else maleVoices
+        val newB = if (hostBVoice in poolB && hostBVoice != newA) {
+            hostBVoice
+        } else {
+            poolB.first { it != newA }
+        }
+        return copy(genderMode = mode, hostAVoice = newA, hostBVoice = newB)
+    }
+}
+
+data class PodcastTurn(
+    val speakerName: String,
+    val text: String,
+    val voice: GeminiVoice,
+    val isHostB: Boolean,
+    val devicePitch: Float = if (isHostB) 1.14f else 0.90f
+)
+
 data class TtsUiState(
     val isActive: Boolean = false,
     val isPlaying: Boolean = false,
@@ -259,12 +579,47 @@ data class TtsUiState(
     val engine: TtsEngine = TtsEngine.GEMINI_AI,
     val voice: GeminiVoice = GeminiVoice.KORE,
     val speed: Float = 1.0f,
+    val isPodcastMode: Boolean = false,
+    val activeSpeakerName: String = "",
+    val activeSpeakerIsHostB: Boolean = false,
     val errorMessage: String? = null
 )
 
 enum class SearchSpeedMode {
     FAST,
     THOROUGH
+}
+
+enum class SearchApiProvider(
+    val displayNameAr: String,
+    val displayNameEn: String,
+    val hintAr: String,
+    val hintEn: String
+) {
+    AUTO_FREE(
+        displayNameAr = "بحث مجاني متعدد المحركات (بدون مفتاح)",
+        displayNameEn = "Free Multi-Engine Search (No Key)",
+        hintAr = "يبحث بالتوازي في DuckDuckGo وBing وYahoo وBrave وOpenAlex بدون تكلفة.",
+        hintEn = "Queries DuckDuckGo, Bing, Yahoo, Brave & OpenAlex in parallel with no API key."
+    ),
+    SERPER(
+        displayNameAr = "Serper (Google Search API)",
+        displayNameEn = "Serper (Google Search API)",
+        hintAr = "أفضل دقة لنتائج Google وInstagram وTikTok (خطة مجانية 2,500 بحث من serper.dev).",
+        hintEn = "Best Google, Instagram & TikTok accuracy (2,500 free queries at serper.dev)."
+    ),
+    BRAVE(
+        displayNameAr = "Brave Search API",
+        displayNameEn = "Brave Search API",
+        hintAr = "سريع ومستقل مع باقة مجانية شهرية من api.search.brave.com.",
+        hintEn = "Fast independent web index with monthly free tier at api.search.brave.com."
+    ),
+    TAVILY(
+        displayNameAr = "Tavily AI Search",
+        displayNameEn = "Tavily AI Search",
+        hintAr = "مصمم للـ AI Chat ويعيد مقاطع نصية نظيفة وجاهزة (خطة مجانية من tavily.com).",
+        hintEn = "Built for AI chat with crisp extracted content (free tier at tavily.com)."
+    )
 }
 
 data class ApiSettings(
@@ -283,7 +638,12 @@ data class ApiSettings(
     val formatConfig: SummaryFormatConfig = SummaryFormatConfig(),
     val ttsSettings: TtsSettings = TtsSettings(),
     val searchSpeedMode: SearchSpeedMode = SearchSpeedMode.FAST,
-    val biometricLockEnabled: Boolean = false
+    val biometricLockEnabled: Boolean = false,
+    val autoFallbackEnabled: Boolean = false,
+    val searchApiProvider: SearchApiProvider = SearchApiProvider.AUTO_FREE,
+    val searchApiKey: String = "",
+    val notebookPersona: NotebookPersona = NotebookPersona.STANDARD,
+    val chatSpeedMode: ChatSpeedMode = ChatSpeedMode.AUTO
 ) {
     val currentConfig: ProviderConfig
         get() = configs[activeProvider] ?: ProviderConfig(
@@ -655,8 +1015,58 @@ data class AiChatMessage(
     val timestampMillis: Long = System.currentTimeMillis(),
     val isError: Boolean = false,
     val usedWebSearch: Boolean = false,
-    val sources: List<AiChatSourceRef> = emptyList()
+    val sources: List<AiChatSourceRef> = emptyList(),
+    val responseTimeMs: Long = 0L,
+    val modeTag: String = ""
 )
+
+enum class ChatSpeedMode(val labelAr: String, val labelEn: String) {
+    FAST("سريع", "Fast"),
+    AUTO("ذكي", "Auto"),
+    DEEP("عميق", "Deep")
+}
+
+enum class NotebookPersona(
+    val labelAr: String,
+    val labelEn: String,
+    val promptDirective: String
+) {
+    STANDARD(
+        labelAr = "متوازن",
+        labelEn = "Balanced",
+        promptDirective = "Provide clear, accurate, well-structured answers."
+    ),
+    SOCRATIC_TUTOR(
+        labelAr = "مدرّب سقراطي",
+        labelEn = "Socratic Tutor",
+        promptDirective = "Teach step-by-step like a Socratic tutor: explain clearly, highlight key reasoning, and finish with 1 thought-provoking question to deepen mastery."
+    ),
+    ELI5(
+        labelAr = "تبسيط فائق",
+        labelEn = "Explain Simply",
+        promptDirective = "Explain effortlessly for a beginner using everyday analogies, short sentences, and zero jargon."
+    ),
+    ACADEMIC_CRITIC(
+        labelAr = "ناقد أكاديمي",
+        labelEn = "Academic Critic",
+        promptDirective = "Use rigorous scholarly framing, distinguish strong evidence from weak claims, note caveats, and present counterarguments."
+    ),
+    EXECUTIVE_BRIEF(
+        labelAr = "موجز تنفيذي",
+        labelEn = "Executive Brief",
+        promptDirective = "Lead with the bottom-line answer first, then concise bulleted key takeaways, risks, and actionable recommendations."
+    ),
+    EXAM_PREP(
+        labelAr = "تحضير للامتحان",
+        labelEn = "Exam Prep",
+        promptDirective = "Focus on high-yield examinable concepts, memory hooks, definitions, and common pitfalls or exam traps."
+    ),
+    DEBATE_HOST(
+        labelAr = "نقاش متعدد الآراء",
+        labelEn = "Debate View",
+        promptDirective = "Present balanced perspectives (for vs against, pros vs cons, trade-offs) before giving a synthesized conclusion."
+    )
+}
 
 data class ChatAttachment(
     val name: String,
@@ -664,6 +1074,63 @@ data class ChatAttachment(
     val extractedText: String = "",
     val imageBytes: ByteArray? = null
 )
+
+// ---------------------------------------------------------------------------
+// Full-text transcript (النص الكامل / Transcript) of a book, video or web source.
+// The original extracted text is persisted separately from summaries (files
+// under filesDir/transcripts) so the Library list stays light even for huge books.
+// ---------------------------------------------------------------------------
+
+data class TranscriptChunk(
+    val title: String,
+    val text: String
+)
+
+data class TranscriptChunkMeta(
+    val title: String,
+    val wordCount: Int,
+    val charCount: Int
+)
+
+data class TranscriptMeta(
+    val id: String,
+    val title: String,
+    val sourceLabel: String = "",
+    val createdAtMillis: Long = 0L,
+    val wordCount: Int = 0,
+    val charCount: Int = 0,
+    val chunks: List<TranscriptChunkMeta> = emptyList(),
+    val linkedSummaryId: Long? = null,
+    /** True when synthesized from a legacy bounded `sourceContext` (may be truncated / reduced). */
+    val isLegacyLimited: Boolean = false
+) {
+    val chunkCount: Int get() = chunks.size
+}
+
+data class LoadedTranscript(
+    val meta: TranscriptMeta,
+    val chunks: List<TranscriptChunk>
+)
+
+enum class TranscriptExportFormat(
+    val extension: String,
+    val mimeType: String,
+    val labelAr: String,
+    val labelEn: String
+) {
+    TXT("txt", "text/plain", "نص عادي (TXT)", "Plain Text (TXT)"),
+    MARKDOWN("md", "text/markdown", "ماركداون (MD)", "Markdown (MD)"),
+    HTML("html", "text/html", "صفحة ويب (HTML)", "Web Page (HTML)"),
+    DOCX(
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "مستند وورد (DOCX)",
+        "Word Document (DOCX)"
+    ),
+    PDF("pdf", "application/pdf", "PDF", "PDF");
+
+    fun label(isArabic: Boolean): String = if (isArabic) labelAr else labelEn
+}
 
 data class FlashcardItem(
     val front: String,

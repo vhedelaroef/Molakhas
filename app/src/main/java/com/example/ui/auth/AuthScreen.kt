@@ -387,7 +387,7 @@ fun AuthScreen(
     val firebaseReady = remember(context) { isFirebaseInitialized(context) }
     val googleWebClientId = remember(context) { resolveDefaultWebClientId(context) }
     val googleSignInAvailable = firebaseReady && !googleWebClientId.isNullOrBlank()
-    val isArabic = selectedLanguage == AppLanguage.AR
+    val isArabic = selectedLanguage.usesArabicUi
 
     var isSignUpMode by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }

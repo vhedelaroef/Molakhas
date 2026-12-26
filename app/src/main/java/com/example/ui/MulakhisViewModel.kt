@@ -52,11 +52,14 @@ import com.example.data.model.ReadingTheme
 import com.example.data.model.ResearchDepth
 import com.example.data.model.ScopeMode
 import com.example.data.model.SummaryFormatConfig
+import com.example.data.model.LoadedTranscript
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
+import com.example.data.model.TranscriptChunk
 import com.example.data.model.TtsEngine
 import com.example.data.model.TtsUiState
+import com.example.data.transcript.TranscriptStore
 import com.example.data.parser.DocumentParser
 import com.example.data.parser.SampleDocuments
 import com.example.data.parser.TextChunker
@@ -90,6 +93,7 @@ import java.util.concurrent.atomic.AtomicInteger
 data class MainUiState(
     val activeTab: AppTab = AppTab.SUMMARIZE,
     val settings: ApiSettings = ApiSettings(),
+    val isSettingsLoaded: Boolean = false,
     val connectionTestState: ConnectionTestState = ConnectionTestState.Idle,
     val showSettingsSheet: Boolean = false,
     val loadedDocuments: List<ParsedDocument> = emptyList(),
@@ -165,19 +169,30 @@ data class MainUiState(
     val activeAiChatSessionId: Long? = null,
     val pendingChatAttachment: ChatAttachment? = null,
     val isExtractingChatAttachment: Boolean = false,
-    // Study Tools (Flashcards, Quiz, Mind Map, Compare)
+    // Study Tools & NotebookLM Studio
     val studyFlashcards: List<FlashcardItem> = emptyList(),
     val studyQuiz: List<QuizQuestion> = emptyList(),
     val studyMindMap: MindMapNode? = null,
     val studyGlossary: List<GlossaryEntry> = emptyList(),
     val studyComparisonMarkdown: String = "",
+    val studyAudioOverviewMarkdown: String = "",
+    val studyBriefingDocMarkdown: String = "",
+    val studyGuideMarkdown: String = "",
+    val studyFaqMarkdown: String = "",
+    val studyTimelineMarkdown: String = "",
+    val podcastConfig: com.example.data.model.PodcastConfig = com.example.data.model.PodcastConfig(),
     val isStudyToolLoading: Boolean = false,
     val studyToolError: String? = null,
     val rewriteMarkdown: String = "",
     val isRewritingLevel: Boolean = false,
     val rewriteError: String? = null,
     val isTranscribingLecture: Boolean = false,
-    val lectureError: String? = null
+    val lectureError: String? = null,
+    // Full-text transcript viewer (النص الكامل)
+    val showTranscriptSheet: Boolean = false,
+    val transcript: LoadedTranscript? = null,
+    val isTranscriptLoading: Boolean = false,
+    val transcriptError: String? = null
 ) {
     val activeDocuments: List<ParsedDocument>
         get() = loadedDocuments.filter { it.id in activeDocumentIds }
@@ -223,7 +238,7 @@ class MulakhisViewModel(
                 runCatching { aiChatRepo.purgeExpiredTrash(cutoff) }
                 settingsStore.load()
             }
-            _uiState.update { it.copy(settings = loadedSettings) }
+            _uiState.update { it.copy(settings = loadedSettings, isSettingsLoaded = true) }
             ttsManager.applySettings(loadedSettings)
         }
     }
@@ -307,7 +322,10 @@ class MulakhisViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        _uiState.update { it.copy(activeTab = tab, activeResult = null) }
+        _uiState.update { current ->
+            if (current.activeTab == tab && current.activeResult == null) current
+            else current.copy(activeTab = tab, activeResult = null)
+        }
     }
 
     fun openSettingsSheet() {
@@ -774,7 +792,7 @@ class MulakhisViewModel(
         }
     }
 
-    fun transcribeRecordedLecture(audioBytes: ByteArray) {
+    fun transcribeRecordedLecture(audioBytes: ByteArray, onSuccess: () -> Unit = {}) {
         val settings = _uiState.value.settings
         viewModelScope.launch {
             _uiState.update { it.copy(isTranscribingLecture = true, lectureError = null) }
@@ -794,6 +812,7 @@ class MulakhisViewModel(
                 } else {
                     _uiState.update { it.copy(isTranscribingLecture = false, lectureError = null) }
                     handleDirectText("Lecture Recording", transcript)
+                    onSuccess()
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -1561,6 +1580,24 @@ class MulakhisViewModel(
             )
             val savedId = summaryDao.insert(newEntity)
 
+            // Persist the FULL original extracted text (transcript) linked to this summary,
+            // so the user can later copy / export / share the complete book text.
+            // Failure here must never fail the summarization itself.
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (chunks.isNotEmpty()) {
+                        TranscriptStore.save(
+                            context = appContext,
+                            id = TranscriptStore.summaryIdFor(savedId),
+                            title = result.documentTitle,
+                            sourceLabel = listOf(result.formatLabel, scopeLabel).filter { it.isNotBlank() }.joinToString(" • "),
+                            chunks = chunks.map { TranscriptChunk(title = it.title, text = it.text) },
+                            linkedSummaryId = savedId
+                        )
+                    }
+                }
+            }
+
             chatJob?.cancel()
             _uiState.update {
                 it.copy(
@@ -2039,7 +2076,14 @@ class MulakhisViewModel(
                 )
             }
             try {
-                val pageResult = VideoService.search(platform, query, langCode, safePage)
+                val pageResult = VideoService.search(
+                    platform = platform,
+                    query = query,
+                    languageCode = langCode,
+                    page = safePage,
+                    searchApiProvider = state.settings.searchApiProvider,
+                    searchApiKey = state.settings.searchApiKey
+                )
                 if (requestId != videoSearchSeq.get() || cachedVideoSearchKey != searchKey) return@launch
                 videoPageCache[safePage] = pageResult.results to pageResult.hasNextPage
                 _uiState.update {
@@ -2476,7 +2520,9 @@ class MulakhisViewModel(
                     query = query,
                     page = safePage,
                     preferredLangCode = langCode,
-                    strictVerifiedOnly = strictVerified
+                    strictVerifiedOnly = strictVerified,
+                    searchApiProvider = state.settings.searchApiProvider,
+                    searchApiKey = state.settings.searchApiKey
                 )
                 if (requestId != webSearchSeq.get() || cachedWebSearchKey != searchKey) return@launch
                 webPageCache[safePage] = pageResult.results to pageResult.hasNextPage
@@ -2953,6 +2999,204 @@ class MulakhisViewModel(
         _uiState.update { it.copy(pendingChatAttachment = null, isExtractingChatAttachment = false) }
     }
 
+    // ------------------------------------------------------------------
+    // Full-text transcript (النص الكامل): open / create / summarize / attach
+    // ------------------------------------------------------------------
+
+    private var transcriptLoadJob: Job? = null
+
+    fun openTranscriptForResult(result: ActiveSummaryResult) {
+        _uiState.update {
+            it.copy(showTranscriptSheet = true, isTranscriptLoading = true, transcriptError = null)
+        }
+        transcriptLoadJob?.cancel()
+        transcriptLoadJob = viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val fromStore = result.localId?.let { id ->
+                    runCatching { TranscriptStore.loadForSummary(appContext, id) }.getOrNull()
+                }
+                fromStore ?: TranscriptStore.legacyFromSourceContext(
+                    title = result.documentTitle,
+                    sourceLabel = result.scopeLabel,
+                    sourceContext = result.sourceContext,
+                    createdAtMillis = result.createdAtMillis
+                )
+            }
+            _uiState.update { it.copy(isTranscriptLoading = false, transcript = loaded) }
+        }
+    }
+
+    fun openTranscriptForSummary(entity: SummaryEntity) {
+        _uiState.update {
+            it.copy(showTranscriptSheet = true, isTranscriptLoading = true, transcriptError = null)
+        }
+        transcriptLoadJob?.cancel()
+        transcriptLoadJob = viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val fromStore = runCatching {
+                    TranscriptStore.loadForSummary(appContext, entity.id)
+                }.getOrNull()
+                fromStore ?: TranscriptStore.legacyFromSourceContext(
+                    title = entity.documentTitle,
+                    sourceLabel = entity.scopeLabel,
+                    sourceContext = entity.sourceContext,
+                    createdAtMillis = entity.createdAtMillis
+                )
+            }
+            _uiState.update { it.copy(isTranscriptLoading = false, transcript = loaded) }
+        }
+    }
+
+    /** Builds a standalone full-text transcript from currently loaded/active books (no AI call). */
+    fun createTranscriptFromLoadedDocuments() {
+        val state = _uiState.value
+        val docs = state.activeDocuments.ifEmpty { state.loadedDocuments }
+        val multi = docs.size > 1
+        val transcriptChunks = docs.flatMap { doc ->
+            doc.chunks.map { chunk ->
+                val baseTitle = chunk.title.ifBlank { "Part ${chunk.index}" }
+                TranscriptChunk(
+                    title = if (multi) "${doc.title} — $baseTitle" else baseTitle,
+                    text = chunk.text
+                )
+            }
+        }.filter { it.text.isNotBlank() }
+
+        _uiState.update {
+            it.copy(
+                showTranscriptSheet = true,
+                isTranscriptLoading = true,
+                transcriptError = null,
+                transcript = null
+            )
+        }
+        if (transcriptChunks.isEmpty()) {
+            _uiState.update { it.copy(isTranscriptLoading = false) }
+            return
+        }
+        transcriptLoadJob?.cancel()
+        transcriptLoadJob = viewModelScope.launch {
+            val targetDoc = buildSummarizerDocument(docs)
+            val loaded = runCatching {
+                val id = TranscriptStore.standaloneId()
+                TranscriptStore.save(
+                    context = appContext,
+                    id = id,
+                    title = targetDoc.title,
+                    sourceLabel = docs.joinToString(" • ") { it.format.labelAr }.ifBlank { targetDoc.format.labelAr },
+                    chunks = transcriptChunks,
+                    linkedSummaryId = null
+                )
+                withContext(Dispatchers.IO) { TranscriptStore.load(appContext, id) }
+            }.getOrNull()
+            _uiState.update { it.copy(isTranscriptLoading = false, transcript = loaded) }
+        }
+    }
+
+    fun closeTranscript() {
+        _uiState.update { it.copy(showTranscriptSheet = false) }
+    }
+
+    fun deleteCurrentTranscript() {
+        val loaded = _uiState.value.transcript ?: return
+        if (!loaded.meta.isLegacyLimited && loaded.meta.id != "legacy") {
+            val id = loaded.meta.id
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { TranscriptStore.delete(appContext, id) }
+            }
+        }
+        _uiState.update { it.copy(showTranscriptSheet = false, transcript = null) }
+    }
+
+    /** Summarizes the ENTIRE transcript text through the normal Map-Reduce pipeline. */
+    fun summarizeTranscriptWithAi() {
+        val state = _uiState.value
+        val loaded = state.transcript ?: return
+        val chunks = loaded.chunks.mapIndexed { idx, chunk ->
+            val words = TranscriptStore.countWords(chunk.text)
+            DocumentChunk(
+                index = idx + 1,
+                title = chunk.title.ifBlank { "Part ${idx + 1}" },
+                text = chunk.text,
+                wordCount = words,
+                estimatedTokens = (words * 1.5).toInt().coerceAtLeast(1)
+            )
+        }.filter { it.text.isNotBlank() }
+        if (chunks.isEmpty()) return
+
+        val doc = ParsedDocument(
+            id = "transcript_${loaded.meta.id}",
+            title = loaded.meta.title,
+            fileName = "${loaded.meta.id}.txt",
+            format = DocumentFormat.TXT,
+            fileSizeBytes = loaded.meta.charCount.toLong(),
+            totalPages = chunks.size,
+            totalWords = loaded.meta.wordCount,
+            totalEstimatedTokens = chunks.sumOf { it.estimatedTokens },
+            chunks = chunks
+        )
+        lastSummarizedDoc = doc
+        lastSummarizedChunks = chunks
+        lastSummarizedScopeLabel = "النص الكامل"
+        _uiState.update {
+            it.copy(
+                showTranscriptSheet = false,
+                activeResult = null,
+                activeTab = AppTab.SUMMARIZE
+            )
+        }
+        runSummarizerJob(
+            doc = doc,
+            chunks = chunks,
+            scopeLabel = "النص الكامل",
+            style = state.selectedStyle,
+            length = state.selectedLength,
+            customInstructions = state.customInstructions.trim(),
+            targetSizeUnit = state.targetSizeUnit,
+            targetSizeValue = state.targetSizeValue.trim(),
+            outputMode = state.outputMode
+        )
+    }
+
+    /** Attaches the transcript (context-capped) to the standalone AI chat and opens it. */
+    fun attachTranscriptToAiChat() {
+        val state = _uiState.value
+        val loaded = state.transcript ?: return
+        val capChars = 60_000
+        val builder = StringBuilder()
+        var truncated = false
+        for (chunk in loaded.chunks) {
+            if (builder.length >= capChars) {
+                truncated = true
+                break
+            }
+            if (chunk.title.isNotBlank()) builder.append(chunk.title).append('\n')
+            val remaining = capChars - builder.length
+            if (chunk.text.length > remaining) {
+                builder.append(chunk.text.substring(0, remaining.coerceAtLeast(0)))
+                truncated = true
+                break
+            }
+            builder.append(chunk.text).append("\n\n")
+        }
+        if (truncated) {
+            builder.append("\n\n...(تم اختصار النص المرفق ليناسب سياق المحادثة — استخدم «تلخيص النص الكامل بالـ AI» للكتاب كاملاً بدون اختصار)")
+        }
+        val extra = stringsFor(state.settings.appLanguage).extra
+        _uiState.update {
+            it.copy(
+                showTranscriptSheet = false,
+                pendingChatAttachment = ChatAttachment(
+                    name = loaded.meta.title,
+                    isImage = false,
+                    extractedText = builder.toString()
+                ),
+                aiChatInput = extra.transcriptAttachPrompt,
+                showAiChatSheet = true
+            )
+        }
+    }
+
     fun attachDocumentToAiChat(uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isExtractingChatAttachment = true) }
@@ -2983,7 +3227,7 @@ class MulakhisViewModel(
             val settings = _uiState.value.settings
             val attachment = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    val bytes = parser.loadImageAsJpeg(uri, maxDimPx = 1600)
                         ?: return@runCatching null
                     val ocr = runCatching {
                         aiClient.extractTextFromImage(settings, bytes)
@@ -3010,9 +3254,105 @@ class MulakhisViewModel(
         updateAndPersistSettings { it.copy(searchSpeedMode = mode) }
     }
 
+    fun updateNotebookPersona(persona: com.example.data.model.NotebookPersona) {
+        updateAndPersistSettings { it.copy(notebookPersona = persona) }
+    }
+
+    fun updateChatSpeedMode(mode: com.example.data.model.ChatSpeedMode) {
+        updateAndPersistSettings { it.copy(chatSpeedMode = mode) }
+    }
+
+    fun updateAutoFallbackEnabled(enabled: Boolean) {
+        updateAndPersistSettings { it.copy(autoFallbackEnabled = enabled) }
+    }
+
+    fun updateSearchApiProvider(provider: com.example.data.model.SearchApiProvider) {
+        updateAndPersistSettings { it.copy(searchApiProvider = provider) }
+    }
+
+    fun updateSearchApiKey(key: String) {
+        updateAndPersistSettings { it.copy(searchApiKey = key) }
+    }
+
     fun updateSummaryOrganization(summaryId: Long, folder: String, tags: String) {
         viewModelScope.launch(Dispatchers.IO) {
             summaryDao.updateOrganization(summaryId, folder.trim(), tags.trim())
+        }
+    }
+
+    fun updateSummaryMetadata(
+        summaryId: Long,
+        title: String,
+        nickname: String,
+        imageUri: String,
+        customLink: String
+    ) {
+        val cleanTitle = title.trim().take(200)
+        if (cleanTitle.isEmpty()) return
+        val cleanNickname = nickname.trim().take(80)
+        val cleanLink = customLink.trim().take(600).let { raw ->
+            if (raw.startsWith("https://", true) || raw.startsWith("http://", true)) raw else ""
+        }
+        val coversDirPath = java.io.File(appContext.filesDir, "library_covers").absolutePath
+        val cleanImage = imageUri.trim().take(600).let { raw ->
+            when {
+                raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
+                raw.startsWith(coversDirPath) -> raw
+                raw.startsWith("file://$coversDirPath") -> raw
+                else -> ""
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            summaryDao.updateMetadata(summaryId, cleanTitle, cleanNickname, cleanImage, cleanLink)
+            _uiState.update { st ->
+                val active = st.activeResult
+                if (active != null && active.localId == summaryId) {
+                    st.copy(activeResult = active.copy(documentTitle = cleanTitle))
+                } else st
+            }
+        }
+    }
+
+    fun saveLibraryCoverImage(
+        summaryId: Long,
+        sourceUri: android.net.Uri,
+        onSaved: (String) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = runCatching {
+                val coversDir = java.io.File(appContext.filesDir, "library_covers")
+                if (!coversDir.exists()) coversDir.mkdirs()
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appContext.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                val maxDim = 1024
+                var sample = 1
+                while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+                    sample *= 2
+                }
+                val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = appContext.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@runCatching null
+                val outFile = java.io.File(coversDir, "cover_${summaryId}_${System.currentTimeMillis()}.jpg")
+                // Remove older covers for the same summary id to keep storage tiny
+                coversDir.listFiles()?.forEach { existing ->
+                    if (existing.name.startsWith("cover_${summaryId}_") && existing.absolutePath != outFile.absolutePath) {
+                        runCatching { existing.delete() }
+                    }
+                }
+                java.io.FileOutputStream(outFile).use { fos ->
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, fos)
+                }
+                bmp.recycle()
+                outFile.absolutePath
+            }.getOrNull()
+            if (!savedPath.isNullOrBlank()) {
+                withContext(Dispatchers.Main) {
+                    onSaved(savedPath)
+                }
+            }
         }
     }
 
@@ -3086,10 +3426,183 @@ class MulakhisViewModel(
                 studyMindMap = null,
                 studyGlossary = emptyList(),
                 studyComparisonMarkdown = "",
+                studyAudioOverviewMarkdown = "",
+                studyBriefingDocMarkdown = "",
+                studyGuideMarkdown = "",
+                studyFaqMarkdown = "",
+                studyTimelineMarkdown = "",
                 studyToolError = null,
                 isStudyToolLoading = false
             )
         }
+    }
+
+    private fun runStudioMarkdownGenerator(
+        block: suspend (com.example.data.model.ApiSettings) -> String,
+        onSuccess: (MainUiState, String) -> MainUiState
+    ) {
+        val settings = _uiState.value.settings
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val md = withContext(Dispatchers.IO) { block(settings) }
+                if (md.isNotBlank()) {
+                    studyStatsStore.recordStudyActivity()
+                    _statsBump.value++
+                }
+                _uiState.update { st ->
+                    onSuccess(st, md).copy(
+                        isStudyToolLoading = false,
+                        studyToolError = if (md.isBlank()) "Could not generate content. Please retry." else null
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun updatePodcastConfig(config: com.example.data.model.PodcastConfig) {
+        val isAr = _uiState.value.settings.appLanguage.usesArabicUi
+        _uiState.update { it.copy(podcastConfig = config) }
+        val (hostA, hostB) = config.hostNames(isAr)
+        val (pitchA, pitchB) = config.hostPitches()
+        ttsManager.updatePodcastVoices(
+            hostAVoice = config.hostAVoice,
+            hostBVoice = config.hostBVoice,
+            hostAPitch = pitchA,
+            hostBPitch = pitchB,
+            hostAName = hostA,
+            hostBName = hostB
+        )
+    }
+
+    fun previewPodcastVoice(voice: com.example.data.model.GeminiVoice, isHostB: Boolean) {
+        val settings = _uiState.value.settings
+        val isAr = settings.appLanguage.usesArabicUi
+        val config = _uiState.value.podcastConfig
+        val (pitchA, pitchB) = config.hostPitches()
+        val pitch = if (isHostB) pitchB else pitchA
+        val sample = if (isAr) {
+            "أهلاً بك! هذا نموذج سريع لصوت ${voice.voiceName} في البودكاست الصوتي."
+        } else {
+            "Hi! This is a quick voice preview of ${voice.voiceName} for your podcast."
+        }
+        ttsManager.previewVoice(
+            voice = voice,
+            pitch = pitch,
+            sampleText = sample,
+            settings = settings
+        )
+    }
+
+    fun generateAudioOverview(title: String, markdown: String) {
+        val cfg = _uiState.value.podcastConfig
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateAudioOverviewPodcast(title, markdown, s, cfg) },
+            onSuccess = { st, md -> st.copy(studyAudioOverviewMarkdown = md) }
+        )
+    }
+
+    fun playPodcastAudio(title: String, scriptMarkdown: String) {
+        if (scriptMarkdown.isBlank()) return
+        val settings = _uiState.value.settings
+        val cfg = _uiState.value.podcastConfig
+        val isAr = settings.appLanguage.usesArabicUi
+        val (hostA, hostB) = cfg.hostNames(isAr)
+        val (pitchA, pitchB) = cfg.hostPitches()
+        val turns = com.example.data.ai.StudyToolsService.parsePodcastTurns(
+            scriptMarkdown = scriptMarkdown,
+            hostAName = hostA,
+            hostBName = hostB,
+            hostAVoice = cfg.hostAVoice,
+            hostBVoice = cfg.hostBVoice,
+            hostAPitch = pitchA,
+            hostBPitch = pitchB
+        )
+        ttsManager.startPodcast(
+            title = if (isAr) "بودكاست: $title" else "Podcast: $title",
+            turns = turns,
+            rawTranscript = scriptMarkdown,
+            settings = settings
+        )
+    }
+
+    fun generateAndPlayAudioPodcast(
+        title: String,
+        markdown: String,
+        forceRegenerate: Boolean = false,
+        onPlaybackStarted: () -> Unit = {}
+    ) {
+        val existing = _uiState.value.studyAudioOverviewMarkdown
+        if (!forceRegenerate && existing.isNotBlank()) {
+            playPodcastAudio(title, existing)
+            onPlaybackStarted()
+            return
+        }
+        val settings = _uiState.value.settings
+        val cfg = _uiState.value.podcastConfig
+        viewModelScope.launch {
+            _uiState.update { it.copy(isStudyToolLoading = true, studyToolError = null) }
+            try {
+                val script = withContext(Dispatchers.IO) {
+                    studyToolsService.generateAudioOverviewPodcast(title, markdown, settings, cfg)
+                }
+                if (script.isNotBlank()) {
+                    studyStatsStore.recordStudyActivity()
+                    _statsBump.value++
+                }
+                _uiState.update {
+                    it.copy(
+                        studyAudioOverviewMarkdown = script,
+                        isStudyToolLoading = false,
+                        studyToolError = if (script.isBlank()) "Could not generate podcast. Please retry." else null
+                    )
+                }
+                if (script.isNotBlank()) {
+                    playPodcastAudio(title, script)
+                    onPlaybackStarted()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isStudyToolLoading = false, studyToolError = e.localizedMessage ?: "Error")
+                }
+            }
+        }
+    }
+
+    fun generateBriefingDoc(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateBriefingDoc(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyBriefingDocMarkdown = md) }
+        )
+    }
+
+    fun generateStudyGuide(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateStudyGuide(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyGuideMarkdown = md) }
+        )
+    }
+
+    fun generateFaq(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateFaq(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyFaqMarkdown = md) }
+        )
+    }
+
+    fun generateTimeline(title: String, markdown: String) {
+        runStudioMarkdownGenerator(
+            block = { s -> studyToolsService.generateTimeline(title, markdown, s) },
+            onSuccess = { st, md -> st.copy(studyTimelineMarkdown = md) }
+        )
     }
 
     fun generateFlashcards(title: String, markdown: String) {
@@ -3191,7 +3704,7 @@ class MulakhisViewModel(
         val prompt = msgs[lastUserIdx].text
         val trimmedHistory = msgs.take(lastUserIdx)
         _uiState.update { it.copy(aiChatMessages = trimmedHistory) }
-        sendAiChatMessage(overridePrompt = prompt)
+        sendAiChatMessage(overridePrompt = prompt, bypassCache = true)
     }
 
     fun exportAiChatMarkdown(): String {
@@ -3271,7 +3784,7 @@ class MulakhisViewModel(
         startDeepResearch()
     }
 
-    fun sendAiChatMessage(overridePrompt: String? = null) {
+    fun sendAiChatMessage(overridePrompt: String? = null, bypassCache: Boolean = false) {
         val state = _uiState.value
         val userText = (overridePrompt ?: state.aiChatInput).trim()
         if (userText.isEmpty() || state.isAiChatBusy) return
@@ -3319,6 +3832,8 @@ class MulakhisViewModel(
         aiChatBotJob = viewModelScope.launch {
             var lastEmitMs = 0L
             var earlySources: List<com.example.data.model.AiChatSourceRef> = emptyList()
+            var responseModeTag = ""
+            var responseElapsedMs = 0L
             try {
                 val (reply, sources) = aiChatBotService.sendMessage(
                     userMessage = userText,
@@ -3327,6 +3842,9 @@ class MulakhisViewModel(
                     verifiedOnly = verifiedOnly,
                     settings = settings,
                     attachmentContext = attachmentContext,
+                    chatSpeedMode = settings.chatSpeedMode,
+                    persona = settings.notebookPersona,
+                    bypassCache = bypassCache,
                     onStatus = { status ->
                         _uiState.update { st -> st.copy(aiChatStatusText = status) }
                     },
@@ -3340,7 +3858,9 @@ class MulakhisViewModel(
                                 text = if (existingIdx >= 0) st.aiChatMessages[existingIdx].text else "",
                                 timestampMillis = System.currentTimeMillis(),
                                 usedWebSearch = readySources.isNotEmpty(),
-                                sources = readySources
+                                sources = readySources,
+                                modeTag = responseModeTag,
+                                responseTimeMs = responseElapsedMs
                             )
                             val updatedList = if (existingIdx >= 0) {
                                 st.aiChatMessages.toMutableList().apply { set(existingIdx, msg) }
@@ -3352,7 +3872,7 @@ class MulakhisViewModel(
                     },
                     onStreamDelta = { partial ->
                         val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastEmitMs < 55L && lastEmitMs != 0L) return@sendMessage
+                        if (nowMs - lastEmitMs < 40L && lastEmitMs != 0L) return@sendMessage
                         lastEmitMs = nowMs
                         _uiState.update { st ->
                             val existingIdx = st.aiChatMessages.indexOfFirst { it.id == assistantId }
@@ -3361,8 +3881,10 @@ class MulakhisViewModel(
                                 isUser = false,
                                 text = partial,
                                 timestampMillis = nowMs,
-                                usedWebSearch = webEnabled,
-                                sources = earlySources
+                                usedWebSearch = webEnabled && earlySources.isNotEmpty(),
+                                sources = earlySources,
+                                modeTag = responseModeTag,
+                                responseTimeMs = responseElapsedMs
                             )
                             val updatedList = if (existingIdx >= 0) {
                                 st.aiChatMessages.toMutableList().apply { set(existingIdx, updatedMsg) }
@@ -3371,6 +3893,10 @@ class MulakhisViewModel(
                             }
                             st.copy(aiChatMessages = updatedList)
                         }
+                    },
+                    onMetaReady = { tag, elapsed ->
+                        responseModeTag = tag
+                        responseElapsedMs = elapsed
                     }
                 )
 
@@ -3381,8 +3907,10 @@ class MulakhisViewModel(
                         isUser = false,
                         text = reply,
                         timestampMillis = System.currentTimeMillis(),
-                        usedWebSearch = webEnabled && sources.isNotEmpty(),
-                        sources = sources
+                        usedWebSearch = sources.isNotEmpty(),
+                        sources = sources,
+                        responseTimeMs = responseElapsedMs,
+                        modeTag = responseModeTag
                     )
                     val updatedList = if (existingIdx >= 0) {
                         st.aiChatMessages.toMutableList().apply { set(existingIdx, finalMsg) }

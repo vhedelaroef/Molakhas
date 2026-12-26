@@ -403,6 +403,7 @@ open class FirebaseAiService(
         history: List<Pair<Boolean, String>>,
         userMessage: String,
         maxOutputTokens: Int = 4096,
+        ultraFast: Boolean = false,
         onStreamDelta: (String) -> Unit = {}
     ): String {
         val trimmedMessage = userMessage.trim()
@@ -416,17 +417,17 @@ open class FirebaseAiService(
                     text(text)
                 }
             }
-        val safeMaxTokens = maxOutputTokens.coerceIn(512, 4096)
+        val safeMaxTokens = maxOutputTokens.coerceIn(if (ultraFast) 512 else 1024, 16384)
 
         try {
             return withAppCheckRetry {
                 val primary = createModel(PRIMARY_FAST_MODEL, ThinkingLevel.MINIMAL, systemPrompt, safeMaxTokens)
-                val fallback = createModel(FALLBACK_QUALITY_MODEL, ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
+                val fallback = createModel(FALLBACK_QUALITY_MODEL, if (ultraFast) ThinkingLevel.MINIMAL else ThinkingLevel.LOW, systemPrompt, safeMaxTokens)
                 runStreamWithUnaryFallback(
                     primary = primary,
                     fallback = fallback,
-                    primaryTimeoutMs = 18_000L,
-                    fallbackTimeoutMs = 28_000L,
+                    primaryTimeoutMs = if (ultraFast) 10_000L else 18_000L,
+                    fallbackTimeoutMs = if (ultraFast) 16_000L else 28_000L,
                     streamCall = { model ->
                         val chat = model.startChat(history = chatHistory)
                         val accumulated = StringBuilder()

@@ -3,9 +3,17 @@ package com.example.data.video
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import com.example.data.model.SearchApiProvider
+import com.example.data.web.RawSearchResult
+import com.example.data.web.SearchEngineHelper
+import com.example.data.web.WebService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,8 +22,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import com.example.data.web.RawSearchResult
-import com.example.data.web.SearchEngineHelper
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ProtocolException
@@ -81,6 +87,15 @@ object VideoService {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
+    private data class CachedVideoSearch(val page: VideoSearchPage, val savedAtMs: Long)
+    private val videoSearchCacheLock = Any()
+    private val videoSearchCache = object : LinkedHashMap<String, CachedVideoSearch>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedVideoSearch>?): Boolean {
+            return size > 40
+        }
+    }
+    private const val VIDEO_SEARCH_CACHE_TTL_MS = 300_000L
+
     private val URL_REGEX = Regex("""https?://[^\s,;"'<>]+""", RegexOption.IGNORE_CASE)
     private val YT_ID_PATTERNS = listOf(
         Regex("""(?:youtube\.com/watch\?.*?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/embed/|youtube\.com/live/)([A-Za-z0-9_-]{11})"""),
@@ -98,11 +113,24 @@ object VideoService {
         platform: VideoPlatform,
         query: String,
         languageCode: String = "en",
-        page: Int = 1
+        page: Int = 1,
+        searchApiProvider: SearchApiProvider = SearchApiProvider.AUTO_FREE,
+        searchApiKey: String = ""
     ): VideoSearchPage = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         val safePage = page.coerceAtLeast(1)
         if (trimmed.isEmpty()) return@withContext VideoSearchPage(emptyList(), safePage, false)
+
+        val effectiveApiProvider = if (searchApiKey.isNotBlank()) searchApiProvider else SearchApiProvider.AUTO_FREE
+        val cacheKey = "${platform.name}|${trimmed.lowercase()}|$languageCode|$safePage|${effectiveApiProvider.name}"
+        val nowMs = System.currentTimeMillis()
+        synchronized(videoSearchCacheLock) {
+            videoSearchCache[cacheKey]?.let { hit ->
+                if (nowMs - hit.savedAtMs < VIDEO_SEARCH_CACHE_TTL_MS && hit.page.results.isNotEmpty()) {
+                    return@withContext hit.page
+                }
+            }
+        }
 
         val directItem = if (safePage == 1) {
             SearchEngineHelper.detectDirectUrl(trimmed)?.let { directUrl ->
@@ -146,7 +174,9 @@ object VideoService {
                         !lower.contains("/about")
                 },
                 page = safePage,
-                languageCode = languageCode
+                languageCode = languageCode,
+                searchApiProvider = effectiveApiProvider,
+                searchApiKey = searchApiKey
             )
             VideoPlatform.INSTAGRAM -> searchWithFallbackQueries(
                 platform = VideoPlatform.INSTAGRAM,
@@ -163,7 +193,9 @@ object VideoService {
                     isValidInstagramPublicUrl(url)
                 },
                 page = safePage,
-                languageCode = languageCode
+                languageCode = languageCode,
+                searchApiProvider = effectiveApiProvider,
+                searchApiKey = searchApiKey
             )
             VideoPlatform.FACEBOOK -> searchWithFallbackQueries(
                 platform = VideoPlatform.FACEBOOK,
@@ -171,7 +203,6 @@ object VideoService {
                     "site:facebook.com/reel $trimmed",
                     "site:facebook.com/watch $trimmed",
                     "site:facebook.com/videos $trimmed",
-                    "site:facebook.com $trimmed",
                     "facebook video $trimmed"
                 ),
                 filter = { url -> isValidFacebookContentUrl(url) },
@@ -185,15 +216,16 @@ object VideoService {
                         !lower.contains("/terms")
                 },
                 page = safePage,
-                languageCode = languageCode
+                languageCode = languageCode,
+                searchApiProvider = effectiveApiProvider,
+                searchApiKey = searchApiKey
             )
             VideoPlatform.X -> searchWithFallbackQueries(
                 platform = VideoPlatform.X,
                 queries = listOf(
                     "site:x.com $trimmed status",
                     "site:twitter.com $trimmed status",
-                    "site:x.com $trimmed",
-                    "site:twitter.com $trimmed"
+                    "site:x.com $trimmed"
                 ),
                 filter = { url -> X_STATUS_REGEX.containsMatchIn(url) },
                 fallbackFilter = { url ->
@@ -206,11 +238,13 @@ object VideoService {
                         !lower.contains("help.x.com")
                 },
                 page = safePage,
-                languageCode = languageCode
+                languageCode = languageCode,
+                searchApiProvider = effectiveApiProvider,
+                searchApiKey = searchApiKey
             )
         }
 
-        if (directItem != null) {
+        val finalPage = if (directItem != null) {
             val merged = buildList {
                 add(directItem)
                 rawPage.results.forEach { if (it.id != directItem.id || it.platform != directItem.platform) add(it) }
@@ -219,6 +253,12 @@ object VideoService {
         } else {
             rawPage
         }
+        if (finalPage.results.isNotEmpty()) {
+            synchronized(videoSearchCacheLock) {
+                videoSearchCache[cacheKey] = CachedVideoSearch(finalPage, System.currentTimeMillis())
+            }
+        }
+        finalPage
     }
 
     private fun isValidInstagramPublicUrl(url: String): Boolean {
@@ -255,6 +295,7 @@ object VideoService {
         found.forEach { rawUrl ->
             val platform = detectPlatform(rawUrl) ?: defaultPlatform
             val cleanUrl = normalizeVideoUrl(platform, rawUrl.trim())
+            if (!SearchEngineHelper.isSafePublicUrl(cleanUrl)) return@forEach
             val id = buildStableId(platform, cleanUrl)
             if (seen.add("${platform.name}:$id")) {
                 val thumb = if (platform == VideoPlatform.YOUTUBE) {
@@ -526,8 +567,8 @@ object VideoService {
         if (title.startsWith("YouTube Video") || author.isBlank()) {
             val oembed = fetchJson("https://www.youtube.com/oembed?format=json&url=${URLEncoder.encode(watchUrl, "UTF-8")}")
             if (oembed != null) {
-                title = oembed.optString("title").ifBlank { title }
-                author = oembed.optString("author_name").ifBlank { author }
+                title = oembed.optCleanString("title").ifBlank { title }
+                author = oembed.optCleanString("author_name").ifBlank { author }
             }
         }
 
@@ -703,7 +744,7 @@ object VideoService {
             if (!rawMime.startsWith("audio/")) continue
             val url = f.optString("url").trim()
             if (!url.startsWith("http")) continue
-            val contentLength = f.optString("contentLength").toLongOrNull() ?: (f.optLong("bitrate", 128000L) * 60L)
+            val contentLength = f.optString("contentLength").toLongOrNull() ?: ((f.optLong("bitrate", 128000L) / 8L) * 60L)
             if (contentLength in 1L..maxAudioBytes.toLong() && contentLength < bestSize) {
                 bestSize = contentLength
                 bestUrl = url
@@ -732,7 +773,11 @@ object VideoService {
     }
 
     private fun fetchYouTubeCaptions(baseUrl: String, startSec: Long?, endSec: Long?): String {
-        val json3Url = if (baseUrl.contains("fmt=")) baseUrl else "$baseUrl&fmt=json3"
+        val json3Url = when {
+            baseUrl.contains("fmt=") -> baseUrl
+            baseUrl.contains("?") -> "$baseUrl&fmt=json3"
+            else -> "$baseUrl?fmt=json3"
+        }
         val jsonBody = runCatching { fetchText(json3Url) }.getOrNull()
         if (!jsonBody.isNullOrBlank() && jsonBody.trimStart().startsWith("{")) {
             val parsed = parseJson3Captions(jsonBody, startSec, endSec)
@@ -880,16 +925,16 @@ object VideoService {
             val tikwm = fetchJson("https://www.tikwm.com/api/?url=${URLEncoder.encode(resolvedUrl, "UTF-8")}")
             val data = tikwm?.optJSONObject("data")
             if (data != null) {
-                if (description.isBlank()) description = data.optString("title").trim()
+                if (description.isBlank()) description = data.optCleanString("title")
                 if (title.startsWith("TikTok Video") && description.isNotBlank()) title = description.take(90)
-                if (author.isBlank()) author = data.optJSONObject("author")?.optString("nickname").orEmpty()
-                if (thumbUrl.isBlank()) thumbUrl = data.optString("cover").orEmpty()
-                val play = data.optString("play").trim()
+                if (author.isBlank()) author = data.optJSONObject("author")?.optCleanString("nickname").orEmpty()
+                if (thumbUrl.isBlank()) thumbUrl = data.optCleanString("cover")
+                val play = data.optCleanString("play")
                 if (play.startsWith("http")) {
                     mediaUrl = play
                     mediaMime = "video/mp4"
                 }
-                val music = data.optString("music").trim()
+                val music = data.optCleanString("music")
                 if (music.startsWith("http") && musicFallbackUrl.isBlank()) {
                     musicFallbackUrl = music
                 }
@@ -905,13 +950,14 @@ object VideoService {
 
             if (candidates.isNotEmpty()) {
                 onStatus("لا توجد ترجمة — جارٍ تحميل صوت TikTok وتفريغه بالذكاء الاصطناعي...")
-                val headers = buildMap {
-                    put("User-Agent", DESKTOP_UA)
-                    put("Referer", "https://www.tiktok.com/")
-                    if (cookieHeader.isNotBlank()) put("Cookie", cookieHeader)
-                }
-
                 for ((candUrl, candMime) in candidates) {
+                    val host = runCatching { java.net.URI(candUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+                    val isTikTokHost = host == "tiktok.com" || host.endsWith(".tiktok.com")
+                    val headers = buildMap {
+                        put("User-Agent", DESKTOP_UA)
+                        put("Referer", "https://www.tiktok.com/")
+                        if (isTikTokHost && cookieHeader.isNotBlank()) put("Cookie", cookieHeader)
+                    }
                     val bytes = runCatching {
                         downloadMediaBytes(candUrl, headers, maxAudioBytes)
                     }.getOrNull()
@@ -1171,7 +1217,7 @@ object VideoService {
         }
 
         // Reader fallback (r.jina.ai) if Facebook post text is still sparse
-        if (countWords(description) < 20) {
+        if (countWords(description) < 20 && SearchEngineHelper.isSafePublicUrl(resolvedUrl)) {
             val readerText = runCatching {
                 fetchText("https://r.jina.ai/$resolvedUrl", mapOf("Accept" to "text/plain"))
             }.getOrNull()?.trim().orEmpty()
@@ -1339,7 +1385,7 @@ object VideoService {
         }
 
         // 3) Reader fallback (r.jina.ai) if still empty
-        if (postText.isBlank()) {
+        if (postText.isBlank() && SearchEngineHelper.isSafePublicUrl(canonicalUrl)) {
             val readerText = runCatching {
                 fetchText("https://r.jina.ai/$canonicalUrl", mapOf("Accept" to "text/plain"))
             }.getOrNull()?.trim().orEmpty()
@@ -1423,14 +1469,16 @@ object VideoService {
 
     // --- Resilient Multi-Query / Multi-Engine Search (via SearchEngineHelper) ---
 
-    private fun searchWithFallbackQueries(
+    private suspend fun searchWithFallbackQueries(
         platform: VideoPlatform,
         queries: List<String>,
         filter: (String) -> Boolean,
         fallbackFilter: ((String) -> Boolean)? = null,
         page: Int = 1,
-        languageCode: String = "en"
-    ): VideoSearchPage {
+        languageCode: String = "en",
+        searchApiProvider: SearchApiProvider = SearchApiProvider.AUTO_FREE,
+        searchApiKey: String = ""
+    ): VideoSearchPage = coroutineScope {
         val safePage = page.coerceAtLeast(1)
         val acceptLang = if (languageCode == "ar") "ar,en-US;q=0.9,en;q=0.8" else "$languageCode,en-US;q=0.9,en;q=0.8"
         val collected = mutableListOf<VideoItem>()
@@ -1448,15 +1496,40 @@ object VideoService {
             }
         }
 
-        for (q in queries) {
-            if (collected.size >= SearchEngineHelper.RESULTS_PER_PAGE) break
-            val raw: List<RawSearchResult> = SearchEngineHelper.searchPage(
-                query = q,
-                page = safePage,
-                acceptLang = acceptLang,
-                desiredCount = 15,
-                fetcher = { url, headers -> runCatching { fetchSearchText(url, headers) }.getOrNull() }
-            )
+        // Launch all fallback queries in parallel (fastMode = true) so TikTok/IG/FB/X respond in ~3-6s instead of 36-60s!
+        val useExternalApi = searchApiProvider != SearchApiProvider.AUTO_FREE && searchApiKey.isNotBlank()
+        val parallelResults: List<List<RawSearchResult>> = queries.map { q ->
+            async(Dispatchers.IO) {
+                withTimeoutOrNull(if (useExternalApi) 6_000L else 5_200L) {
+                    val apiHits = if (useExternalApi) {
+                        WebService.searchViaExternalApi(
+                            provider = searchApiProvider,
+                            apiKey = searchApiKey.trim(),
+                            query = q,
+                            page = safePage,
+                            langCode = languageCode,
+                            count = 12
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    if (apiHits.isNotEmpty()) {
+                        apiHits
+                    } else {
+                        SearchEngineHelper.searchPage(
+                            query = q,
+                            page = safePage,
+                            acceptLang = acceptLang,
+                            desiredCount = 12,
+                            fastMode = true,
+                            fetcher = { url, headers -> runCatching { fetchSearchText(url, headers) }.getOrNull() }
+                        )
+                    }
+                }.orEmpty()
+            }
+        }.awaitAll()
+
+        parallelResults.forEach { raw ->
             if (raw.size >= 8) hadFullRawPage = true
             addItems(collected, seenIds, buildSearchItems(platform, raw, filter))
             if (fallbackFilter != null && collected.size < 4 && fallbackCollected.size < SearchEngineHelper.RESULTS_PER_PAGE) {
@@ -1468,7 +1541,7 @@ object VideoService {
         val pageItems = finalList.take(SearchEngineHelper.RESULTS_PER_PAGE)
         val hasNext = finalList.size > SearchEngineHelper.RESULTS_PER_PAGE ||
             (pageItems.isNotEmpty() && (hadFullRawPage || pageItems.size >= 7))
-        return VideoSearchPage(
+        VideoSearchPage(
             results = pageItems,
             page = safePage,
             hasNextPage = hasNext
@@ -1541,6 +1614,9 @@ object VideoService {
     internal fun normalizeVideoUrl(platform: VideoPlatform, url: String): String {
         val trimmed = url.trim()
         return when (platform) {
+            VideoPlatform.TIKTOK -> {
+                if (trimmed.contains("/video/")) trimmed.substringBefore('?') else trimmed
+            }
             VideoPlatform.INSTAGRAM -> {
                 val base = trimmed.substringBefore('?')
                 val code = IG_CODE_REGEX.find(base)?.groupValues?.get(1)
@@ -1700,6 +1776,9 @@ object VideoService {
         }
     }
 
+    private fun JSONObject.optCleanString(key: String): String =
+        if (isNull(key)) "" else optString(key, "").trim()
+
     private fun decodeHtmlEntities(s: String): String = s
         .replace("&amp;", "&")
         .replace("&lt;", "<")
@@ -1709,8 +1788,13 @@ object VideoService {
         .replace("&apos;", "'")
         .replace("&#x27;", "'")
         .replace("&nbsp;", " ")
+        .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
+        }
         .replace(Regex("&#(\\d+);")) { m ->
-            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
 
     private fun formatDuration(totalSec: Long): String {
@@ -1790,6 +1874,7 @@ object VideoService {
         headers: Map<String, String>,
         maxBytes: Int
     ): ByteArray? {
+        if (!SearchEngineHelper.isSafePublicUrl(url)) return null
         val builder = Request.Builder().url(url)
         headers.forEach { (k, v) -> builder.header(k, v) }
         return executeWithFallback(builder.build()) { resp ->

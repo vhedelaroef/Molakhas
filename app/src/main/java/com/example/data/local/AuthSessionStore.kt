@@ -17,7 +17,7 @@ data class SavedAuthProfile(
 }
 
 /**
- * Durable local login session marker backed by synchronous SharedPreferences commits.
+ * Durable local login session marker backed by SharedPreferences (asynchronous `.apply()` writes).
  * Stores non-secret user display metadata and explicit sign-out intent so returning users
  * stay seamlessly signed in across app launches, restarts, and updates without re-logging in.
  */

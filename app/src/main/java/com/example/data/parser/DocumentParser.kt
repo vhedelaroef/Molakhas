@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
@@ -35,6 +37,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.StringWriter
+import java.net.URLDecoder
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
@@ -431,10 +434,12 @@ class DocumentParser(private val context: Context) {
         onProgress("استخراج فصول كتاب EPUB...")
         val orderedHtmlPaths = if (spineIds.isNotEmpty() && manifest.isNotEmpty()) {
             spineIds.mapNotNull { id ->
-                val href = manifest[id]?.substringBefore('#') ?: return@mapNotNull null
+                val rawHref = manifest[id]?.substringBefore('#') ?: return@mapNotNull null
+                val href = runCatching { URLDecoder.decode(rawHref, "UTF-8") }.getOrDefault(rawHref)
                 val candidate = "$opfDir$href".replace(Regex("/+"), "/")
                 entries.keys.firstOrNull { it.equals(candidate, true) }
                     ?: entries.keys.firstOrNull { it.endsWith("/$href", true) || it.equals(href, true) }
+                    ?: entries.keys.firstOrNull { it.endsWith("/$rawHref", true) || it.equals(rawHref, true) }
             }.distinct()
         } else {
             entries.keys.filter {
@@ -687,6 +692,8 @@ class DocumentParser(private val context: Context) {
 
     suspend fun loadImageAsJpeg(uri: Uri, maxDimPx: Int = 1200): ByteArray? =
         withContext(Dispatchers.IO) {
+            var bmp: Bitmap? = null
+            var rotated: Bitmap? = null
             try {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use {
@@ -697,15 +704,44 @@ class DocumentParser(private val context: Context) {
                     sample *= 2
                 }
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val bmp = context.contentResolver.openInputStream(uri)?.use {
+                bmp = context.contentResolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(it, null, opts)
                 } ?: return@withContext null
+
+                val orientation = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        ExifInterface(stream).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL
+                        )
+                    } ?: ExifInterface.ORIENTATION_NORMAL
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+                val matrix = Matrix().apply {
+                    when (orientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                        ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                        ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                    }
+                }
+                val finalBmp = if (!matrix.isIdentity) {
+                    rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                    rotated
+                } else {
+                    bmp
+                }
                 val out = ByteArrayOutputStream(96 * 1024)
-                bmp.compress(Bitmap.CompressFormat.JPEG, 76, out)
-                bmp.recycle()
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 76, out)
                 out.toByteArray()
             } catch (_: Exception) {
                 null
+            } finally {
+                if (rotated != null && rotated !== bmp) {
+                    runCatching { rotated?.recycle() }
+                }
+                runCatching { bmp?.recycle() }
             }
         }
 
@@ -928,7 +964,7 @@ class DocumentParser(private val context: Context) {
         internal const val MAX_ZIP_ENTRY_BYTES = 25L * 1024 * 1024
         internal const val MAX_DOCX_XML_BYTES = 35L * 1024 * 1024
         internal const val MAX_ZIP_ENTRIES = 10_000
-        private const val MAX_TEXT_READ_BYTES = 60 * 1024 * 1024
+        private const val MAX_TEXT_READ_BYTES = 20 * 1024 * 1024
 
         private val HTML_SCRIPT_STYLE_REGEX = Regex("(?is)<(script|style|head).*?>.*?</\\1>")
         private val HTML_BLOCK_TAG_REGEX = Regex("(?i)</?(p|div|br|h[1-6]|li|tr|blockquote)[^>]*>")

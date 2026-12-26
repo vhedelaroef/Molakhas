@@ -60,6 +60,7 @@ class GeminiModesIsolationTest {
             history: List<Pair<Boolean, String>>,
             userMessage: String,
             maxOutputTokens: Int,
+            ultraFast: Boolean,
             onStreamDelta: (String) -> Unit
         ): String {
             val res = handleCall()

@@ -302,7 +302,8 @@ object SummaryExporter {
     private fun markdownToSpanned(markdown: String, headingColor: Int): CharSequence {
         val builder = SpannableStringBuilder()
         val lines = markdown.replace("\r\n", "\n").split("\n")
-        lines.forEachIndexed { idx, rawLine ->
+        val filteredLines = lines.filterNot { it.trim().startsWith("```") }
+        filteredLines.forEachIndexed { idx, rawLine ->
             val line = rawLine.trimEnd()
             val trimmed = line.trim()
             val start = builder.length
@@ -328,44 +329,54 @@ object SummaryExporter {
                 }
                 trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                     builder.append("• ")
-                    appendInlineBold(builder, trimmed.drop(2))
-                }
-                trimmed.startsWith("```") -> {
-                    // skip code fence markers cleanly
+                    appendInlineMarkdown(builder, trimmed.drop(2))
                 }
                 else -> {
-                    appendInlineBold(builder, line)
+                    appendInlineMarkdown(builder, line)
                 }
             }
-            if (idx < lines.lastIndex) builder.append("\n")
+            if (idx < filteredLines.lastIndex) builder.append("\n")
         }
         return builder
     }
 
     private fun stripInlineMarkdown(text: String): String =
-        text.replace("**", "").replace("__", "").replace("`", "")
+        text.replace(MARKDOWN_LINK_REGEX, "$1")
+            .replace("**", "")
+            .replace("__", "")
+            .replace(Regex("(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)"), "$1")
+            .replace("`", "")
 
-    private fun appendInlineBold(builder: SpannableStringBuilder, text: String) {
-        val clean = text.replace("`", "")
+    private fun appendInlineMarkdown(builder: SpannableStringBuilder, text: String) {
+        val clean = text.replace(MARKDOWN_LINK_REGEX, "$1").replace("`", "")
         var i = 0
         while (i < clean.length) {
-            val open = clean.indexOf("**", i)
-            if (open < 0) {
-                builder.append(clean.substring(i))
-                break
+            if (clean.startsWith("**", i)) {
+                val close = clean.indexOf("**", i + 2)
+                if (close > i + 2) {
+                    val bStart = builder.length
+                    builder.append(clean.substring(i + 2, close))
+                    builder.setSpan(StyleSpan(Typeface.BOLD), bStart, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    i = close + 2
+                    continue
+                }
             }
-            val close = clean.indexOf("**", open + 2)
-            if (close < 0) {
-                builder.append(clean.substring(i))
-                break
+            if (clean[i] == '*' && !clean.startsWith("**", i)) {
+                val close = clean.indexOf('*', i + 1)
+                if (close > i + 1) {
+                    val iStart = builder.length
+                    builder.append(clean.substring(i + 1, close))
+                    builder.setSpan(StyleSpan(Typeface.ITALIC), iStart, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    i = close + 1
+                    continue
+                }
             }
-            builder.append(clean.substring(i, open))
-            val bStart = builder.length
-            builder.append(clean.substring(open + 2, close))
-            builder.setSpan(StyleSpan(Typeface.BOLD), bStart, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            i = close + 2
+            builder.append(clean[i])
+            i++
         }
     }
+
+    private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)]\\([^)]+\\)")
 
     private fun buildStaticLayout(
         text: CharSequence,

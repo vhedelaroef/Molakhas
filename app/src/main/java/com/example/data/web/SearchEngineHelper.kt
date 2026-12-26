@@ -244,7 +244,9 @@ object SearchEngineHelper {
             if (first == 172 && second != null && second in 16..31) return@runCatching false
             if (first == 100 && second != null && second in 64..127) return@runCatching false
         }
-        if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("::ffff:")) {
+        if (host.startsWith("fe80:") || host.startsWith("::ffff:") ||
+            (host.contains(':') && (host.startsWith("fc") || host.startsWith("fd")))
+        ) {
             return@runCatching false
         }
         true
@@ -600,13 +602,12 @@ object SearchEngineHelper {
         var clean = normalizeTextForMatch(raw).trim()
         if (clean.isEmpty()) return ""
         // Strip Arabic proclitic + definite article prefixes progressively
-        if (clean.length >= 5 && clean.startsWith("وال") || clean.startsWith("فال") ||
-            clean.startsWith("بال") || clean.startsWith("كال") || clean.startsWith("لل")
+        if (clean.length >= 5 && (clean.startsWith("وال") || clean.startsWith("فال") ||
+                clean.startsWith("بال") || clean.startsWith("كال"))
         ) {
-            val stripped = if (clean.startsWith("لل")) "ل" + clean.substring(2) else clean.substring(3)
-            if (stripped.length >= 2) {
-                clean = if (clean.startsWith("لل") && stripped.length >= 3) clean.substring(2) else clean.substring(3)
-            }
+            clean = clean.substring(3)
+        } else if (clean.length >= 5 && clean.startsWith("لل")) {
+            clean = clean.substring(2)
         } else if (clean.length >= 4 && clean.startsWith("ال")) {
             clean = clean.substring(2)
         } else if (clean.length >= 4 && (clean[0] == 'و' || clean[0] == 'ف' || clean[0] == 'ب' || clean[0] == 'ل' || clean[0] == 'ك') &&
@@ -780,7 +781,16 @@ object SearchEngineHelper {
                 noHash
             } else {
                 val newQuery = kept.joinToString("&").takeIf { it.isNotBlank() }
-                URI(uri.scheme, uri.authority, uri.path, newQuery, null).toString()
+                buildString {
+                    append(uri.scheme)
+                    append("://")
+                    append(uri.rawAuthority ?: return noHash)
+                    append(uri.rawPath ?: "")
+                    if (newQuery != null) {
+                        append('?')
+                        append(newQuery)
+                    }
+                }
             }
         }.getOrDefault(noHash)
     }
@@ -1291,9 +1301,11 @@ object SearchEngineHelper {
         .replace("&raquo;", "»")
         .replace("&laquo;", "«")
         .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
-            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
         .replace(Regex("&#(\\d+);")) { m ->
-            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else m.value
         }
 }

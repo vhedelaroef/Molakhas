@@ -12,16 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,7 +29,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -65,19 +58,25 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -105,6 +104,7 @@ import com.example.ui.components.SettingsContent
 import com.example.ui.components.ShareSummarySheet
 import com.example.ui.components.SpeedReaderSheet
 import com.example.ui.components.StudyToolTab
+import com.example.ui.components.TranscriptSheet
 import com.example.ui.components.StudyToolsSheet
 import com.example.ui.components.TrashSheet
 import com.example.data.model.AiChatSourceRef
@@ -171,10 +171,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
+            // Slice only the theme-related fields via derivedStateOf: uiState emits on
+            // every streaming token / keystroke, but the theme tree must only recompose
+            // when an actual theme value changes (this was a constant source of jank).
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val readingTheme = state.settings.formatConfig.readingTheme
-            val isLightTheme = readingTheme.isLight
-            val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
+            val readingTheme by remember { derivedStateOf { state.settings.formatConfig.readingTheme } }
+            val isLightTheme by remember { derivedStateOf { readingTheme.isLight } }
+            val isAmoled by remember { derivedStateOf { readingTheme == com.example.data.model.ReadingTheme.AMOLED } }
+            val appLanguage by remember { derivedStateOf { state.settings.appLanguage } }
+            val fontOption by remember { derivedStateOf { state.settings.formatConfig.fontOption } }
+            val appFontScale by remember { derivedStateOf { state.settings.formatConfig.appFontScale } }
+            val nightDimLevel by remember { derivedStateOf { state.settings.formatConfig.nightDimLevel } }
+            val consumeWidgetAction = remember { { pendingWidgetAction = null } }
+            val consumeSharedText = remember { { pendingSharedText = null } }
+            val consumeSharedUri = remember { { pendingSharedUri = null } }
             LaunchedEffect(isLightTheme, isAmoled) {
                 val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = isLightTheme
@@ -184,23 +194,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             MulakhisTheme(
-                language = state.settings.appLanguage,
+                language = appLanguage,
                 readingTheme = readingTheme,
-                fontOption = state.settings.formatConfig.fontOption,
-                appFontScale = state.settings.formatConfig.appFontScale
+                fontOption = fontOption,
+                appFontScale = appFontScale
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     MulakhisApp(
                         viewModel = viewModel,
                         pendingWidgetAction = pendingWidgetAction,
-                        onWidgetActionConsumed = { pendingWidgetAction = null },
+                        onWidgetActionConsumed = consumeWidgetAction,
                         pendingSharedText = pendingSharedText,
-                        onSharedTextConsumed = { pendingSharedText = null },
+                        onSharedTextConsumed = consumeSharedText,
                         pendingSharedUri = pendingSharedUri,
-                        onSharedUriConsumed = { pendingSharedUri = null }
+                        onSharedUriConsumed = consumeSharedUri
                     )
-                    val dimLevel = state.settings.formatConfig.nightDimLevel
-                    if (dimLevel > 0.01f) {
+                    if (nightDimLevel > 0.01f) {
                         val dimBase = if (isAmoled) {
                             androidx.compose.ui.graphics.Color.Black
                         } else {
@@ -209,7 +218,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(dimBase.copy(alpha = dimLevel))
+                                .background(dimBase.copy(alpha = nightDimLevel))
                         )
                     }
                 }
@@ -237,14 +246,10 @@ private fun MulakhisApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val savedSummaries by viewModel.savedSummaries.collectAsStateWithLifecycle()
-    val trashedSummaries by viewModel.trashedSummaries.collectAsStateWithLifecycle()
     val savedAiChats by viewModel.savedAiChats.collectAsStateWithLifecycle()
-    val trashedAiChats by viewModel.trashedAiChats.collectAsStateWithLifecycle()
-    val allHighlights by viewModel.allHighlights.collectAsStateWithLifecycle()
-    val savedPrompts by viewModel.savedPrompts.collectAsStateWithLifecycle()
-    val dueFlashcardsCount by viewModel.dueFlashcardsCount.collectAsStateWithLifecycle()
-    val studyStats by viewModel.studyStats.collectAsStateWithLifecycle()
-    val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
+    val libraryListState = rememberLazyListState()
+    // Settings scroll state is owned by SettingsContent's internal LazyColumn
+    // (saveable via SaveableStateProvider), so no hoisted ScrollState is needed.
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -260,6 +265,7 @@ private fun MulakhisApp(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showStudyToolsSheet by remember { mutableStateOf(false) }
     var studyInitialTab by remember { mutableStateOf(StudyToolTab.FLASHCARDS) }
+    var lastStudyResultKey by remember { mutableStateOf("") }
     var showNotesSheet by remember { mutableStateOf(false) }
     var showSpeedReaderSheet by remember { mutableStateOf(false) }
     var showRewriteSheet by remember { mutableStateOf(false) }
@@ -271,8 +277,9 @@ private fun MulakhisApp(
     var showRecorderSheet by remember { mutableStateOf(false) }
     var isUnlocked by remember { mutableStateOf(false) }
 
-    // Trigger Biometric App Lock prompt on launch when enabled
-    LaunchedEffect(state.settings.biometricLockEnabled) {
+    // Trigger Biometric App Lock prompt on launch only after persisted settings finish loading
+    LaunchedEffect(state.isSettingsLoaded, state.settings.biometricLockEnabled) {
+        if (!state.isSettingsLoaded) return@LaunchedEffect
         if (!state.settings.biometricLockEnabled) {
             isUnlocked = true
         } else if (!isUnlocked) {
@@ -340,6 +347,15 @@ private fun MulakhisApp(
         if (uri != null && pendingAnkiCards.isNotEmpty()) {
             viewModel.exportAnkiCsvToUri(uri, pendingAnkiCards, pendingAnkiDeckTag)
         }
+    }
+
+    // Wait for persisted settings before rendering content to prevent flashing locked data
+    if (!state.isSettingsLoaded) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {}
+        return
     }
 
     if (state.settings.biometricLockEnabled && !isUnlocked) {
@@ -442,13 +458,16 @@ private fun MulakhisApp(
     val exportMdLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri ->
-        if (uri != null && pendingExportText.isNotEmpty()) {
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingExportText.toByteArray(Charsets.UTF_8))
-                }
-            }.isSuccess
+        val textToWrite = pendingExportText
+        if (uri != null && textToWrite.isNotEmpty()) {
             coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(textToWrite.toByteArray(Charsets.UTF_8))
+                        } ?: error("Cannot open output stream")
+                    }.isSuccess
+                }
                 snackbarHostState.showSnackbar(
                     if (ok) strings.exportedMdOk else strings.exportFailed
                 )
@@ -460,13 +479,16 @@ private fun MulakhisApp(
     val exportTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
-        if (uri != null && pendingExportText.isNotEmpty()) {
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(pendingExportText.toByteArray(Charsets.UTF_8))
-                }
-            }.isSuccess
+        val textToWrite = pendingExportText
+        if (uri != null && textToWrite.isNotEmpty()) {
             coroutineScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(textToWrite.toByteArray(Charsets.UTF_8))
+                        } ?: error("Cannot open output stream")
+                    }.isSuccess
+                }
                 snackbarHostState.showSnackbar(
                     if (ok) strings.exportedTxtOk else strings.exportFailed
                 )
@@ -538,75 +560,40 @@ private fun MulakhisApp(
         viewModel.computeEffectiveChunks(state).first
     }
 
+    val focusManager = LocalFocusManager.current
+    // Stable tab-selection callback so the extracted navigation bars can skip
+    // recomposition entirely when unrelated uiState fields change.
+    val onTabSelected = remember(viewModel, focusManager) {
+        { tab: AppTab ->
+            focusManager.clearFocus()
+            viewModel.selectTab(tab)
+        }
+    }
+    val saveableStateHolder = rememberSaveableStateHolder()
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 700.dp && state.activeResult == null
 
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(com.example.ui.theme.LuxuryTokens.ambientBackdropBrush),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
-                if (state.activeResult == null && state.activeTab != AppTab.SETTINGS) {
-                    ExtendedFloatingActionButton(
-                        onClick = { viewModel.openAiChat() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.SmartToy,
-                                contentDescription = strings.aiChat.openAssistantFab
-                            )
-                        },
-                        text = { Text(strings.aiChat.openAssistantFab) },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.testTag("open_ai_chat_fab")
-                    )
-                }
+                FloatingAiButton(
+                    visible = state.activeResult == null && state.activeTab != AppTab.SETTINGS,
+                    label = strings.aiChat.openAssistantFab,
+                    onClick = { viewModel.openAiChat() }
+                )
             },
             bottomBar = {
                 if (!useRail && state.activeResult == null) {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            tonalElevation = 0.dp
-                        ) {
-                            AppTab.entries.forEach { tab ->
-                                val selected = state.activeTab == tab
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.12f else 1.0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    ),
-                                    label = "nav_icon_scale"
-                                )
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { viewModel.selectTab(tab) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = tabIcon(tab, selected),
-                                            contentDescription = strings.tabLabel(tab),
-                                            modifier = Modifier.graphicsLayer {
-                                                scaleX = iconScale
-                                                scaleY = iconScale
-                                            }
-                                        )
-                                    },
-                                    label = { Text(strings.tabLabel(tab), maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                )
-                            }
-                        }
-                    }
+                    BottomNavigationBar(
+                        selectedTab = state.activeTab,
+                        onSelectTab = onTabSelected
+                    )
                 }
             }
         ) { innerPadding ->
@@ -616,53 +603,20 @@ private fun MulakhisApp(
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        AppTab.entries.forEach { tab ->
-                            val selected = state.activeTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = strings.tabLabel(tab)
-                                    )
-                                },
-                                label = { Text(strings.tabLabel(tab), maxLines = 1) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            )
-                        }
-                    }
+                    SideNavigationRail(
+                        selectedTab = state.activeTab,
+                        onSelectTab = onTabSelected
+                    )
                 }
 
-                // Active screen switcher with smooth transitions
-                val isShowingResult = state.activeResult != null
-                AnimatedContent(
-                    targetState = isShowingResult,
-                    transitionSpec = {
-                        if (targetState) {
-                            (fadeIn(tween(160)) + slideInHorizontally(tween(170)) { it / 14 })
-                                .togetherWith(fadeOut(tween(120)))
-                        } else {
-                            fadeIn(tween(140))
-                                .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(150)) { it / 16 })
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "screen_root_transition"
-                ) { showResult ->
+                // Active screen switcher — plain instant switch (no fade/slide):
+                // animating between two heavy screens forces offscreen graphics
+                // layers and keeps BOTH screens composed at frame time, which is
+                // exactly the switching jank users feel. Instant = smooth here.
                 val activeResult = state.activeResult
-                if (showResult && activeResult != null) {
+                Box(modifier = Modifier.weight(1f)) {
+                if (activeResult != null) {
+                    val resultTtsState by viewModel.ttsState.collectAsStateWithLifecycle()
                     ResultScreen(
                         result = activeResult,
                         fontSizeSp = state.settings.summaryFontSizeSp,
@@ -709,9 +663,25 @@ private fun MulakhisApp(
                             viewModel.resummarizeSameScope(style, len, extra, targetUnit, targetValue, mode)
                         },
                         onOpenChat = { viewModel.openChat() },
+                        onOpenTranscript = {
+                            state.activeResult?.let { viewModel.openTranscriptForResult(it) }
+                        },
                         onOpenStudyTools = {
+                            val currentKey = state.activeResult?.let { "${it.localId ?: 0L}|${it.createdAtMillis}|${it.documentTitle}" }.orEmpty()
+                            if (currentKey != lastStudyResultKey) {
+                                viewModel.clearStudyToolsCache()
+                                lastStudyResultKey = currentKey
+                            }
                             studyInitialTab = StudyToolTab.FLASHCARDS
-                            viewModel.clearStudyToolsCache()
+                            showStudyToolsSheet = true
+                        },
+                        onOpenStudyTool = { targetTab ->
+                            val currentKey = state.activeResult?.let { "${it.localId ?: 0L}|${it.createdAtMillis}|${it.documentTitle}" }.orEmpty()
+                            if (currentKey != lastStudyResultKey) {
+                                viewModel.clearStudyToolsCache()
+                                lastStudyResultKey = currentKey
+                            }
+                            studyInitialTab = targetTab
                             showStudyToolsSheet = true
                         },
                         onOpenNotes = { showNotesSheet = true },
@@ -724,7 +694,7 @@ private fun MulakhisApp(
                         },
                         isRetryingExpansion = state.isRetryingExpansion,
                         onRetryExpansion = { viewModel.retryActiveExpansion() },
-                        ttsState = ttsState,
+                        ttsState = resultTtsState,
                         onReadAloud = {
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                                 runCatching {
@@ -743,15 +713,9 @@ private fun MulakhisApp(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    AnimatedContent(
-                        targetState = state.activeTab,
-                        transitionSpec = {
-                            fadeIn(tween(130)).togetherWith(fadeOut(tween(100)))
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                        label = "tab_content_transition"
-                    ) { currentTab ->
-                    when (currentTab) {
+                    val activeTab = state.activeTab
+                    saveableStateHolder.SaveableStateProvider(activeTab.name) {
+                        when (activeTab) {
                         AppTab.SUMMARIZE -> HomeScreen(
                             settings = state.settings,
                             loadedDocuments = state.loadedDocuments,
@@ -813,6 +777,8 @@ private fun MulakhisApp(
                             onDismissError = { viewModel.dismissError() },
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
                             onUpdateLanguage = { viewModel.updateLanguage(it) },
+                            onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
+                            onOpenTranscript = { viewModel.createTranscriptFromLoadedDocuments() },
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -912,52 +878,67 @@ private fun MulakhisApp(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        AppTab.LIBRARY -> LibraryScreen(
-                            summaries = savedSummaries,
-                            onOpenSummary = { viewModel.openSavedSummary(it) },
-                            onToggleFavorite = { viewModel.toggleFavorite(it) },
-                            onShareSummary = { entity ->
-                                val st = runCatching { SummaryStyle.valueOf(entity.styleName) }
-                                    .getOrDefault(SummaryStyle.BULLET_POINTS)
-                                val ln = runCatching { SummaryLength.valueOf(entity.lengthName) }
-                                    .getOrDefault(SummaryLength.MEDIUM)
-                                shareSheetTarget = ActiveSummaryResult(
-                                    localId = entity.id,
-                                    documentTitle = entity.documentTitle,
-                                    formatLabel = entity.formatLabel,
-                                    scopeLabel = entity.scopeLabel,
-                                    style = st,
-                                    length = ln,
-                                    customInstructions = entity.customInstructions,
-                                    providerLabel = entity.providerLabel,
-                                    modelName = entity.modelName,
-                                    markdownContent = entity.markdownContent,
-                                    sourceWords = entity.sourceWords,
-                                    chunksProcessed = entity.chunksProcessed,
-                                    createdAtMillis = entity.createdAtMillis,
-                                    usedMapReduce = entity.usedMapReduce,
-                                    sourceContext = entity.sourceContext,
-                                    isFavorite = entity.isFavorite
-                                )
-                            },
-                            onDeleteSummary = { viewModel.deleteSavedSummary(it) },
-                            onUpdateOrganization = { id, folder, tags -> viewModel.updateSummaryOrganization(id, folder, tags) },
-                            onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
-                            onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                            studyStats = studyStats,
-                            trashCount = trashedSummaries.size + trashedAiChats.size,
-                            onOpenGlobalSearch = { showGlobalSearchSheet = true },
-                            onOpenTrash = { showTrashSheet = true },
-                            onSynthesizeSelected = { selected -> viewModel.synthesizeSelectedSummaries(selected) },
-                            onGoToSummarize = { viewModel.selectTab(AppTab.SUMMARIZE) },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        AppTab.LIBRARY -> {
+                            val localStudyStats by viewModel.studyStats.collectAsStateWithLifecycle()
+                            val localTrashedSummaries by viewModel.trashedSummaries.collectAsStateWithLifecycle()
+                            val localTrashedChats by viewModel.trashedAiChats.collectAsStateWithLifecycle()
+                            LibraryScreen(
+                                summaries = savedSummaries,
+                                onOpenSummary = { viewModel.openSavedSummary(it) },
+                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                onShareSummary = { entity ->
+                                    val st = runCatching { SummaryStyle.valueOf(entity.styleName) }
+                                        .getOrDefault(SummaryStyle.BULLET_POINTS)
+                                    val ln = runCatching { SummaryLength.valueOf(entity.lengthName) }
+                                        .getOrDefault(SummaryLength.MEDIUM)
+                                    shareSheetTarget = ActiveSummaryResult(
+                                        localId = entity.id,
+                                        documentTitle = entity.documentTitle,
+                                        formatLabel = entity.formatLabel,
+                                        scopeLabel = entity.scopeLabel,
+                                        style = st,
+                                        length = ln,
+                                        customInstructions = entity.customInstructions,
+                                        providerLabel = entity.providerLabel,
+                                        modelName = entity.modelName,
+                                        markdownContent = entity.markdownContent,
+                                        sourceWords = entity.sourceWords,
+                                        chunksProcessed = entity.chunksProcessed,
+                                        createdAtMillis = entity.createdAtMillis,
+                                        usedMapReduce = entity.usedMapReduce,
+                                        sourceContext = entity.sourceContext,
+                                        isFavorite = entity.isFavorite
+                                    )
+                                },
+                                onDeleteSummary = { viewModel.deleteSavedSummary(it) },
+                                onUpdateOrganization = { id, folder, tags -> viewModel.updateSummaryOrganization(id, folder, tags) },
+                                onUpdateMetadata = { id, title, nickname, imageUri, customLink ->
+                                    viewModel.updateSummaryMetadata(id, title, nickname, imageUri, customLink)
+                                },
+                                onSaveCoverImage = { id, uri, onSaved ->
+                                    viewModel.saveLibraryCoverImage(id, uri, onSaved)
+                                },
+                                onOpenTranscript = { entity ->
+                                    viewModel.openTranscriptForSummary(entity)
+                                },
+                                onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
+                                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                                studyStats = localStudyStats,
+                                trashCount = localTrashedSummaries.size + localTrashedChats.size,
+                                onOpenGlobalSearch = { showGlobalSearchSheet = true },
+                                onOpenTrash = { showTrashSheet = true },
+                                onSynthesizeSelected = { selected -> viewModel.synthesizeSelectedSummaries(selected) },
+                                onGoToSummarize = { viewModel.selectTab(AppTab.SUMMARIZE) },
+                                listState = libraryListState,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
                         AppTab.SETTINGS -> {
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                contentAlignment = Alignment.TopCenter
                             ) {
                                 SettingsContent(
                                     settings = state.settings,
@@ -972,20 +953,26 @@ private fun MulakhisApp(
                                     onUpdateFormatConfig = { viewModel.updateFormatConfig(it) },
                                     onUpdateLanguage = { viewModel.updateLanguage(it) },
                                     onUpdateSearchSpeedMode = { viewModel.updateSearchSpeedMode(it) },
+                                    onUpdateAutoFallback = { viewModel.updateAutoFallbackEnabled(it) },
+                                    onUpdateSearchApiProvider = { viewModel.updateSearchApiProvider(it) },
+                                    onUpdateSearchApiKey = { viewModel.updateSearchApiKey(it) },
+                                    onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
+                                    onUpdateChatSpeedMode = { viewModel.updateChatSpeedMode(it) },
                                     onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                                     onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                     onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
                                     onTestConnection = { viewModel.testConnection() },
                                     onClearAllKeys = { viewModel.clearAllApiKeys() },
                                     showHeader = true,
+                                    // SettingsContent is now lazy internally — no verticalScroll wrapper here.
                                     modifier = Modifier
                                         .widthIn(max = 720.dp)
-                                        .verticalScroll(rememberScrollState())
+                                        .fillMaxSize()
                                         .padding(PaddingValues(horizontal = 16.dp, vertical = 14.dp))
                                 )
                             }
                         }
-                    }
+                        }
                     }
                 }
                 }
@@ -1015,15 +1002,20 @@ private fun MulakhisApp(
                 onUpdateFormatConfig = { viewModel.updateFormatConfig(it) },
                 onUpdateLanguage = { viewModel.updateLanguage(it) },
                 onUpdateSearchSpeedMode = { viewModel.updateSearchSpeedMode(it) },
+                onUpdateAutoFallback = { viewModel.updateAutoFallbackEnabled(it) },
+                onUpdateSearchApiProvider = { viewModel.updateSearchApiProvider(it) },
+                onUpdateSearchApiKey = { viewModel.updateSearchApiKey(it) },
+                onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
+                onUpdateChatSpeedMode = { viewModel.updateChatSpeedMode(it) },
                 onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 onToggleBiometricLock = { enabled -> viewModel.updateBiometricLockEnabled(enabled) },
                 onTestConnection = { viewModel.testConnection() },
                 onClearAllKeys = { viewModel.clearAllApiKeys() },
                 showHeader = true,
+                // Lazy internally (see tab usage) — the sheet provides the bounded height.
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 32.dp)
             )
@@ -1086,8 +1078,24 @@ private fun MulakhisApp(
             onClearAttachment = { viewModel.clearChatAttachment() },
             onOpenPrompts = { showPromptsSheet = true },
             onOpenCitations = { srcs -> citationsTarget = srcs },
+            chatSpeedMode = state.settings.chatSpeedMode,
+            onChangeChatSpeedMode = { viewModel.updateChatSpeedMode(it) },
+            notebookPersona = state.settings.notebookPersona,
+            onChangeNotebookPersona = { viewModel.updateNotebookPersona(it) },
             onDeepResearchTopic = { topic -> viewModel.deepResearchFromChat(topic) },
             onDismiss = { viewModel.closeAiChat() }
+        )
+    }
+
+    // Full-text transcript sheet (النص الكامل) — copy / export / share / AI
+    if (state.showTranscriptSheet) {
+        TranscriptSheet(
+            loaded = state.transcript,
+            isLoading = state.isTranscriptLoading,
+            onDismiss = { viewModel.closeTranscript() },
+            onSummarizeWithAi = { viewModel.summarizeTranscriptWithAi() },
+            onAttachToAiChat = { viewModel.attachTranscriptToAiChat() },
+            onDeleteTranscript = { viewModel.deleteCurrentTranscript() }
         )
     }
 
@@ -1100,6 +1108,8 @@ private fun MulakhisApp(
         val studyKey = remember(studyResult.localId, studyResult.documentTitle) {
             studyResult.localId?.toString() ?: studyResult.documentTitle.take(64)
         }
+        val sheetDueFlashcardsCount by viewModel.dueFlashcardsCount.collectAsStateWithLifecycle()
+        val sheetTtsState by viewModel.ttsState.collectAsStateWithLifecycle()
         StudyToolsSheet(
             initialTab = studyInitialTab,
             summaryTitle = studyResult.documentTitle,
@@ -1107,8 +1117,13 @@ private fun MulakhisApp(
             quizQuestions = state.studyQuiz,
             mindMap = state.studyMindMap,
             glossaryEntries = state.studyGlossary,
-            dueFlashcardsCount = dueFlashcardsCount,
+            dueFlashcardsCount = sheetDueFlashcardsCount,
             comparisonMarkdown = state.studyComparisonMarkdown,
+            audioOverviewMarkdown = state.studyAudioOverviewMarkdown,
+            briefingDocMarkdown = state.studyBriefingDocMarkdown,
+            studyGuideMarkdown = state.studyGuideMarkdown,
+            faqMarkdown = state.studyFaqMarkdown,
+            timelineMarkdown = state.studyTimelineMarkdown,
             otherSummaries = otherSummaries,
             isLoading = state.isStudyToolLoading,
             errorMessage = state.studyToolError,
@@ -1125,6 +1140,68 @@ private fun MulakhisApp(
             },
             onGenerateGlossary = {
                 viewModel.generateGlossary(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateAudioOverview = {
+                viewModel.generateAudioOverview(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateBriefingDoc = {
+                viewModel.generateBriefingDoc(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateStudyGuide = {
+                viewModel.generateStudyGuide(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateFaq = {
+                viewModel.generateFaq(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onGenerateTimeline = {
+                viewModel.generateTimeline(studyResult.documentTitle, studyResult.markdownContent)
+            },
+            onListenMarkdown = { md ->
+                if (md.isNotBlank()) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        runCatching {
+                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                    viewModel.startReadAloud(studyResult.documentTitle, md)
+                    showStudyToolsSheet = false
+                    showAudioSheet = true
+                }
+            },
+            ttsState = sheetTtsState,
+            podcastConfig = state.podcastConfig,
+            onUpdatePodcastConfig = { viewModel.updatePodcastConfig(it) },
+            onPreviewPodcastVoice = { voice, isHostB -> viewModel.previewPodcastVoice(voice, isHostB) },
+            onPlayPodcast = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                viewModel.generateAndPlayAudioPodcast(
+                    title = studyResult.documentTitle,
+                    markdown = studyResult.markdownContent,
+                    forceRegenerate = false
+                )
+            },
+            onRegeneratePodcast = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+                viewModel.generateAndPlayAudioPodcast(
+                    title = studyResult.documentTitle,
+                    markdown = studyResult.markdownContent,
+                    forceRegenerate = true
+                )
+            },
+            onTogglePodcastPlayPause = { viewModel.toggleReadAloudPlayPause() },
+            onPodcastPrev = { viewModel.prevReadAloudChunk() },
+            onPodcastNext = { viewModel.nextReadAloudChunk() },
+            onOpenFullAudioPlayer = {
+                showStudyToolsSheet = false
+                showAudioSheet = true
             },
             onCompareWith = { other ->
                 viewModel.compareActiveWith(studyResult.documentTitle, studyResult.markdownContent, other)
@@ -1183,10 +1260,11 @@ private fun MulakhisApp(
 
     // Global Search Sheet (Unified across summaries, chats, highlights)
     if (showGlobalSearchSheet) {
+        val localHighlights by viewModel.allHighlights.collectAsStateWithLifecycle()
         GlobalSearchSheet(
             summaries = savedSummaries,
             chats = savedAiChats,
-            highlights = allHighlights,
+            highlights = localHighlights,
             onOpenSummary = { viewModel.openSavedSummary(it) },
             onOpenChat = {
                 viewModel.openSavedAiChat(it)
@@ -1198,9 +1276,11 @@ private fun MulakhisApp(
 
     // Trash / Undo Delete Sheet (30-day recovery)
     if (showTrashSheet) {
+        val localTrashedSummaries by viewModel.trashedSummaries.collectAsStateWithLifecycle()
+        val localTrashedChats by viewModel.trashedAiChats.collectAsStateWithLifecycle()
         TrashSheet(
-            trashedSummaries = trashedSummaries,
-            trashedChats = trashedAiChats,
+            trashedSummaries = localTrashedSummaries,
+            trashedChats = localTrashedChats,
             onRestoreSummary = { viewModel.restoreSummaryFromTrash(it) },
             onDeleteSummaryForever = { viewModel.deleteSummaryForever(it) },
             onRestoreChat = { viewModel.restoreAiChatFromTrash(it) },
@@ -1212,8 +1292,9 @@ private fun MulakhisApp(
 
     // Saved Prompts Sheet (Custom reusable AI instructions)
     if (showPromptsSheet) {
+        val localPrompts by viewModel.savedPrompts.collectAsStateWithLifecycle()
         SavedPromptsSheet(
-            prompts = savedPrompts,
+            prompts = localPrompts,
             onApplyPrompt = { promptText -> viewModel.updateAiChatInput(promptText) },
             onAddPrompt = { t, b -> viewModel.addSavedPrompt(t, b) },
             onDeletePrompt = { id -> viewModel.deleteSavedPrompt(id) },
@@ -1242,7 +1323,9 @@ private fun MulakhisApp(
             isTranscribing = state.isTranscribingLecture,
             errorMessage = state.lectureError,
             onRecordedAudioReady = { bytes ->
-                viewModel.transcribeRecordedLecture(bytes)
+                viewModel.transcribeRecordedLecture(bytes) {
+                    showRecorderSheet = false
+                }
             },
             onDismiss = { showRecorderSheet = false }
         )
@@ -1358,20 +1441,23 @@ private fun MulakhisApp(
     }
 
     // Gemini AI Read Aloud Modal Player Sheet
-    if (showAudioSheet && ttsState.isActive) {
-        AudioPlayerSheet(
-            ttsState = ttsState,
-            onTogglePlayPause = { viewModel.toggleReadAloudPlayPause() },
-            onStop = { viewModel.stopReadAloud() },
-            onPrev = { viewModel.prevReadAloudChunk() },
-            onNext = { viewModel.nextReadAloudChunk() },
-            onSeekChunk = { viewModel.seekReadAloudChunk(it) },
-            onSpeedChange = { viewModel.updateTtsSpeed(it) },
-            onVoiceChange = { viewModel.updateTtsVoice(it) },
-            onEngineChange = { viewModel.updateTtsEngine(it) },
-            onRetry = { viewModel.retryReadAloud() },
-            onDismiss = { showAudioSheet = false }
-        )
+    if (showAudioSheet) {
+        val playerTtsState by viewModel.ttsState.collectAsStateWithLifecycle()
+        if (playerTtsState.isActive) {
+            AudioPlayerSheet(
+                ttsState = playerTtsState,
+                onTogglePlayPause = { viewModel.toggleReadAloudPlayPause() },
+                onStop = { viewModel.stopReadAloud() },
+                onPrev = { viewModel.prevReadAloudChunk() },
+                onNext = { viewModel.nextReadAloudChunk() },
+                onSeekChunk = { viewModel.seekReadAloudChunk(it) },
+                onSpeedChange = { viewModel.updateTtsSpeed(it) },
+                onVoiceChange = { viewModel.updateTtsVoice(it) },
+                onEngineChange = { viewModel.updateTtsEngine(it) },
+                onRetry = { viewModel.retryReadAloud() },
+                onDismiss = { showAudioSheet = false }
+            )
+        }
     }
 }
 
@@ -1381,4 +1467,137 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.WEB -> if (selected) Icons.Rounded.Public else Icons.Outlined.Public
     AppTab.LIBRARY -> if (selected) Icons.Rounded.Bookmarks else Icons.Outlined.Bookmarks
     AppTab.SETTINGS -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
+}
+
+/**
+ * Bottom navigation, isolated from the root uiState stream: it only receives the
+ * selected tab (primitive) + a stable callback, so streaming progress / typing /
+ * TTS ticks elsewhere no longer recompose the whole bar. No per-item springs:
+ * five icon animations used to run exactly while the new tab was composing.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BottomNavigationBar(
+    selectedTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                width = 1.2.dp,
+                brush = com.example.ui.theme.LuxuryTokens.neonBorderBrush
+            )
+        ) {
+            NavigationBar(
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                tonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            ) {
+                AppTab.entries.forEach { tab ->
+                    val selected = selectedTab == tab
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { if (!selected) onSelectTab(tab) },
+                        icon = {
+                            Icon(
+                                imageVector = tabIcon(tab, selected),
+                                contentDescription = strings.tabLabel(tab)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = strings.tabLabel(tab),
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideNavigationRail(
+    selectedTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxHeight()
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+        AppTab.entries.forEach { tab ->
+            val selected = selectedTab == tab
+            NavigationRailItem(
+                selected = selected,
+                onClick = { if (!selected) onSelectTab(tab) },
+                icon = {
+                    Icon(
+                        imageVector = tabIcon(tab, selected),
+                        contentDescription = strings.tabLabel(tab)
+                    )
+                },
+                label = { Text(strings.tabLabel(tab), maxLines = 1) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingAiButton(
+    visible: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    if (!visible) return
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SmartToy,
+                contentDescription = label
+            )
+        },
+        text = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge
+            )
+        },
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier.testTag("open_ai_chat_fab")
+    )
 }

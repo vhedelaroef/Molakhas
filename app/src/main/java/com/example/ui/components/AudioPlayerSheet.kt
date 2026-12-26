@@ -71,7 +71,11 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.GeminiVoice
 import com.example.data.model.TtsEngine
 import com.example.data.model.TtsUiState
+import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.NeonGlowBadge
+import com.example.ui.theme.neonCyanAccent
+import com.example.ui.theme.neonVioletAccent
 import java.util.Locale
 import kotlin.math.abs
 
@@ -166,6 +170,8 @@ fun MiniAudioPlayerBar(
                             text = when {
                                 ttsState.errorMessage != null -> strings.noAudioError
                                 ttsState.isLoading -> strings.generatingAudio
+                                ttsState.isPlaying && ttsState.isPodcastMode && ttsState.activeSpeakerName.isNotBlank() ->
+                                    "🎙️ ${ttsState.activeSpeakerName} • ${strings.listeningNow}"
                                 ttsState.isPlaying -> "${strings.listeningNow} • ${if (ttsState.engine == TtsEngine.GEMINI_AI) ttsState.voice.voiceName else strings.engineDeviceTts}"
                                 else -> "${strings.paused} • ${strings.partProgress(ttsState.currentChunkIndex + 1, ttsState.totalChunks.coerceAtLeast(1))}"
                             },
@@ -374,6 +380,14 @@ fun AudioPlayerSheet(
                             activeColor = MaterialTheme.colorScheme.primary,
                             inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                         )
+
+                        if (ttsState.isPodcastMode && ttsState.activeSpeakerName.isNotBlank()) {
+                            NeonGlowBadge(
+                                label = "🎙️ ${ttsState.activeSpeakerName}",
+                                accent = if (ttsState.activeSpeakerIsHostB) neonVioletAccent() else neonCyanAccent(),
+                                liveDot = ttsState.isPlaying
+                            )
+                        }
 
                         Text(
                             text = strings.partProgress(ttsState.currentChunkIndex + 1, totalChunks),
@@ -701,8 +715,27 @@ fun AudioPlayerSheet(
                 }
             }
 
-            // Gemini Voice Persona Selector
-            if (ttsState.engine == TtsEngine.GEMINI_AI) {
+            // Gemini Voice Persona Selector (automatic dual voices in Podcast mode)
+            if (ttsState.isPodcastMode) {
+                val isAr = LocalAppLanguage.current.usesArabicUi
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, neonCyanAccent().copy(alpha = 0.40f))
+                ) {
+                    Text(
+                        text = if (isAr) {
+                            "🎙️ وضع البودكاست الثنائي مفعّل: يتبدّل الصوت تلقائياً بين المتحاورين حسب اختيارك."
+                        } else {
+                            "🎙️ Two-host Podcast mode active: voices switch automatically between your selected hosts."
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else if (ttsState.engine == TtsEngine.GEMINI_AI) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = strings.voiceTitle,

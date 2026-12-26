@@ -115,6 +115,7 @@ fun ResultScreen(
     onResetFormat: () -> Unit,
     onResummarize: (SummaryStyle, SummaryLength, String, TargetSizeUnit, String, OutputMode) -> Unit,
     onOpenChat: () -> Unit,
+    onOpenTranscript: () -> Unit = {},
     onOpenStudyTools: () -> Unit = {},
     onOpenStudyTool: (StudyToolTab) -> Unit = { onOpenStudyTools() },
     onOpenNotes: () -> Unit = {},
@@ -450,6 +451,19 @@ fun ResultScreen(
                                 Icon(Icons.Rounded.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.studyToolsTitle, color = MaterialTheme.colorScheme.primary)
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenTranscript,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("open_transcript_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary)
+                            ) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.extra.transcriptOpenBtn, color = MaterialTheme.colorScheme.tertiary)
                             }
 
                             OutlinedButton(

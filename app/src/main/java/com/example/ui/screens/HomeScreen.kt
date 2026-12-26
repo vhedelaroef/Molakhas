@@ -154,6 +154,7 @@ fun HomeScreen(
     onOpenSettingsSheet: () -> Unit,
     onUpdateLanguage: (AppLanguage) -> Unit,
     onUpdateNotebookPersona: (com.example.data.model.NotebookPersona) -> Unit = {},
+    onOpenTranscript: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -226,6 +227,63 @@ fun HomeScreen(
                         onClearAll = onClearDocument,
                         onRunOcrForDoc = onRunOcrForDoc
                     )
+                }
+
+                // 5b. Full-text transcript (النص الكامل) — extract complete book text without AI summarization
+                if (activeDocuments.any { it.chunks.isNotEmpty() }) {
+                    item(key = "home_full_transcript") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Text(
+                                        text = strings.extra.transcriptCreateFromHome,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Text(
+                                    text = strings.extra.transcriptCreateFromHomeDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenTranscript,
+                                    enabled = !isBusy,
+                                    modifier = Modifier.fillMaxWidth().testTag("home_open_transcript_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Subject,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.extra.transcriptTitle, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // 6. Scope Selector (Single book: Full / Chapters / Range + AI Chapter Detection; Multi-book: combined card)

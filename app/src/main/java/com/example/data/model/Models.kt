@@ -1075,6 +1075,63 @@ data class ChatAttachment(
     val imageBytes: ByteArray? = null
 )
 
+// ---------------------------------------------------------------------------
+// Full-text transcript (النص الكامل / Transcript) of a book, video or web source.
+// The original extracted text is persisted separately from summaries (files
+// under filesDir/transcripts) so the Library list stays light even for huge books.
+// ---------------------------------------------------------------------------
+
+data class TranscriptChunk(
+    val title: String,
+    val text: String
+)
+
+data class TranscriptChunkMeta(
+    val title: String,
+    val wordCount: Int,
+    val charCount: Int
+)
+
+data class TranscriptMeta(
+    val id: String,
+    val title: String,
+    val sourceLabel: String = "",
+    val createdAtMillis: Long = 0L,
+    val wordCount: Int = 0,
+    val charCount: Int = 0,
+    val chunks: List<TranscriptChunkMeta> = emptyList(),
+    val linkedSummaryId: Long? = null,
+    /** True when synthesized from a legacy bounded `sourceContext` (may be truncated / reduced). */
+    val isLegacyLimited: Boolean = false
+) {
+    val chunkCount: Int get() = chunks.size
+}
+
+data class LoadedTranscript(
+    val meta: TranscriptMeta,
+    val chunks: List<TranscriptChunk>
+)
+
+enum class TranscriptExportFormat(
+    val extension: String,
+    val mimeType: String,
+    val labelAr: String,
+    val labelEn: String
+) {
+    TXT("txt", "text/plain", "نص عادي (TXT)", "Plain Text (TXT)"),
+    MARKDOWN("md", "text/markdown", "ماركداون (MD)", "Markdown (MD)"),
+    HTML("html", "text/html", "صفحة ويب (HTML)", "Web Page (HTML)"),
+    DOCX(
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "مستند وورد (DOCX)",
+        "Word Document (DOCX)"
+    ),
+    PDF("pdf", "application/pdf", "PDF", "PDF");
+
+    fun label(isArabic: Boolean): String = if (isArabic) labelAr else labelEn
+}
+
 data class FlashcardItem(
     val front: String,
     val back: String

@@ -12,16 +12,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -72,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -80,7 +72,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
@@ -112,6 +103,7 @@ import com.example.ui.components.SettingsContent
 import com.example.ui.components.ShareSummarySheet
 import com.example.ui.components.SpeedReaderSheet
 import com.example.ui.components.StudyToolTab
+import com.example.ui.components.TranscriptSheet
 import com.example.ui.components.StudyToolsSheet
 import com.example.ui.components.TrashSheet
 import com.example.data.model.AiChatSourceRef
@@ -178,10 +170,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             )
+            // Slice only the theme-related fields via derivedStateOf: uiState emits on
+            // every streaming token / keystroke, but the theme tree must only recompose
+            // when an actual theme value changes (this was a constant source of jank).
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val readingTheme = state.settings.formatConfig.readingTheme
-            val isLightTheme = readingTheme.isLight
-            val isAmoled = readingTheme == com.example.data.model.ReadingTheme.AMOLED
+            val readingTheme by remember { derivedStateOf { state.settings.formatConfig.readingTheme } }
+            val isLightTheme by remember { derivedStateOf { readingTheme.isLight } }
+            val isAmoled by remember { derivedStateOf { readingTheme == com.example.data.model.ReadingTheme.AMOLED } }
+            val appLanguage by remember { derivedStateOf { state.settings.appLanguage } }
+            val fontOption by remember { derivedStateOf { state.settings.formatConfig.fontOption } }
+            val appFontScale by remember { derivedStateOf { state.settings.formatConfig.appFontScale } }
+            val nightDimLevel by remember { derivedStateOf { state.settings.formatConfig.nightDimLevel } }
+            val consumeWidgetAction = remember { { pendingWidgetAction = null } }
+            val consumeSharedText = remember { { pendingSharedText = null } }
+            val consumeSharedUri = remember { { pendingSharedUri = null } }
             LaunchedEffect(isLightTheme, isAmoled) {
                 val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = isLightTheme
@@ -191,23 +193,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             MulakhisTheme(
-                language = state.settings.appLanguage,
+                language = appLanguage,
                 readingTheme = readingTheme,
-                fontOption = state.settings.formatConfig.fontOption,
-                appFontScale = state.settings.formatConfig.appFontScale
+                fontOption = fontOption,
+                appFontScale = appFontScale
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     MulakhisApp(
                         viewModel = viewModel,
                         pendingWidgetAction = pendingWidgetAction,
-                        onWidgetActionConsumed = { pendingWidgetAction = null },
+                        onWidgetActionConsumed = consumeWidgetAction,
                         pendingSharedText = pendingSharedText,
-                        onSharedTextConsumed = { pendingSharedText = null },
+                        onSharedTextConsumed = consumeSharedText,
                         pendingSharedUri = pendingSharedUri,
-                        onSharedUriConsumed = { pendingSharedUri = null }
+                        onSharedUriConsumed = consumeSharedUri
                     )
-                    val dimLevel = state.settings.formatConfig.nightDimLevel
-                    if (dimLevel > 0.01f) {
+                    if (nightDimLevel > 0.01f) {
                         val dimBase = if (isAmoled) {
                             androidx.compose.ui.graphics.Color.Black
                         } else {
@@ -216,7 +217,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(dimBase.copy(alpha = dimLevel))
+                                .background(dimBase.copy(alpha = nightDimLevel))
                         )
                     }
                 }
@@ -246,7 +247,8 @@ private fun MulakhisApp(
     val savedSummaries by viewModel.savedSummaries.collectAsStateWithLifecycle()
     val savedAiChats by viewModel.savedAiChats.collectAsStateWithLifecycle()
     val libraryListState = rememberLazyListState()
-    val settingsScrollState = rememberScrollState()
+    // Settings scroll state is owned by SettingsContent's internal LazyColumn
+    // (saveable via SaveableStateProvider), so no hoisted ScrollState is needed.
     val context = LocalContext.current
     val strings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -558,6 +560,14 @@ private fun MulakhisApp(
     }
 
     val focusManager = LocalFocusManager.current
+    // Stable tab-selection callback so the extracted navigation bars can skip
+    // recomposition entirely when unrelated uiState fields change.
+    val onTabSelected = remember(viewModel, focusManager) {
+        { tab: AppTab ->
+            focusManager.clearFocus()
+            viewModel.selectTab(tab)
+        }
+    }
     val saveableStateHolder = rememberSaveableStateHolder()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -571,102 +581,18 @@ private fun MulakhisApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
-                if (state.activeResult == null && state.activeTab != AppTab.SETTINGS) {
-                    ExtendedFloatingActionButton(
-                        onClick = { viewModel.openAiChat() },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.SmartToy,
-                                contentDescription = strings.aiChat.openAssistantFab
-                            )
-                        },
-                        text = {
-                            Text(
-                                text = strings.aiChat.openAssistantFab,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("open_ai_chat_fab")
-                    )
-                }
+                FloatingAiButton(
+                    visible = state.activeResult == null && state.activeTab != AppTab.SETTINGS,
+                    label = strings.aiChat.openAssistantFab,
+                    onClick = { viewModel.openAiChat() }
+                )
             },
             bottomBar = {
                 if (!useRail && state.activeResult == null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        androidx.compose.material3.Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 560.dp),
-                            shape = RoundedCornerShape(26.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = 1.2.dp,
-                                brush = com.example.ui.theme.LuxuryTokens.neonBorderBrush
-                            )
-                        ) {
-                            NavigationBar(
-                                containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                                tonalElevation = 0.dp,
-                                windowInsets = WindowInsets(0, 0, 0, 0)
-                            ) {
-                                AppTab.entries.forEach { tab ->
-                                    val selected = state.activeTab == tab
-                                    val iconScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.12f else 1.0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessHigh
-                                        ),
-                                        label = "nav_icon_scale"
-                                    )
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = {
-                                            if (!selected) {
-                                                focusManager.clearFocus()
-                                                viewModel.selectTab(tab)
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = tabIcon(tab, selected),
-                                                contentDescription = strings.tabLabel(tab),
-                                                modifier = Modifier.graphicsLayer {
-                                                    scaleX = iconScale
-                                                    scaleY = iconScale
-                                                }
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = strings.tabLabel(tab),
-                                                maxLines = 1,
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        ),
-                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    BottomNavigationBar(
+                        selectedTab = state.activeTab,
+                        onSelectTab = onTabSelected
+                    )
                 }
             }
         ) { innerPadding ->
@@ -676,58 +602,19 @@ private fun MulakhisApp(
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxHeight()
-                    ) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        AppTab.entries.forEach { tab ->
-                            val selected = state.activeTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        focusManager.clearFocus()
-                                        viewModel.selectTab(tab)
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = strings.tabLabel(tab)
-                                    )
-                                },
-                                label = { Text(strings.tabLabel(tab), maxLines = 1) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            )
-                        }
-                    }
+                    SideNavigationRail(
+                        selectedTab = state.activeTab,
+                        onSelectTab = onTabSelected
+                    )
                 }
 
-                // Active screen switcher with smooth transitions
-                val isShowingResult = state.activeResult != null
-                AnimatedContent(
-                    targetState = isShowingResult,
-                    transitionSpec = {
-                        if (targetState) {
-                            (fadeIn(tween(160)) + slideInHorizontally(tween(170)) { it / 14 })
-                                .togetherWith(fadeOut(tween(120)))
-                        } else {
-                            fadeIn(tween(140))
-                                .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(150)) { it / 16 })
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "screen_root_transition"
-                ) { showResult ->
+                // Active screen switcher — plain instant switch (no fade/slide):
+                // animating between two heavy screens forces offscreen graphics
+                // layers and keeps BOTH screens composed at frame time, which is
+                // exactly the switching jank users feel. Instant = smooth here.
                 val activeResult = state.activeResult
-                if (showResult && activeResult != null) {
+                Box(modifier = Modifier.weight(1f)) {
+                if (activeResult != null) {
                     val resultTtsState by viewModel.ttsState.collectAsStateWithLifecycle()
                     ResultScreen(
                         result = activeResult,
@@ -775,6 +662,9 @@ private fun MulakhisApp(
                             viewModel.resummarizeSameScope(style, len, extra, targetUnit, targetValue, mode)
                         },
                         onOpenChat = { viewModel.openChat() },
+                        onOpenTranscript = {
+                            state.activeResult?.let { viewModel.openTranscriptForResult(it) }
+                        },
                         onOpenStudyTools = {
                             val currentKey = state.activeResult?.let { "${it.localId ?: 0L}|${it.createdAtMillis}|${it.documentTitle}" }.orEmpty()
                             if (currentKey != lastStudyResultKey) {
@@ -887,6 +777,7 @@ private fun MulakhisApp(
                             onOpenSettingsSheet = { viewModel.openSettingsSheet() },
                             onUpdateLanguage = { viewModel.updateLanguage(it) },
                             onUpdateNotebookPersona = { viewModel.updateNotebookPersona(it) },
+                            onOpenTranscript = { viewModel.createTranscriptFromLoadedDocuments() },
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -1026,6 +917,9 @@ private fun MulakhisApp(
                                 onSaveCoverImage = { id, uri, onSaved ->
                                     viewModel.saveLibraryCoverImage(id, uri, onSaved)
                                 },
+                                onOpenTranscript = { entity ->
+                                    viewModel.openTranscriptForSummary(entity)
+                                },
                                 onExportBackup = { exportBackupLauncher.launch("artificial_summarizer_backup.json") },
                                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                 studyStats = localStudyStats,
@@ -1040,10 +934,10 @@ private fun MulakhisApp(
                         }
 
                         AppTab.SETTINGS -> {
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                contentAlignment = Alignment.TopCenter
                             ) {
                                 SettingsContent(
                                     settings = state.settings,
@@ -1069,9 +963,10 @@ private fun MulakhisApp(
                                     onTestConnection = { viewModel.testConnection() },
                                     onClearAllKeys = { viewModel.clearAllApiKeys() },
                                     showHeader = true,
+                                    // SettingsContent is now lazy internally — no verticalScroll wrapper here.
                                     modifier = Modifier
                                         .widthIn(max = 720.dp)
-                                        .verticalScroll(settingsScrollState)
+                                        .fillMaxSize()
                                         .padding(PaddingValues(horizontal = 16.dp, vertical = 14.dp))
                                 )
                             }
@@ -1117,9 +1012,9 @@ private fun MulakhisApp(
                 onTestConnection = { viewModel.testConnection() },
                 onClearAllKeys = { viewModel.clearAllApiKeys() },
                 showHeader = true,
+                // Lazy internally (see tab usage) — the sheet provides the bounded height.
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 32.dp)
             )
@@ -1188,6 +1083,18 @@ private fun MulakhisApp(
             onChangeNotebookPersona = { viewModel.updateNotebookPersona(it) },
             onDeepResearchTopic = { topic -> viewModel.deepResearchFromChat(topic) },
             onDismiss = { viewModel.closeAiChat() }
+        )
+    }
+
+    // Full-text transcript sheet (النص الكامل) — copy / export / share / AI
+    if (state.showTranscriptSheet) {
+        TranscriptSheet(
+            loaded = state.transcript,
+            isLoading = state.isTranscriptLoading,
+            onDismiss = { viewModel.closeTranscript() },
+            onSummarizeWithAi = { viewModel.summarizeTranscriptWithAi() },
+            onAttachToAiChat = { viewModel.attachTranscriptToAiChat() },
+            onDeleteTranscript = { viewModel.deleteCurrentTranscript() }
         )
     }
 
@@ -1559,4 +1466,137 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.WEB -> if (selected) Icons.Rounded.Public else Icons.Outlined.Public
     AppTab.LIBRARY -> if (selected) Icons.Rounded.Bookmarks else Icons.Outlined.Bookmarks
     AppTab.SETTINGS -> if (selected) Icons.Rounded.Settings else Icons.Outlined.Settings
+}
+
+/**
+ * Bottom navigation, isolated from the root uiState stream: it only receives the
+ * selected tab (primitive) + a stable callback, so streaming progress / typing /
+ * TTS ticks elsewhere no longer recompose the whole bar. No per-item springs:
+ * five icon animations used to run exactly while the new tab was composing.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BottomNavigationBar(
+    selectedTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                width = 1.2.dp,
+                brush = com.example.ui.theme.LuxuryTokens.neonBorderBrush
+            )
+        ) {
+            NavigationBar(
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                tonalElevation = 0.dp,
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            ) {
+                AppTab.entries.forEach { tab ->
+                    val selected = selectedTab == tab
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { if (!selected) onSelectTab(tab) },
+                        icon = {
+                            Icon(
+                                imageVector = tabIcon(tab, selected),
+                                contentDescription = strings.tabLabel(tab)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = strings.tabLabel(tab),
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SideNavigationRail(
+    selectedTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    val strings = LocalAppStrings.current
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxHeight()
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+        AppTab.entries.forEach { tab ->
+            val selected = selectedTab == tab
+            NavigationRailItem(
+                selected = selected,
+                onClick = { if (!selected) onSelectTab(tab) },
+                icon = {
+                    Icon(
+                        imageVector = tabIcon(tab, selected),
+                        contentDescription = strings.tabLabel(tab)
+                    )
+                },
+                label = { Text(strings.tabLabel(tab), maxLines = 1) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingAiButton(
+    visible: Boolean,
+    label: String,
+    onClick: () -> Unit
+) {
+    if (!visible) return
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SmartToy,
+                contentDescription = label
+            )
+        },
+        text = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge
+            )
+        },
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        modifier = Modifier.testTag("open_ai_chat_fab")
+    )
 }

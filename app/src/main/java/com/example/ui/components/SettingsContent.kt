@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -126,10 +129,14 @@ fun SettingsContent(
     var confirmClear by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
 
-    Column(
+    val settingsListState = rememberLazyListState()
+    LazyColumn(
+        state = settingsListState,
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
+        item {
         if (showHeader) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -144,8 +151,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Language Picker Card (38 languages with quick chips + searchable sheet)
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -252,13 +261,16 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
+        item {
         if (showLanguagePicker) {
             LanguagePickerSheet(
                 selectedLanguage = settings.appLanguage,
                 onSelectLanguage = onUpdateLanguage,
                 onDismiss = { showLanguagePicker = false }
             )
+        }
         }
 
         // NotebookLM Persona & Fast AI Chatbot Mode Card
@@ -267,6 +279,7 @@ fun SettingsContent(
         val cyanAccent = com.example.ui.theme.neonCyanAccent()
         val violetAccent = com.example.ui.theme.neonVioletAccent()
         val goldAccent = com.example.ui.theme.neonGoldAccent()
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -328,8 +341,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Search Speed & Data Mode Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -380,8 +395,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Manual Local Backup & Restore Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -429,8 +446,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Biometric App Lock Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -473,8 +492,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Appearance & Night Reading Mode Card
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -578,8 +599,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Live Firebase / App Check diagnostics card when Built-in Gemini is selected
+        item {
         if (active == AiProviderType.BUILT_IN_GEMINI && firebaseReady) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -706,8 +729,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Provider Selector Cards
+        item {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = strings.selectProviderTitle,
@@ -804,8 +829,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Missing Firebase config notice when Built-in Gemini is selected in an APK built without google-services.json
+        item {
         if (active == AiProviderType.BUILT_IN_GEMINI && !firebaseReady) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -834,8 +861,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Free tier info hint banner
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
@@ -860,8 +889,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Base URL input (always editable for Custom, OpenRouter, and local Ollama/LM Studio)
+        item {
         if (active == AiProviderType.CUSTOM || active == AiProviderType.OPENROUTER || active == AiProviderType.OLLAMA) {
             LtrInputWrapper {
                 OutlinedTextField(
@@ -893,8 +924,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // API Key Input with Show/Hide toggle (only for providers requiring a manual key)
+        item {
         if (active.requiresApiKey) {
             LtrInputWrapper {
                 OutlinedTextField(
@@ -950,8 +983,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Preset model chips & manual model input (for all external/local providers, including Ollama)
+        item {
         if (active != AiProviderType.BUILT_IN_GEMINI) {
             // Quick preset model chips
             if (active.presetModels.isNotEmpty()) {
@@ -1012,8 +1047,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Auto-Fallback Switch (external configured providers only — preserves Built-in Gemini isolation)
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -1050,8 +1087,10 @@ fun SettingsContent(
                 )
             }
         }
+        }
 
         // Search Engine API Integration Card (Serper Google / Brave / Tavily for faster Web, TikTok, IG & AI Chat)
+        item {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -1139,8 +1178,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Test Connection Button
+        item {
         Button(
             onClick = onTestConnection,
             enabled = connectionTestState !is ConnectionTestState.Testing,
@@ -1168,8 +1209,10 @@ fun SettingsContent(
                 Text(strings.testConnectionBtn)
             }
         }
+        }
 
         // Connection Test Feedback Banner
+        item {
         AnimatedVisibility(visible = connectionTestState !is ConnectionTestState.Idle && connectionTestState !is ConnectionTestState.Testing) {
             when (connectionTestState) {
                 is ConnectionTestState.Success -> {
@@ -1239,10 +1282,14 @@ fun SettingsContent(
                 else -> {}
             }
         }
+        }
 
+        item {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
 
         // Performance & Map-Reduce Controls
+        item {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = strings.perfSectionTitle,
@@ -1335,8 +1382,10 @@ fun SettingsContent(
                 }
             }
         }
+        }
 
         // Clear Keys Safety Control
+        item {
         if (!confirmClear) {
             OutlinedButton(
                 onClick = { confirmClear = true },
@@ -1382,6 +1431,7 @@ fun SettingsContent(
                     }
                 }
             }
+        }
         }
     }
 }

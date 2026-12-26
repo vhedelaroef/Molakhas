@@ -52,11 +52,14 @@ import com.example.data.model.ReadingTheme
 import com.example.data.model.ResearchDepth
 import com.example.data.model.ScopeMode
 import com.example.data.model.SummaryFormatConfig
+import com.example.data.model.LoadedTranscript
 import com.example.data.model.SummaryLength
 import com.example.data.model.SummaryStyle
 import com.example.data.model.TargetSizeUnit
+import com.example.data.model.TranscriptChunk
 import com.example.data.model.TtsEngine
 import com.example.data.model.TtsUiState
+import com.example.data.transcript.TranscriptStore
 import com.example.data.parser.DocumentParser
 import com.example.data.parser.SampleDocuments
 import com.example.data.parser.TextChunker
@@ -184,7 +187,12 @@ data class MainUiState(
     val isRewritingLevel: Boolean = false,
     val rewriteError: String? = null,
     val isTranscribingLecture: Boolean = false,
-    val lectureError: String? = null
+    val lectureError: String? = null,
+    // Full-text transcript viewer (النص الكامل)
+    val showTranscriptSheet: Boolean = false,
+    val transcript: LoadedTranscript? = null,
+    val isTranscriptLoading: Boolean = false,
+    val transcriptError: String? = null
 ) {
     val activeDocuments: List<ParsedDocument>
         get() = loadedDocuments.filter { it.id in activeDocumentIds }
@@ -1571,6 +1579,24 @@ class MulakhisViewModel(
                 sourceContext = result.sourceContext
             )
             val savedId = summaryDao.insert(newEntity)
+
+            // Persist the FULL original extracted text (transcript) linked to this summary,
+            // so the user can later copy / export / share the complete book text.
+            // Failure here must never fail the summarization itself.
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    if (chunks.isNotEmpty()) {
+                        TranscriptStore.save(
+                            context = appContext,
+                            id = TranscriptStore.summaryIdFor(savedId),
+                            title = result.documentTitle,
+                            sourceLabel = listOf(result.formatLabel, scopeLabel).filter { it.isNotBlank() }.joinToString(" • "),
+                            chunks = chunks.map { TranscriptChunk(title = it.title, text = it.text) },
+                            linkedSummaryId = savedId
+                        )
+                    }
+                }
+            }
 
             chatJob?.cancel()
             _uiState.update {
@@ -2971,6 +2997,204 @@ class MulakhisViewModel(
 
     fun clearChatAttachment() {
         _uiState.update { it.copy(pendingChatAttachment = null, isExtractingChatAttachment = false) }
+    }
+
+    // ------------------------------------------------------------------
+    // Full-text transcript (النص الكامل): open / create / summarize / attach
+    // ------------------------------------------------------------------
+
+    private var transcriptLoadJob: Job? = null
+
+    fun openTranscriptForResult(result: ActiveSummaryResult) {
+        _uiState.update {
+            it.copy(showTranscriptSheet = true, isTranscriptLoading = true, transcriptError = null)
+        }
+        transcriptLoadJob?.cancel()
+        transcriptLoadJob = viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val fromStore = result.localId?.let { id ->
+                    runCatching { TranscriptStore.loadForSummary(appContext, id) }.getOrNull()
+                }
+                fromStore ?: TranscriptStore.legacyFromSourceContext(
+                    title = result.documentTitle,
+                    sourceLabel = result.scopeLabel,
+                    sourceContext = result.sourceContext,
+                    createdAtMillis = result.createdAtMillis
+                )
+            }
+            _uiState.update { it.copy(isTranscriptLoading = false, transcript = loaded) }
+        }
+    }
+
+    fun openTranscriptForSummary(entity: SummaryEntity) {
+        _uiState.update {
+            it.copy(showTranscriptSheet = true, isTranscriptLoading = true, transcriptError = null)
+        }
+        transcriptLoadJob?.cancel()
+        transcriptLoadJob = viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val fromStore = runCatching {
+                    TranscriptStore.loadForSummary(appContext, entity.id)
+                }.getOrNull()
+                fromStore ?: TranscriptStore.legacyFromSourceContext(
+                    title = entity.documentTitle,
+                    sourceLabel = entity.scopeLabel,
+                    sourceContext = entity.sourceContext,
+                    createdAtMillis = entity.createdAtMillis
+                )
+            }
+            _uiState.update { it.copy(isTranscriptLoading = false, transcript = loaded) }
+        }
+    }
+
+    /** Builds a standalone full-text transcript from currently loaded/active books (no AI call). */
+    fun createTranscriptFromLoadedDocuments() {
+        val state = _uiState.value
+        val docs = state.activeDocuments.ifEmpty { state.loadedDocuments }
+        val multi = docs.size > 1
+        val transcriptChunks = docs.flatMap { doc ->
+            doc.chunks.map { chunk ->
+                val baseTitle = chunk.title.ifBlank { "Part ${chunk.index}" }
+                TranscriptChunk(
+                    title = if (multi) "${doc.title} — $baseTitle" else baseTitle,
+                    text = chunk.text
+                )
+            }
+        }.filter { it.text.isNotBlank() }
+
+        _uiState.update {
+            it.copy(
+                showTranscriptSheet = true,
+                isTranscriptLoading = true,
+                transcriptError = null,
+                transcript = null
+            )
+        }
+        if (transcriptChunks.isEmpty()) {
+            _uiState.update { it.copy(isTranscriptLoading = false) }
+            return
+        }
+        transcriptLoadJob?.cancel()
+        transcriptLoadJob = viewModelScope.launch {
+            val targetDoc = buildSummarizerDocument(docs)
+            val loaded = runCatching {
+                val id = TranscriptStore.standaloneId()
+                TranscriptStore.save(
+                    context = appContext,
+                    id = id,
+                    title = targetDoc.title,
+                    sourceLabel = docs.joinToString(" • ") { it.format.labelAr }.ifBlank { targetDoc.format.labelAr },
+                    chunks = transcriptChunks,
+                    linkedSummaryId = null
+                )
+                withContext(Dispatchers.IO) { TranscriptStore.load(appContext, id) }
+            }.getOrNull()
+            _uiState.update { it.copy(isTranscriptLoading = false, transcript = loaded) }
+        }
+    }
+
+    fun closeTranscript() {
+        _uiState.update { it.copy(showTranscriptSheet = false) }
+    }
+
+    fun deleteCurrentTranscript() {
+        val loaded = _uiState.value.transcript ?: return
+        if (!loaded.meta.isLegacyLimited && loaded.meta.id != "legacy") {
+            val id = loaded.meta.id
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { TranscriptStore.delete(appContext, id) }
+            }
+        }
+        _uiState.update { it.copy(showTranscriptSheet = false, transcript = null) }
+    }
+
+    /** Summarizes the ENTIRE transcript text through the normal Map-Reduce pipeline. */
+    fun summarizeTranscriptWithAi() {
+        val state = _uiState.value
+        val loaded = state.transcript ?: return
+        val chunks = loaded.chunks.mapIndexed { idx, chunk ->
+            val words = TranscriptStore.countWords(chunk.text)
+            DocumentChunk(
+                index = idx + 1,
+                title = chunk.title.ifBlank { "Part ${idx + 1}" },
+                text = chunk.text,
+                wordCount = words,
+                estimatedTokens = (words * 1.5).toInt().coerceAtLeast(1)
+            )
+        }.filter { it.text.isNotBlank() }
+        if (chunks.isEmpty()) return
+
+        val doc = ParsedDocument(
+            id = "transcript_${loaded.meta.id}",
+            title = loaded.meta.title,
+            fileName = "${loaded.meta.id}.txt",
+            format = DocumentFormat.TXT,
+            fileSizeBytes = loaded.meta.charCount.toLong(),
+            totalPages = chunks.size,
+            totalWords = loaded.meta.wordCount,
+            totalEstimatedTokens = chunks.sumOf { it.estimatedTokens },
+            chunks = chunks
+        )
+        lastSummarizedDoc = doc
+        lastSummarizedChunks = chunks
+        lastSummarizedScopeLabel = "النص الكامل"
+        _uiState.update {
+            it.copy(
+                showTranscriptSheet = false,
+                activeResult = null,
+                activeTab = AppTab.SUMMARIZE
+            )
+        }
+        runSummarizerJob(
+            doc = doc,
+            chunks = chunks,
+            scopeLabel = "النص الكامل",
+            style = state.selectedStyle,
+            length = state.selectedLength,
+            customInstructions = state.customInstructions.trim(),
+            targetSizeUnit = state.targetSizeUnit,
+            targetSizeValue = state.targetSizeValue.trim(),
+            outputMode = state.outputMode
+        )
+    }
+
+    /** Attaches the transcript (context-capped) to the standalone AI chat and opens it. */
+    fun attachTranscriptToAiChat() {
+        val state = _uiState.value
+        val loaded = state.transcript ?: return
+        val capChars = 60_000
+        val builder = StringBuilder()
+        var truncated = false
+        for (chunk in loaded.chunks) {
+            if (builder.length >= capChars) {
+                truncated = true
+                break
+            }
+            if (chunk.title.isNotBlank()) builder.append(chunk.title).append('\n')
+            val remaining = capChars - builder.length
+            if (chunk.text.length > remaining) {
+                builder.append(chunk.text.substring(0, remaining.coerceAtLeast(0)))
+                truncated = true
+                break
+            }
+            builder.append(chunk.text).append("\n\n")
+        }
+        if (truncated) {
+            builder.append("\n\n...(تم اختصار النص المرفق ليناسب سياق المحادثة — استخدم «تلخيص النص الكامل بالـ AI» للكتاب كاملاً بدون اختصار)")
+        }
+        val extra = stringsFor(state.settings.appLanguage).extra
+        _uiState.update {
+            it.copy(
+                showTranscriptSheet = false,
+                pendingChatAttachment = ChatAttachment(
+                    name = loaded.meta.title,
+                    isImage = false,
+                    extractedText = builder.toString()
+                ),
+                aiChatInput = extra.transcriptAttachPrompt,
+                showAiChatSheet = true
+            )
+        }
     }
 
     fun attachDocumentToAiChat(uri: Uri) {

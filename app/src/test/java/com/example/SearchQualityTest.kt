@@ -727,5 +727,128 @@ class SearchQualityTest {
         assertEquals("Coroutines", entries[0].term)
         assertEquals("Date", entries[1].category)
     }
+
+    // ------------------------------------------------------------------
+    // Full-text transcript (النص الكامل): serialize/parse + exporters
+    // ------------------------------------------------------------------
+
+    private fun sampleTranscript(): com.example.data.model.LoadedTranscript {
+        val chunks = listOf(
+            com.example.data.model.TranscriptChunk("الفصل الأول", "هذا هو النص الأول من الكتاب.\n\nفقرة ثانية هنا."),
+            com.example.data.model.TranscriptChunk("Chapter 2 <Draft>", "Body with <tags> & \"quotes\" and **markdown**.")
+        )
+        val metas = chunks.map {
+            com.example.data.model.TranscriptChunkMeta(
+                title = it.title,
+                wordCount = com.example.data.transcript.TranscriptStore.countWords(it.text),
+                charCount = it.text.length
+            )
+        }
+        return com.example.data.model.LoadedTranscript(
+            meta = com.example.data.model.TranscriptMeta(
+                id = "summary_7",
+                title = "كتاب الاختبار",
+                sourceLabel = "PDF • النطاق الكامل",
+                wordCount = metas.sumOf { it.wordCount },
+                charCount = metas.sumOf { it.charCount },
+                chunks = metas,
+                linkedSummaryId = 7L
+            ),
+            chunks = chunks
+        )
+    }
+
+    @Test
+    fun transcript_serialize_parse_roundtrip_preserves_chunks_and_arabic() {
+        val original = listOf(
+            com.example.data.model.TranscriptChunk("المقدمة", "نص عربي كامل هنا.\nسطر ثانٍ."),
+            com.example.data.model.TranscriptChunk("Chapter 2", "English body text."),
+            com.example.data.model.TranscriptChunk("", "بدون عنوان")
+        )
+        val serialized = com.example.data.transcript.TranscriptStore.serializeChunks(original)
+        val parsed = com.example.data.transcript.TranscriptStore.parseSerialized(serialized)
+        assertEquals(3, parsed.size)
+        assertEquals("المقدمة", parsed[0].title)
+        assertTrue(parsed[0].text.contains("نص عربي كامل هنا."))
+        assertEquals("Chapter 2", parsed[1].title)
+        assertEquals("English body text.", parsed[1].text.trim())
+        assertEquals("", parsed[2].title)
+        assertEquals(3, com.example.data.transcript.TranscriptStore.countWords("one two  three\nfour"))
+        assertEquals(0, com.example.data.transcript.TranscriptStore.countWords("   \n "))
+    }
+
+    @Test
+    fun transcript_exporters_plain_markdown_html_rtl_and_escaping() {
+        val loaded = sampleTranscript()
+
+        val plain = com.example.data.export.TranscriptExporter.buildPlainText(loaded)
+        assertTrue(plain.contains("كتاب الاختبار"))
+        assertTrue(plain.contains("الفصل الأول"))
+        assertTrue(plain.contains("فقرة ثانية هنا"))
+
+        val markdown = com.example.data.export.TranscriptExporter.buildMarkdown(loaded)
+        assertTrue(markdown.startsWith("# كتاب الاختبار"))
+        assertTrue(markdown.contains("## الفصل الأول"))
+        assertTrue(markdown.contains("## Chapter 2 <Draft>"))
+
+        val html = com.example.data.export.TranscriptExporter.buildHtml(loaded)
+        assertTrue(html.contains("dir=\"rtl\""))
+        assertTrue(html.contains("<h2>الفصل الأول</h2>"))
+        // HTML-significant characters from the body must be escaped
+        assertTrue(html.contains("&lt;tags&gt;"))
+        assertTrue(html.contains("&amp;"))
+        assertFalse(html.contains("<tags>"))
+
+        assertTrue(com.example.data.export.TranscriptExporter.detectRtl("هذا نص عربي طويل بالكامل"))
+        assertFalse(com.example.data.export.TranscriptExporter.detectRtl("This is a long English text"))
+    }
+
+    @Test
+    fun transcript_docx_is_valid_zip_with_escaped_document_xml() {
+        val loaded = sampleTranscript()
+        val out = java.io.ByteArrayOutputStream()
+        com.example.data.export.TranscriptExporter.exportDocx(out, loaded)
+
+        val entries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(out.toByteArray())).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+                entry = zip.nextEntry
+            }
+        }
+        assertTrue(entries.containsKey("[Content_Types].xml"))
+        assertTrue(entries.containsKey("word/document.xml"))
+        assertTrue(entries.containsKey("word/styles.xml"))
+
+        val documentXml = entries.getValue("word/document.xml")
+        assertTrue(documentXml.contains("كتاب الاختبار"))
+        assertTrue(documentXml.contains("الفصل الأول"))
+        // XML-significant characters must be escaped inside the document
+        assertTrue(documentXml.contains("&lt;tags&gt;"))
+        assertFalse(documentXml.contains("<w:t xml:space=\"preserve\">Body with <tags>"))
+        assertTrue(documentXml.contains("Heading1"))
+        assertTrue(documentXml.contains("Heading2"))
+    }
+
+    @Test
+    fun transcript_legacy_from_source_context_is_marked_limited() {
+        val legacy = com.example.data.transcript.TranscriptStore.legacyFromSourceContext(
+            title = "Old Book",
+            sourceLabel = "PDF",
+            sourceContext = "نص مرجعي قديم محدود الحجم"
+        )
+        assertTrue(legacy != null)
+        assertTrue(legacy!!.meta.isLegacyLimited)
+        assertEquals(1, legacy.chunks.size)
+        assertTrue(legacy.meta.wordCount > 0)
+
+        val empty = com.example.data.transcript.TranscriptStore.legacyFromSourceContext(
+            title = "Old Book",
+            sourceLabel = "PDF",
+            sourceContext = "   "
+        )
+        assertEquals(null, empty)
+    }
 }
 

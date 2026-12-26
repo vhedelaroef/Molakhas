@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -114,6 +115,7 @@ fun LibraryScreen(
     onSaveCoverImage: (Long, Uri, (String) -> Unit) -> Unit = { _, _, _ -> },
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    onOpenTranscript: (SummaryEntity) -> Unit = {},
     studyStats: com.example.data.model.StudyStatsSnapshot? = null,
     trashCount: Int = 0,
     onOpenGlobalSearch: () -> Unit = {},
@@ -604,6 +606,19 @@ fun LibraryScreen(
                                         Spacer(modifier = Modifier.width(1.dp))
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onOpenTranscript(item) },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("transcript_summary_${item.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Description,
+                                                contentDescription = strings.extra.transcriptOpenBtn,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                         IconButton(
                                             onClick = { pendingEdit = item },
                                             modifier = Modifier

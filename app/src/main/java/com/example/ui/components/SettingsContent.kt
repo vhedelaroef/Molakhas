@@ -129,6 +129,14 @@ fun SettingsContent(
     var confirmClear by remember { mutableStateOf(false) }
     var showLanguagePicker by remember { mutableStateOf(false) }
 
+    // Accent colors are @Composable (they read the color scheme), so they must be
+    // resolved here in composable context — NOT inside the LazyListScope below.
+    val isArabicUi = settings.appLanguage.usesArabicUi
+    val mintAccent = com.example.ui.theme.neonMintAccent()
+    val cyanAccent = com.example.ui.theme.neonCyanAccent()
+    val violetAccent = com.example.ui.theme.neonVioletAccent()
+    val goldAccent = com.example.ui.theme.neonGoldAccent()
+
     val settingsListState = rememberLazyListState()
     LazyColumn(
         state = settingsListState,
@@ -274,11 +282,7 @@ fun SettingsContent(
         }
 
         // NotebookLM Persona & Fast AI Chatbot Mode Card
-        val isArabicUi = settings.appLanguage.usesArabicUi
-        val mintAccent = com.example.ui.theme.neonMintAccent()
-        val cyanAccent = com.example.ui.theme.neonCyanAccent()
-        val violetAccent = com.example.ui.theme.neonVioletAccent()
-        val goldAccent = com.example.ui.theme.neonGoldAccent()
+        // (isArabicUi / neon accents are resolved above the LazyColumn — see note there)
         item {
         Surface(
             modifier = Modifier.fillMaxWidth(),

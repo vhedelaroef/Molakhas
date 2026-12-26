@@ -773,7 +773,7 @@ class SearchQualityTest {
         assertEquals("Chapter 2", parsed[1].title)
         assertEquals("English body text.", parsed[1].text.trim())
         assertEquals("", parsed[2].title)
-        assertEquals(3, com.example.data.transcript.TranscriptStore.countWords("one two  three\nfour"))
+        assertEquals(4, com.example.data.transcript.TranscriptStore.countWords("one two  three\nfour"))
         assertEquals(0, com.example.data.transcript.TranscriptStore.countWords("   \n "))
     }
 
